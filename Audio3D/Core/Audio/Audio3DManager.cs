@@ -53,7 +53,11 @@ public sealed class Audio3DManager : IDisposable
 
         SoundEffectInstance instance = sound.CreateInstance();
         instance.IsLooped = false;
-        instance.Pitch = MathHelper.Clamp(pitch, -1f, 1f);
+        //instance.Pitch = MathHelper.Clamp(pitch, -1f, 1f);
+        instance.Pitch = MathHelper.Clamp(
+            pitch + ((Random.Shared.NextSingle() * 2f - 1f) * 0.08f),
+            -1f,
+            1f);
         instance.Volume = MathHelper.Clamp(volume, 0f, 1f);
 
         ActiveSound active = new()

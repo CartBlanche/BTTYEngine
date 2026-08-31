@@ -50,6 +50,11 @@ public sealed class Audio3DGame : Game
     private const int MaxFireParticles = 256;
     private const float DragonFlapIntervalSeconds = 1.2f;
     private const float DragonFireParticleEmissionSeconds = 5.0f;
+    private const float DragonFireMouthForwardOffset = 5.2f;
+    private const float DragonFireMouthHeightOffset = 0.20f;
+    private const float DragonFireVelocityInheritance = 0.65f;
+    private const float DragonFireLaunchSpeedMin = 10.0f;
+    private const float DragonFireLaunchSpeedMax = 16.0f;
     private const float CameraSwivelOutSeconds = 0.95f;
     private const float CameraSwivelHoldSeconds = 0.30f;
     private const float CameraSwivelReturnSeconds = 0.95f;
@@ -521,9 +526,9 @@ public sealed class Audio3DGame : Game
         if (forward == Vector3.Zero)
             forward = Vector3.UnitX;
 
-        Vector3 spawnCenter = dragonFlightEmitter.Position + (forward * 3.2f) + new Vector3(0f, 1.0f, 0f);
+        Vector3 spawnCenter = GetDragonFireMouthPosition(forward);
 
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < 12; i++)
         {
             int slot = FindInactiveFireParticle();
             if (slot < 0)
@@ -532,8 +537,9 @@ public sealed class Audio3DGame : Game
             float spreadX = Helper.RandomFloat(-0.8f, 0.8f);
             float spreadY = Helper.RandomFloat(-0.25f, 0.35f);
             float spreadZ = Helper.RandomFloat(-0.8f, 0.8f);
-            float forwardSpeed = Helper.RandomFloat(8.0f, 13.0f);
+            float forwardSpeed = Helper.RandomFloat(DragonFireLaunchSpeedMin, DragonFireLaunchSpeedMax);
             float upwardKick = Helper.RandomFloat(1.0f, 3.0f);
+            Vector3 inheritedVelocity = dragonFlightEmitter.Velocity * DragonFireVelocityInheritance;
 
             fireParticles[slot] = new FireParticle
             {
@@ -541,7 +547,7 @@ public sealed class Audio3DGame : Game
                 Grounded = false,
                 Spark = false,
                 Position = spawnCenter + new Vector3(spreadX, spreadY, spreadZ),
-                Velocity = (forward * forwardSpeed) + new Vector3(Helper.RandomFloat(-1.2f, 1.2f), upwardKick, Helper.RandomFloat(-1.2f, 1.2f)),
+                Velocity = inheritedVelocity + (forward * forwardSpeed) + new Vector3(Helper.RandomFloat(-1.2f, 1.2f), upwardKick, Helper.RandomFloat(-1.2f, 1.2f)),
                 Scale = Helper.RandomFloat(0.08f, 0.16f),
                 Color = new Color(1f, Helper.RandomFloat(0.28f, 0.62f), 0.05f),
                 AgeSeconds = 0f,
@@ -623,8 +629,8 @@ public sealed class Audio3DGame : Game
     {
         voxelEffect.SetSun(
             new Vector3(0.4f, -0.8f, -0.2f),
-            new Color(184, 184, 168),
-            new Color(46, 46, 61));
+            new Color(120, 120, 112),
+            new Color(20, 20, 28));
 
         int lightIndex = 0;
         lightIndex = RegisterLampPostLights(lightIndex);
@@ -673,7 +679,7 @@ public sealed class Audio3DGame : Game
             if (forward == Vector3.Zero)
                 forward = Vector3.UnitX;
 
-            Vector3 fireOrigin = dragonFlightEmitter.Position + (forward * 3.2f) + new Vector3(0f, 1.0f, 0f);
+            Vector3 fireOrigin = GetDragonFireMouthPosition(forward);
             voxelEffect.SetPointLight(lightIndex++, fireOrigin, new Color(255, 130, 48), 24f, 1.2f);
         }
 
@@ -687,6 +693,13 @@ public sealed class Audio3DGame : Game
         }
 
         return lightIndex;
+    }
+
+    private Vector3 GetDragonFireMouthPosition(Vector3 forward)
+    {
+        return dragonFlightEmitter.Position
+             + (forward * DragonFireMouthForwardOffset)
+             + new Vector3(0f, DragonFireMouthHeightOffset, 0f);
     }
 
     private void SpawnFireSparks(Vector3 impactPosition)
