@@ -24,6 +24,15 @@ public sealed class Audio3DGame : Game
         public string ObjectName;
     }
 
+    private struct VillagePointLight
+    {
+        public float MapX;
+        public float MapY;
+        public float Height;
+        public float Radius;
+        public float Intensity;
+    }
+
     private struct FireParticle
     {
         public bool Active;
@@ -58,6 +67,7 @@ public sealed class Audio3DGame : Game
     private VoxelSprite villageVisualSprite = null!;
 
     private readonly List<VillageBackgroundPart> villageBackgroundParts = new();
+    private readonly List<VillagePointLight> villagePointLights = new();
     private int villageVisualFrameIndex;
     private bool knightSlashActive;
     private float knightSlashElapsedSeconds;
@@ -625,6 +635,20 @@ public sealed class Audio3DGame : Game
 
     private int RegisterLampPostLights(int lightIndex)
     {
+        if (villagePointLights.Count > 0)
+        {
+            for (int i = 0; i < villagePointLights.Count && lightIndex < 8; i++)
+            {
+                VillagePointLight pointLight = villagePointLights[i];
+                Vector3 lightPosition = GetVillagePointLightWorldPosition(pointLight);
+                float radius = Math.Max(pointLight.Radius, 0.1f);
+                float intensity = Math.Max(pointLight.Intensity, 0f);
+                voxelEffect.SetPointLight(lightIndex++, lightPosition, new Color(255, 214, 132), radius, intensity);
+            }
+
+            return lightIndex;
+        }
+
         for (int i = 0; i < villageBackgroundParts.Count && lightIndex < 8; i++)
         {
             VillageBackgroundPart part = villageBackgroundParts[i];
@@ -792,6 +816,7 @@ public sealed class Audio3DGame : Game
             return;
 
         villageBackgroundParts.Clear();
+        villagePointLights.Clear();
         dragonVisualScaleMultiplier = 1f;
         dragonVisualRotationRadians = 0f;
 
@@ -813,6 +838,26 @@ public sealed class Audio3DGame : Game
                     {
                         dragonVisualScaleMultiplier = scaleMultiplier;
                         dragonVisualRotationRadians = MathHelper.ToRadians(rotationDegrees);
+                    }
+
+                    // Parse point light objects
+                    if (string.Equals(assetName, "point_light_1", StringComparison.OrdinalIgnoreCase))
+                    {
+                        float plX = ReadObjectFloatAttribute(obj, "x", 0f);
+                        float plY = ReadObjectFloatAttribute(obj, "y", 0f);
+                        float height = ReadObjectFloatProperty(obj, "height", 1.5f);
+                        float radius = ReadObjectFloatProperty(obj, "radius", 15f);
+                        float intensity = ReadObjectFloatProperty(obj, "intensity", 1f);
+
+                        villagePointLights.Add(new VillagePointLight
+                        {
+                            MapX = plX,
+                            MapY = plY,
+                            Height = height,
+                            Radius = radius,
+                            Intensity = intensity,
+                        });
+                        continue;
                     }
 
                     if (!ReadObjectBoolAttribute(obj, "visible", true))
@@ -1089,6 +1134,15 @@ public sealed class Audio3DGame : Game
             (part.Position.Z - VillageMapCenterY) * 0.18f);
     }
 
+    private Vector3 GetVillagePointLightWorldPosition(VillagePointLight pointLight)
+    {
+        Vector3 backdropOrigin = new(listenerPosition.X, VillageGroundY, listenerPosition.Z);
+        return backdropOrigin + new Vector3(
+            (pointLight.MapX - VillageMapCenterX) * 0.18f,
+            pointLight.Height,
+            (pointLight.MapY - VillageMapCenterY) * 0.18f);
+    }
+
     private static void AddDebugLine(List<VertexPositionColor> lines, Vector3 from, Vector3 to, Color color)
     {
         lines.Add(new VertexPositionColor(from, color));
@@ -1101,12 +1155,20 @@ public sealed class Audio3DGame : Game
         AddDebugLine(lines, center + new Vector3(0f, 0f, -radius), center + new Vector3(0f, 0f, radius), color);
     }
 
+    private static void AddDebugAsterisk(List<VertexPositionColor> lines, Vector3 center, float radius, Color color)
+    {
+        AddDebugLine(lines, center + new Vector3(-radius, 0f, 0f), center + new Vector3(radius, 0f, 0f), color);
+        AddDebugLine(lines, center + new Vector3(0f, 0f, -radius), center + new Vector3(0f, 0f, radius), color);
+        AddDebugLine(lines, center + new Vector3(-radius, 0f, -radius), center + new Vector3(radius, 0f, radius), color);
+        AddDebugLine(lines, center + new Vector3(-radius, 0f, radius), center + new Vector3(radius, 0f, -radius), color);
+    }
+
     private void DrawVillageGroundDebugMarkers()
     {
-        if (!showVillageDebugMarkers || villageBackgroundParts.Count == 0)
+        if (!showVillageDebugMarkers || (villageBackgroundParts.Count == 0 && villagePointLights.Count == 0))
             return;
 
-        var lines = new List<VertexPositionColor>(villageBackgroundParts.Count * 10);
+        var lines = new List<VertexPositionColor>((villageBackgroundParts.Count * 10) + (villagePointLights.Count * 12));
         for (int i = 0; i < villageBackgroundParts.Count; i++)
         {
             VillageBackgroundPart part = villageBackgroundParts[i];
@@ -1130,6 +1192,23 @@ public sealed class Audio3DGame : Game
             AddDebugCross(lines, renderOrigin, 0.16f, Color.Cyan);
             AddDebugLine(lines, groundAnchor, renderOrigin, Color.OrangeRed);
         }
+
+#if DEBUG
+        for (int i = 0; i < villagePointLights.Count; i++)
+        {
+            VillagePointLight pointLight = villagePointLights[i];
+            if (pointLight.Intensity <= 0f || pointLight.Radius <= 0f)
+                continue;
+
+            Vector3 lightPosition = GetVillagePointLightWorldPosition(pointLight);
+            Vector3 groundAnchor = new(lightPosition.X, VillageGroundY, lightPosition.Z);
+            float markerRadius = Math.Clamp(pointLight.Radius * 0.03f, 0.12f, 0.45f);
+
+            AddDebugAsterisk(lines, lightPosition, markerRadius, Color.Yellow);
+            AddDebugCross(lines, groundAnchor, 0.10f, Color.YellowGreen);
+            AddDebugLine(lines, groundAnchor, lightPosition, Color.YellowGreen);
+        }
+#endif
 
         if (lines.Count == 0)
             return;

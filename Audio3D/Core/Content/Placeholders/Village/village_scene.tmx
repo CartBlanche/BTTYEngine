@@ -21,6 +21,13 @@
     <object id="5" name="fence" asset="fence" x="720" y="170" rotation="0" scale="3" visible="1" />
     <object id="5" name="fence" asset="fence" x="750" y="170" rotation="0" scale="3" visible="1" />
     <object id="59" name="lamp_post" asset="lamp_post" x="540" y="68" rotation="0" scale="4" visible="1" />
+    <object id="100" name="point_light_1" asset="point_light_1" x="500" y="52" visible="1">
+      <properties>
+        <property name="height" value="11" />
+        <property name="radius" value="18" />
+        <property name="intensity" value="1.0" />
+      </properties>
+    </object>
     <object id="6" name="rock" asset="rock_1" x="600" y="-10" rotation="0" scale="3" visible="1" />
     <object id="6" name="rock" asset="rock_2" x="545" y="-20" rotation="0" scale="2" visible="1" />
     <object id="6" name="rock" asset="rock_1" x="425" y="80" rotation="90" scale="2.5" visible="1" />
@@ -58,6 +65,13 @@
     <object id="8" name="fence" asset="fence" x="285" y="195" rotation="90" scale="2" visible="1" />
     <object id="8" name="fence" asset="fence" x="285" y="215" rotation="90" scale="2" visible="1" />
     <object id="59" name="lamp_post" asset="lamp_post" x="315" y="150" rotation="0" scale="3" visible="1" />
+    <object id="101" name="point_light_1" asset="point_light_1" x="305" y="130" visible="1">
+      <properties>
+        <property name="height" value="8" />
+        <property name="radius" value="18" />
+        <property name="intensity" value="1.0" />
+      </properties>
+    </object>
     <object id="68" name="cat" asset="cat" x="355" y="130" rotation="0" scale="0.5" visible="1" />
     <object id="1" name="tree" asset="tree_4" x="345" y="315" rotation="45" scale="6" visible="1" />
     <object id="30" name="house" asset="house_5" x="290" y="125" rotation="90" scale="3.5" visible="1" />
@@ -75,6 +89,13 @@
     <object id="1" name="crate" asset="crate_1" x="430" y="-40" rotation="0" scale="1.5" visible="1" />
     <object id="39" name="person" asset="person_3" x="430" y="-65" rotation="180" scale="1.5" visible="1" />
     <object id="59" name="lamp_post" asset="lamp_post" x="455" y="-45" rotation="0" scale="3.5" visible="1" />
+    <object id="102" name="point_light_1" asset="point_light_1" x="430" y="-40" visible="1">
+      <properties>
+        <property name="height" value="9.5" />
+        <property name="radius" value="18" />
+        <property name="intensity" value="1.0" />
+      </properties>
+    </object>
     <object id="1" name="tree" asset="tree_4" x="320" y="-65" rotation="0" scale="5" visible="1" />
     <object id="1" name="tree" asset="tree_2" x="350" y="-105" rotation="0" scale="4" visible="1" />
     <object id="1" name="tree" asset="tree_3" x="415" y="-65" rotation="0" scale="5" visible="1" />
