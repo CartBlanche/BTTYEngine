@@ -78,8 +78,10 @@ public sealed class Audio3DGame : Game
     private float knightSlashElapsedSeconds;
     private float dragonVisualScaleMultiplier = 1f;
     private float dragonVisualRotationRadians;
-    private float dragonFlightRadius = 22f;
+    private float dragonFlightRadiusX = 22f;
+    private float dragonFlightRadiusZ = 22f;
     private float dragonBankAngleDegrees;
+    private bool dragonAutoBankEnabled;
 
     private const float VillageMapCenterX = 320f;
     private const float VillageMapCenterY = 25f;
@@ -467,7 +469,7 @@ public sealed class Audio3DGame : Game
         const float angularSpeed = 0.78f;
 
         dragonAngle += angularSpeed * dt;
-        Vector3 newPos = listenerPosition + new Vector3(MathF.Cos(dragonAngle) * dragonFlightRadius, 2.5f, MathF.Sin(dragonAngle) * dragonFlightRadius);
+        Vector3 newPos = listenerPosition + new Vector3(MathF.Cos(dragonAngle) * dragonFlightRadiusX, 2.5f, MathF.Sin(dragonAngle) * dragonFlightRadiusZ);
         Vector3 velocity = dt > 0f ? (newPos - dragonFlightEmitter.Position) / dt : Vector3.Zero;
         dragonFlightEmitter.Velocity = velocity;
         dragonFlightEmitter.Position = newPos;
@@ -833,8 +835,10 @@ public sealed class Audio3DGame : Game
         villagePointLights.Clear();
         dragonVisualScaleMultiplier = 1f;
         dragonVisualRotationRadians = 0f;
-        dragonFlightRadius = 22f;
+        dragonFlightRadiusX = 22f;
+        dragonFlightRadiusZ = 22f;
         dragonBankAngleDegrees = 0f;
+        dragonAutoBankEnabled = false;
 
         try
         {
@@ -854,8 +858,11 @@ public sealed class Audio3DGame : Game
                     {
                         dragonVisualScaleMultiplier = scaleMultiplier;
                         dragonVisualRotationRadians = MathHelper.ToRadians(rotationDegrees);
-                        dragonFlightRadius = Math.Max(ReadObjectFloatProperty(obj, "flightRadius", dragonFlightRadius), 1f);
+                        float legacyRadius = Math.Max(ReadObjectFloatProperty(obj, "flightRadius", dragonFlightRadiusX), 1f);
+                        dragonFlightRadiusX = Math.Max(ReadObjectFloatProperty(obj, "flightRadiusX", legacyRadius), 1f);
+                        dragonFlightRadiusZ = Math.Max(ReadObjectFloatProperty(obj, "flightRadiusZ", legacyRadius), 1f);
                         dragonBankAngleDegrees = ReadObjectFloatProperty(obj, "bankAngleDeg", dragonBankAngleDegrees);
+                        dragonAutoBankEnabled = ReadObjectBoolProperty(obj, "autoBank", dragonAutoBankEnabled);
                     }
 
                     // Parse point light objects
@@ -986,6 +993,37 @@ public sealed class Audio3DGame : Game
 
         if (bool.TryParse(value, out bool parsedBool))
             return parsedBool;
+
+        return fallback;
+    }
+
+    private static bool ReadObjectBoolProperty(XElement obj, string propertyName, bool fallback)
+    {
+        XElement? properties = obj.Element("properties");
+        if (properties == null)
+            return fallback;
+
+        foreach (XElement property in properties.Elements("property"))
+        {
+            string? name = (string?)property.Attribute("name");
+            if (!string.Equals(name, propertyName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string? value = (string?)property.Attribute("value") ?? property.Value;
+            if (string.IsNullOrWhiteSpace(value))
+                return fallback;
+
+            value = value.Trim();
+            if (value == "1")
+                return true;
+            if (value == "0")
+                return false;
+
+            if (bool.TryParse(value, out bool parsedBool))
+                return parsedBool;
+
+            return fallback;
+        }
 
         return fallback;
     }
@@ -1322,7 +1360,11 @@ public sealed class Audio3DGame : Game
 
         float yaw = MathF.Atan2(forward.Z, forward.X);
         float scale = 0.8f * Math.Max(dragonVisualScaleMultiplier, 0.01f);
-        float bankRadians = dragonFlightActive ? MathHelper.ToRadians(dragonBankAngleDegrees) : 0f;
+        float bankDegrees = dragonBankAngleDegrees;
+        if (dragonFlightActive && dragonAutoBankEnabled)
+            bankDegrees *= MathF.Abs(MathF.Cos(dragonAngle));
+
+        float bankRadians = dragonFlightActive ? MathHelper.ToRadians(bankDegrees) : 0f;
         Matrix worldMatrix = Matrix.CreateScale(scale)
                           * Matrix.CreateRotationX(bankRadians)
                           * Matrix.CreateRotationY(dragonVisualRotationRadians - yaw)

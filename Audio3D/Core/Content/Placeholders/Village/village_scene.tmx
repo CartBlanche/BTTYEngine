@@ -111,8 +111,10 @@
     <object id="74" name="player" asset="person_4" x="388" y="106" rotation="0" scale="1" visible="0" />
     <object id="75" name="dragon" asset="dragon" x="549" y="106" rotation="-45" scale="0.5" visible="0">
       <properties>
-        <property name="flightRadius" type="float" value="30" />
+        <property name="flightRadiusX" type="float" value="30" />
+        <property name="flightRadiusZ" type="float" value="20" />
         <property name="bankAngleDeg" type="float" value="45" />
+        <property name="autoBank" type="bool" value="true" />
       </properties>
     </object>
   </objectgroup>
