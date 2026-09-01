@@ -24,7 +24,7 @@
     <object id="100" name="point_light_1" asset="point_light_1" x="500" y="52" visible="1">
       <properties>
         <property name="height" value="11" />
-        <property name="radius" value="18" />
+        <property name="radius" value="15" />
         <property name="intensity" value="1.0" />
       </properties>
     </object>
@@ -68,7 +68,7 @@
     <object id="101" name="point_light_1" asset="point_light_1" x="305" y="130" visible="1">
       <properties>
         <property name="height" value="8" />
-        <property name="radius" value="18" />
+        <property name="radius" value="12" />
         <property name="intensity" value="1.0" />
       </properties>
     </object>
@@ -88,11 +88,11 @@
     <object id="1" name="crate" asset="crate_3" x="410" y="-40" rotation="0" scale="1.5" visible="1" />
     <object id="1" name="crate" asset="crate_1" x="430" y="-40" rotation="0" scale="1.5" visible="1" />
     <object id="39" name="person" asset="person_3" x="430" y="-65" rotation="180" scale="1.5" visible="1" />
-    <object id="59" name="lamp_post" asset="lamp_post" x="455" y="-45" rotation="0" scale="3.5" visible="1" />
-    <object id="102" name="point_light_1" asset="point_light_1" x="430" y="-40" visible="1">
+    <object id="59" name="lamp_post" asset="lamp_post" x="420" y="-35" rotation="0" scale="3.5" visible="1" />
+    <object id="102" name="point_light_1" asset="point_light_1" x="408" y="-35" visible="1">
       <properties>
         <property name="height" value="9.5" />
-        <property name="radius" value="18" />
+        <property name="radius" value="12" />
         <property name="intensity" value="1.0" />
       </properties>
     </object>
