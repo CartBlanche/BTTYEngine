@@ -109,6 +109,11 @@
     <object id="1" name="tree" asset="tree_3" x="730" y="-65" rotation="0" scale="5" visible="1" />
     <object id="1" name="tree" asset="tree_5" x="810" y="-105" rotation="0" scale="4" visible="1" />
     <object id="74" name="player" asset="person_4" x="388" y="106" rotation="0" scale="1" visible="0" />
-    <object id="75" name="dragon" asset="dragon" x="549" y="106" rotation="0" scale="0.4" visible="0" />
+    <object id="75" name="dragon" asset="dragon" x="549" y="106" rotation="-45" scale="0.5" visible="0">
+      <properties>
+        <property name="flightRadius" type="float" value="30" />
+        <property name="bankAngleDeg" type="float" value="45" />
+      </properties>
+    </object>
   </objectgroup>
 </map>

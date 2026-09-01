@@ -78,6 +78,8 @@ public sealed class Audio3DGame : Game
     private float knightSlashElapsedSeconds;
     private float dragonVisualScaleMultiplier = 1f;
     private float dragonVisualRotationRadians;
+    private float dragonFlightRadius = 22f;
+    private float dragonBankAngleDegrees;
 
     private const float VillageMapCenterX = 320f;
     private const float VillageMapCenterY = 25f;
@@ -462,11 +464,10 @@ public sealed class Audio3DGame : Game
         if (!dragonFlightActive)
             return;
 
-        const float radius = 22f;
         const float angularSpeed = 0.78f;
 
         dragonAngle += angularSpeed * dt;
-        Vector3 newPos = listenerPosition + new Vector3(MathF.Cos(dragonAngle) * radius, 2.5f, MathF.Sin(dragonAngle) * radius);
+        Vector3 newPos = listenerPosition + new Vector3(MathF.Cos(dragonAngle) * dragonFlightRadius, 2.5f, MathF.Sin(dragonAngle) * dragonFlightRadius);
         Vector3 velocity = dt > 0f ? (newPos - dragonFlightEmitter.Position) / dt : Vector3.Zero;
         dragonFlightEmitter.Velocity = velocity;
         dragonFlightEmitter.Position = newPos;
@@ -832,6 +833,8 @@ public sealed class Audio3DGame : Game
         villagePointLights.Clear();
         dragonVisualScaleMultiplier = 1f;
         dragonVisualRotationRadians = 0f;
+        dragonFlightRadius = 22f;
+        dragonBankAngleDegrees = 0f;
 
         try
         {
@@ -851,6 +854,8 @@ public sealed class Audio3DGame : Game
                     {
                         dragonVisualScaleMultiplier = scaleMultiplier;
                         dragonVisualRotationRadians = MathHelper.ToRadians(rotationDegrees);
+                        dragonFlightRadius = Math.Max(ReadObjectFloatProperty(obj, "flightRadius", dragonFlightRadius), 1f);
+                        dragonBankAngleDegrees = ReadObjectFloatProperty(obj, "bankAngleDeg", dragonBankAngleDegrees);
                     }
 
                     // Parse point light objects
@@ -1317,7 +1322,9 @@ public sealed class Audio3DGame : Game
 
         float yaw = MathF.Atan2(forward.Z, forward.X);
         float scale = 0.8f * Math.Max(dragonVisualScaleMultiplier, 0.01f);
+        float bankRadians = dragonFlightActive ? MathHelper.ToRadians(dragonBankAngleDegrees) : 0f;
         Matrix worldMatrix = Matrix.CreateScale(scale)
+                          * Matrix.CreateRotationX(bankRadians)
                           * Matrix.CreateRotationY(dragonVisualRotationRadians - yaw)
                           * Matrix.CreateTranslation(pos + new Vector3(0f, 2.5f, 0f));
 
