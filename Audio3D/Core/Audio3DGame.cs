@@ -247,7 +247,7 @@ public sealed class Audio3DGame : Game
 #endif
         if (Pressed(keyboard, Keys.D4))
         {
-            audio.PlayOneShot(Audio3DManager.CueDragonCry, dragonNestEmitter);
+            audio.PlayOneShot(Audio3DManager.CueDragonCry, dragonFlightEmitter);
             StartDragonFlight();
         }
 
