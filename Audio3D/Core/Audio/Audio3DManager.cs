@@ -14,6 +14,7 @@ public sealed class Audio3DManager : IDisposable
     public const string CueDragonCry = "dragon.cry";
     public const string CueDragonFlap = "dragon.flap";
     public const string CueDragonFire = "dragon.fire";
+    public const string CueNightAmbience = "night.ambience";
 
     private readonly AudioListener listener = new();
     private readonly AudioEmitter scratchEmitter = new();
@@ -21,6 +22,7 @@ public sealed class Audio3DManager : IDisposable
 
     private readonly Dictionary<string, SoundEffect> sounds = new();
     private readonly List<ActiveSound> activeSounds = new();
+    private SoundEffectInstance? ambienceInstance;
 
     public Audio3DManager(ContentManager content)
     {
@@ -36,6 +38,28 @@ public sealed class Audio3DManager : IDisposable
         sounds[CueDragonCry] = content.Load<SoundEffect>("Audio/dragon-studio-epic-dragon-roar-364481");
         sounds[CueDragonFlap] = content.Load<SoundEffect>("Audio/dragon-studio-dragon-wings-flap");
         sounds[CueDragonFire] = content.Load<SoundEffect>("Audio/dragon-studio-dragon-breath-fire-epic-sound");
+        sounds[CueNightAmbience] = LoadOrFallback(content, "Audio/night-ambience", () => TestToneFactory.CreateSine(220f, 0.35f, 0.0f));
+    }
+
+    public void StartNightAmbienceLoop(float volume = 0.35f)
+    {
+        if (!sounds.TryGetValue(CueNightAmbience, out SoundEffect? ambience))
+            return;
+
+        ambienceInstance?.Stop();
+        ambienceInstance?.Dispose();
+
+        ambienceInstance = ambience.CreateInstance();
+        ambienceInstance.IsLooped = true;
+        ambienceInstance.Volume = MathHelper.Clamp(volume, 0f, 1f);
+        ambienceInstance.Play();
+    }
+
+    public void StopNightAmbienceLoop()
+    {
+        ambienceInstance?.Stop();
+        ambienceInstance?.Dispose();
+        ambienceInstance = null;
     }
 
     public void SetListener(Vector3 position, Vector3 forward, Vector3 up, Vector3 velocity)
@@ -100,6 +124,8 @@ public sealed class Audio3DManager : IDisposable
 
     public void Dispose()
     {
+        StopNightAmbienceLoop();
+
         foreach (ActiveSound active in activeSounds)
             active.Instance.Dispose();
         activeSounds.Clear();

@@ -157,6 +157,7 @@ public sealed class Audio3DGame : Game
     protected override void LoadContent()
     {
         audio = new Audio3DManager(Content);
+        audio.StartNightAmbienceLoop(0.32f);
 
         voxelEffect = new VoxelEffect(Content.Load<Effect>("VoxelEffect"));
 

@@ -1,0 +1,57 @@
+#----------------------------- Global Properties ----------------------------#
+
+/outputDir:bin/$(Platform)
+/intermediateDir:obj/$(Platform)
+/platform:DesktopGL
+/config:$(Configuration)
+/profile:HiDef
+/compress:False
+
+#---------------------------------- Content ---------------------------------#
+
+#begin VoxelEffect.fx
+/importer:EffectImporter
+/processor:EffectProcessor
+/build:VoxelEffect.fx
+
+#begin Audio/CatSound.wav
+/importer:WavImporter
+/processor:SoundEffectProcessor
+/processorParam:Quality=Best
+/build:Audio/CatSound.wav
+
+#begin Audio/sword-swing.mp3
+/importer:Mp3Importer
+/processor:SoundEffectProcessor
+/processorParam:Quality=Best
+/build:Audio/sword-swing.mp3
+
+#begin Audio/DogSound.wav
+/importer:WavImporter
+/processor:SoundEffectProcessor
+/processorParam:Quality=Best
+/build:Audio/DogSound.wav
+
+#begin Audio/dragon-studio-epic-dragon-roar-364481.mp3
+/importer:Mp3Importer
+/processor:SoundEffectProcessor
+/processorParam:Quality=Best
+/build:Audio/dragon-studio-epic-dragon-roar-364481.mp3
+
+#begin Audio/dragon-studio-dragon-wings-flap.mp3
+/importer:Mp3Importer
+/processor:SoundEffectProcessor
+/processorParam:Quality=Best
+/build:Audio/dragon-studio-dragon-wings-flap.mp3
+
+#begin Audio/dragon-studio-dragon-breath-fire-epic-sound.mp3
+/importer:Mp3Importer
+/processor:SoundEffectProcessor
+/processorParam:Quality=Best
+/build:Audio/dragon-studio-dragon-breath-fire-epic-sound.mp3
+
+#begin Audio/night-ambience.mp3
+/importer:Mp3Importer
+/processor:SoundEffectProcessor
+/processorParam:Quality=Best
+/build:Audio/night-ambience.mp3
