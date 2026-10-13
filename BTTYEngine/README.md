@@ -18,6 +18,40 @@ Add a project reference from your game project to `BTTYEngine.csproj`:
 
 ---
 
+## 3D audio helpers
+
+For games that need positional sound, the engine includes a small reusable 3D audio layer built on MonoGame's `AudioListener`/`AudioEmitter` APIs.
+
+```csharp
+using BTTYEngine;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Content;
+
+var audio = new Audio3DManager(content);
+var emitter = new SpatialEmitter
+{
+    Position = new Vector3(10f, 0f, 0f),
+    Forward = Vector3.Forward,
+    Up = Vector3.Up,
+};
+
+audio.RegisterSound("explosion", "Audio/explosion");
+audio.SetListener(camera.Position, camera.Forward, camera.Up, cameraVelocity);
+audio.PlayOneShot("explosion", emitter, volume: 0.9f);
+audio.Update();
+```
+
+The reusable pieces are:
+
+- `IAudioEmitter` for any world object that emits sound
+- `SpatialEmitter` for a simple positional emitter
+- `Audio3DManager` for registering sounds, updating 3D attenuation, and playing one-shots
+- `TestToneFactory` for generating procedural fallback tones when a content asset is missing
+
+These are intentionally generic and do not hardcode gameplay-specific cues such as dog, cat, or dragon sounds. Your game can register its own names and content assets without pulling in a demo scene.
+
+---
+
 ## Camera system
 
 ### The interface
