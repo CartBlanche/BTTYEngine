@@ -1,9 +1,0 @@
-<Solution>
-  <Folder Name="/Core/">
-    <Project Path="Core/Audio3D.Core.csproj" />
-  </Folder>
-  <Folder Name="/Desktop/">
-    <Project Path="Desktop/Audio3D.Desktop.csproj" />
-  </Folder>
-  <Project Path="../BTTYEngine/BTTYEngine.csproj" />
-</Solution>
