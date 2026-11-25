@@ -40,7 +40,12 @@ namespace AnimationDemo
         int _condition;                          // index into Conditions: one condition preset at a time
         readonly List<Animator> _animators = new List<Animator>();
         bool _walking = true;                       // the base motion: walk or idle
-        bool _waving, _limp, _breathing = true, _stooped;
+        bool _waving, _limp, _breathing = true, _stooped, _feetIk, _holding;
+        TwoBoneIk _legL, _legR, _armR;
+        Matrix[] _ikScratch;
+        VoxelPart _sword, _step;
+        float _soleOffset;                       // ankle joint height above the sole, in puppet local units
+        const int StepX = -4, StepZ = 2, StepSize = 9, StepHeight = 3;     // the step block, in cells in the puppet's own space
         const float BlendSeconds = 0.35f;
         readonly RigBatcher _batcher = new RigBatcher();
         const float PuppetScale = 0.22f;
@@ -82,6 +87,8 @@ namespace AnimationDemo
             if (arg == "--limp") { _limp = true; return true; }
             if (arg == "--condition") { _condition = Math.Max(0, Array.IndexOf(Conditions, next())); return true; }   // none, shiver, drunk, zombie or palsy
             if (arg == "--stoop") { _stooped = true; return true; }
+            if (arg == "--feet") { _feetIk = true; return true; }
+            if (arg == "--hold") { _holding = true; return true; }
             if (arg == "--count") { _count = int.Parse(next()); return true; }
             if (arg == "--per-part") { _batched = false; return true; }
             return false;
@@ -98,6 +105,10 @@ namespace AnimationDemo
             var modsLoaded = ModifierDb.LoadFromFiles(_rig, Path.Combine(AppContext.BaseDirectory, "Defs", "clips", "humanoid.modifiers.json"));
             if (!modsLoaded.Ok) throw new InvalidDataException("Modifier presets are invalid:\n" + string.Join("\n", modsLoaded.Diagnostics));
             _modifiers = modsLoaded.Value;
+            _legL = new TwoBoneIk(_rig, "hipL", "kneeL", "ankleL"); _legR = new TwoBoneIk(_rig, "hipR", "kneeR", "ankleR"); _armR = new TwoBoneIk(_rig, "shoulderR", "elbowR", "handR");
+            _ikScratch = new Matrix[_rig.JointCount];
+            _sword = VoxelPart.Box("sword", 1, 1, 9, new Color(190, 195, 205), new Vector3(0, 0, 1), new[] { (0, 0, 0, new Color(110, 70, 40)), (0, 0, 1, new Color(110, 70, 40)) });
+            _step = VoxelPart.Box("step", StepSize, StepHeight, StepSize, new Color(150, 120, 90), Vector3.Zero);
             _joints = new Matrix[_rig.JointCount]; _parts = new Matrix[_rig.Parts.Count]; _pose = _rig.NewPose();
 
             for (int i = 0; i < 100; i++) _animators.Add(BuildAnimator(i));
@@ -158,6 +169,8 @@ namespace AnimationDemo
                 if (Pressed(Keys.K)) { _condition = (_condition + 1) % Conditions.Length; changed = true; }
                 if (Pressed(Keys.B)) { _breathing = !_breathing; changed = true; }
                 if (Pressed(Keys.T)) { _stooped = !_stooped; changed = true; }
+                if (Pressed(Keys.F)) _feetIk = !_feetIk;
+                if (Pressed(Keys.G)) _holding = !_holding;
                 if (changed) ApplyToggles();
                 if (Pressed(Keys.J)) _gizmos = !_gizmos;
             }
@@ -208,6 +221,7 @@ namespace AnimationDemo
                 int gx = i % side, gz = i / side;
                 _animators[i].Evaluate(_pose);
                 var root = Matrix.CreateScale(PuppetScale) * Matrix.CreateRotationY(MathF.PI * 0.15f) * Matrix.CreateTranslation(16f + (gx - (side - 1) / 2f) * Spacing, 0.25f, 16f + (gz - (side - 1) / 2f) * Spacing);
+                if (_feetIk) PlantFeet(root);
                 _rig.Evaluate(_pose, root, _joints, _parts);
                 if (_batched) _batcher.Add(_rig, _parts);
                 else DrawPerPart();
@@ -226,6 +240,7 @@ namespace AnimationDemo
                     _drawCalls++;
                 }
             }
+            DrawExtras();
             if (_gizmos && _count == 1) DrawGizmos();
             _drawMs = sw.Elapsed.TotalMilliseconds - _poseMs;
         }
@@ -242,6 +257,45 @@ namespace AnimationDemo
                 GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, verts, 0, verts.Length, idx, 0, idx.Length / 3);
                 _drawCalls++;
             }
+        }
+
+        // Keeps each foot on the floor, or on the step block when it swings over it: the walk's own foot position is used unless it would sink.
+        void PlantFeet(Matrix root)
+        {
+            var inv = Matrix.Invert(root);
+            float stepTop = ((StepHeight - 1) * Voxel.SIZE + Voxel.HALF_SIZE);
+            float x0 = StepX * Voxel.SIZE - Voxel.HALF_SIZE, x1 = x0 + StepSize * Voxel.SIZE, z0 = StepZ * Voxel.SIZE - Voxel.HALF_SIZE, z1 = z0 + StepSize * Voxel.SIZE;
+            foreach (var (ik, ankle, hip) in new[] { (_legL, _rig.IndexOf("ankleL"), _rig.IndexOf("hipL")), (_legR, _rig.IndexOf("ankleR"), _rig.IndexOf("hipR")) })
+            {
+                _rig.EvaluateJoints(_pose, root, _ikScratch);
+                var local = Vector3.Transform(_ikScratch[ankle].Translation, inv);
+                float ground = (local.X > x0 && local.X < x1 && local.Z > z0 && local.Z < z1 ? stepTop : -Voxel.HALF_SIZE * 0f) + _soleOffset;
+                if (local.Y >= ground) continue;
+                var target = Vector3.Transform(new Vector3(local.X, ground, local.Z), root);
+                var pole = Vector3.Transform(Vector3.Transform(_ikScratch[hip].Translation, inv) + new Vector3(0, -0.3f, 3f), root);
+                ik.Solve(_pose, root, target, pole, 1f, _ikScratch);
+            }
+        }
+
+        // The held sword and the step block, drawn on their own (a part's world matrix is just its joint, or a spot in the puppet's space).
+        void DrawExtras()
+        {
+            VoxelFx.SetTint(Vector3.One);
+            var root = Matrix.CreateScale(PuppetScale) * Matrix.CreateRotationY(MathF.PI * 0.15f) * Matrix.CreateTranslation(16f, 0.25f, 16f);
+            if (_feetIk && _count == 1) DrawPart(_step, Matrix.CreateTranslation(-_step.PivotInMesh + new Vector3(StepX, 0, StepZ) * Voxel.SIZE) * root);
+            if (_holding)
+            {
+                int side = (int)Math.Ceiling(Math.Sqrt(_count));
+                // Joint matrices of the last puppet drawn are in _joints; for a crowd, hold it only for the first one.
+                if (_count == 1) DrawPart(_sword, Matrix.CreateTranslation(-_sword.PivotInMesh) * _joints[_rig.IndexOf("handR")]);
+            }
+        }
+
+        void DrawPart(VoxelPart part, Matrix world)
+        {
+            VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
+            GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, part.Vertices, 0, part.VertexCount, part.Indices, 0, part.Indices.Length / 3);
+            _drawCalls++;
         }
 
         // Small bright cubes at every joint so the pivots can be seen turning limbs without drifting.
@@ -265,6 +319,8 @@ namespace AnimationDemo
             yield return "K = Next condition";
             yield return "B = Breathing";
             yield return "T = Stoop";
+            yield return "F = Feet plant (step)";
+            yield return "G = Grip sword";
             yield return "J = Joint markers (one puppet)";
         }
 
