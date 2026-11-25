@@ -8,4 +8,8 @@
     <ProjectReference Include="..\..\BTTYEngine\BTTYEngine.csproj" />
     <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.5.4986-develop" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- One shared terrain function for the water benchmark and the Fluids demo. -->
+    <Compile Include="..\..\Demos\BTTYDemoHost\RiverTerrain.cs" Link="RiverTerrain.cs" />
+  </ItemGroup>
 </Project>

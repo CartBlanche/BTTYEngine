@@ -6,6 +6,7 @@ using BTTYEngine;
 using BTTYEngine.Chemistry;
 using BTTYEngine.Defs;
 using BTTYEngine.Diagnostics;
+using BTTYEngine.Fluids;
 using BTTYEngine.Sim;
 using Microsoft.Xna.Framework;
 
@@ -31,6 +32,7 @@ namespace BTTYSim
                     case "validate": return Validate(args.Skip(1).ToArray());
                     case "explain": return Explain(args.Skip(1).ToArray());
                     case "run": return Run(args.Skip(1).ToArray());
+                    case "water": return Water(args.Skip(1).ToArray());
                     default: return Usage();
                 }
             }
@@ -39,7 +41,7 @@ namespace BTTYSim
 
         static int Usage()
         {
-            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE]");
+            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | water [--steps N] [--rate N] [--iterations N] [--film N] [--map]");
             return 2;
         }
 
@@ -123,6 +125,58 @@ namespace BTTYSim
                 else pos.Add(a[i]);
             }
             return (pos, opts);
+        }
+
+        /// <summary>Headless cellular water benchmark: a spring on a hill runs to a lake and an outlet. Prints cost per step and a state hash.</summary>
+        static int Water(string[] a)
+        {
+            var (_, o) = Split(a);
+            int steps = int.Parse(o.GetValueOrDefault("--steps", "3000"));
+            int rate = int.Parse(o.GetValueOrDefault("--rate", "120"));
+            int iterations = int.Parse(o.GetValueOrDefault("--iterations", "3"));
+            int film = int.Parse(o.GetValueOrDefault("--film", "5"));
+            var world = new VoxelWorld(2, 2, 1);
+            int Height(int x, int z) => BTTYDemoHost.RiverTerrain.Height(x, z);
+            var c = new Color(100, 100, 100);
+            for (int x = 0; x < 32; x++) for (int z = 0; z < 32; z++) for (int y = 0; y < Height(x, z); y++) world.SetVoxel(x, y, z, true, 1, VoxelType.Ground, c, c);
+            var sim = new FluidSim(world) { FilmEvaporation = film, SpreadIterations = iterations };
+            var sp = BTTYDemoHost.RiverTerrain.Spring; var ou = BTTYDemoHost.RiverTerrain.Outlet;
+            sim.AddSource(sp.x, Height(sp.x, sp.z) + 1, sp.z, rate);
+            sim.AddDrain(ou.x, Height(ou.x, ou.z), ou.z);
+            var cells = new List<FluidCell>();
+            long alloc0 = GC.GetAllocatedBytesForCurrentThread();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            double worst = 0; long last = sw.ElapsedTicks;
+            for (int t = 0; t < steps; t++)
+            {
+                sim.Step(new SimStep(t * 2, 1f / 60f, 0));
+                long now = sw.ElapsedTicks; double ms = (now - last) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; last = now;
+                if (t > 10) worst = Math.Max(worst, ms);
+            }
+            sw.Stop();
+            long alloc = GC.GetAllocatedBytesForCurrentThread() - alloc0;
+            Console.WriteLine($"steps {steps} rate {rate} iterations {iterations}");
+            Console.WriteLine($"cells {sim.CellCount} pending {sim.PendingCount} volume {sim.Volume / (double)FluidSim.MaxLevel:0.0} cells' worth");
+            Console.WriteLine($"avg {sw.Elapsed.TotalMilliseconds / steps:0.000} ms/step, worst {worst:0.000} ms, allocated {alloc / steps} bytes/step");
+            Console.WriteLine($"hash {sim.StateHash():x16}");
+            if (o.ContainsKey("--map"))
+            {
+                // Top-down view: water depth per column (total level), '#' = terrain with no water, one row per z.
+                sim.GetCells(cells);
+                var depth = new int[32, 32];
+                foreach (var cell in cells) depth[cell.X, cell.Z] += cell.Level;
+                for (int z = 0; z < 32; z++)
+                {
+                    var row = new char[32];
+                    for (int x = 0; x < 32; x++)
+                    {
+                        int d = depth[x, z];
+                        row[x] = d == 0 ? '#' : d < FluidSim.MaxLevel / 8 ? '.' : d < FluidSim.MaxLevel / 2 ? 'o' : d < FluidSim.MaxLevel ? 'O' : '@';
+                    }
+                    Console.WriteLine(new string(row));
+                }
+            }
+            return 0;
         }
 
         static int Run(string[] a)

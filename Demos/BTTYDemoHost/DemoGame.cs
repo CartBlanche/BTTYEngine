@@ -100,6 +100,13 @@ namespace BTTYDemoHost
         protected override void LoadContent()
         {
             ParseArgs(); // after the subclass constructor, so HandleArg can use its fields
+            if (_maxFrames >= 0)
+            {
+                // Scripted runs use a fixed 1/60 s step anyway, so there is no reason to wait for real time or vsync.
+                IsFixedTimeStep = false;
+                _graphics.SynchronizeWithVerticalRetrace = false;
+                _graphics.ApplyChanges();
+            }
             Window.Title = Title;
             _sprites = new SpriteBatch(GraphicsDevice);
             _overlay = new DebugOverlay(GraphicsDevice);

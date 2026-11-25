@@ -6,9 +6,12 @@ Separate DesktopGL executables that prove each engine feature before VoxelShoote
 |---|---|
 | `BTTYDemoHost` | Shared host: window, voxel effect, world, orbit camera, particles, `SimClock`, telemetry and a SpriteBatch debug overlay with a built-in bitmap font (no content font needed). |
 | `ChemistryDemo` | **Burn and Douse**: a grass field with a stone wall (and a gap), a wooden fence, a straw hut and trees. Every spread, stop and burn-out comes from `Demos/Defs/*.json`. |
+| `FluidsDemo` | Cellular water on voxel terrain: a spring on a hill runs down a carved channel into a lake and out through an outlet. Pour with the mouse, dig with the other button and watch the water follow. |
 | `FireDemo` | The existing Doom-style fire on the host. Baseline for the Chemistry demo. |
 
-Run: `dotnet run --project Demos/ChemistryDemo` or `Demos/FireDemo`.
+Run: `dotnet run --project Demos/ChemistryDemo`, `Demos/FluidsDemo` or `Demos/FireDemo`.
+
+FluidsDemo keys: Space starts and resets, hold LMB to pour water at the cursor, hold RMB to dig, F toggles the spring, D opens and shuts the outlet, P pauses. `--auto` starts with the spring on. Scripted runs (`--frames`) now skip vsync and real-time waiting, so they finish in seconds.
 
 Keys, all demos: arrows orbit, W/S zoom, Q/E raise or lower the target, Tab shows every counter and recent event, H hides the whole HUD (for video capture), Esc quits. The keys are also listed on screen, one per line, down the right side.
 FireDemo: Space impact fire, R reset. ChemistryDemo (Space starts the run, and pressing Space again resets everything to the initial state and waits; P pauses): left click ignites the voxel under the mouse, a rain cloud follows the mouse and hold right click makes it rain onto the first voxel below each drop (1 water, 2 petrol; petrol soaks cells so they ignite far more easily), - and + change the game-wide spread rate, M launches a burning meteor at the point under the cloud (crates, drawn as cubes, catch fire from burning grass and burn out), wet voxels tint blue, petrol-soaked ones purple and burning ones orange (the tint clears as they dry or evaporate), V cycles the wind (none, east, west, south, north), P pauses. Chemistry-only flags: `--defs DIR` (default: the copied `Defs/`), `--auto` (ignite at frame 5, water cloud from frame 90 to 130), `--auto-petrol` (petrol on a strip, then ignite), `--auto-meteor` (a meteor strikes at frame 5), `--reset-at N`.

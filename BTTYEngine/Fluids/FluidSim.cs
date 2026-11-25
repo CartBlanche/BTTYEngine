@@ -32,6 +32,7 @@ namespace BTTYEngine.Fluids
         HashSet<long> _next = new HashSet<long>();
         readonly List<long> _order = new List<long>();
         readonly List<(long key, int delta)> _flows = new List<(long, int)>();
+        readonly Dictionary<long, int> _inflow = new Dictionary<long, int>();
         readonly List<(long key, int rate)> _sources = new List<(long, int)>();
         readonly HashSet<long> _drains = new HashSet<long>();
 
@@ -42,6 +43,9 @@ namespace BTTYEngine.Fluids
         public int FallRate { get; set; } = MaxLevel;
         /// <summary>Divisor for sideways levelling: a cell passes (difference / SpreadDivisor) per lower neighbour per step. At least 5 so four neighbours can never take more than the cell has; lower values are clamped to 5.</summary>
         public int SpreadDivisor { get; set; } = 5;
+
+        /// <summary>How many sideways levelling passes run per step. More passes make water spread faster; 1 is the cheapest.</summary>
+        public int SpreadIterations { get; set; } = 3;
 
         public long TotalAdded { get; private set; }
         public long TotalDrained { get; private set; }
@@ -200,7 +204,7 @@ namespace BTTYEngine.Fluids
             _order.Clear();
             foreach (var k in _active) _order.Add(k);
             _order.Sort();
-            int rot = (int)(step.Tick & 3);
+            int rot = (int)((step.Tick / Math.Max(1, Divisor)) & 3);   // the system only sees every Divisor-th tick, so count its own steps
             int processed = 0;
 
             // Phase A: fall, lowest cells first (a column drops through in one step; that cascade is vertical only, so it has no sideways bias).
@@ -218,41 +222,53 @@ namespace BTTYEngine.Fluids
                 }
             }
 
-            // Phase B: level out sideways. Every flow is decided from the same snapshot and applied afterwards, so the processing order
-            // cannot push water in one direction. A cell only spreads when it is supported (solid or full water below).
-            _flows.Clear();
+            // Phase B: level out sideways, SpreadIterations times. Every flow in an iteration is decided from the same snapshot and applied
+            // afterwards, so the processing order cannot push water in one direction. A cell only spreads when it is supported (solid or
+            // full water below). Water reaching an unsupported neighbour (a ledge) is handed over whole, since it falls straight away.
             int evaporated = 0;
-            foreach (long key in _order)
+            for (int it = 0; it < Math.Max(1, SpreadIterations); it++)
             {
-                if (!_levels.TryGetValue(key, out int L) || L < 1) continue;
-                Unkey(key, out int x, out int y, out int z);
-                if (y > 0 && !Solid(x, y - 1, z) && Level(x, y - 1, z) < MaxLevel) continue;   // still falling: not supported yet
-
-                int remaining = L;
-                int flowsBefore = _flows.Count;
-                for (int i = 0; i < 4 && remaining > 0; i++)
+                _flows.Clear(); _inflow.Clear();
+                foreach (long key in _order)
                 {
-                    int d = (i + rot) & 3;
-                    int nx = x + Dx[d], nz = z + Dz[d];
-                    if (nx < 0 || nz < 0 || Solid(nx, y, nz)) continue;
-                    int nl = Level(nx, y, nz);
-                    int diff = L - nl;
-                    if (diff < 2) continue;
-                    int flow = Math.Min(remaining, diff / Math.Max(5, SpreadDivisor));
-                    if (flow < 1) continue;
-                    // A drain takes everything that reaches it; no residue is left lying next to it.
-                    if (_drains.Contains(Key(nx, y, nz))) flow = remaining;
-                    _flows.Add((key, -flow)); _flows.Add((Key(nx, y, nz), flow));
-                    remaining -= flow;
+                    if (!_levels.TryGetValue(key, out int L) || L < 1) continue;
+                    Unkey(key, out int x, out int y, out int z);
+                    if (y > 0 && !Solid(x, y - 1, z) && Level(x, y - 1, z) < MaxLevel) continue;   // still falling: not supported yet
+
+                    int remaining = L;
+                    int flowsBefore = _flows.Count;
+                    for (int i = 0; i < 4 && remaining > 0; i++)
+                    {
+                        int d = (i + rot + it) & 3;
+                        int nx = x + Dx[d], nz = z + Dz[d];
+                        if (nx < 0 || nz < 0 || Solid(nx, y, nz)) continue;
+                        long nk = Key(nx, y, nz);
+                        int nl = Level(nx, y, nz);
+                        int diff = L - nl;
+                        if (diff < 2) continue;
+                        int flow = Math.Min(remaining, diff / Math.Max(5, SpreadDivisor));
+                        bool ledge = y > 0 && !Solid(nx, y - 1, nz) && Level(nx, y - 1, nz) < MaxLevel;
+                        if (ledge)
+                        {
+                            _inflow.TryGetValue(nk, out int already);
+                            flow = Math.Min(Math.Min(remaining, diff / 2), Math.Max(0, MaxLevel - nl - already));
+                        }
+                        // A drain takes everything that reaches it; no residue is left lying next to it.
+                        if (_drains.Contains(nk)) flow = remaining;
+                        if (flow < 1) continue;
+                        _flows.Add((key, -flow)); _flows.Add((nk, flow));
+                        _inflow.TryGetValue(nk, out int inf); _inflow[nk] = inf + flow;
+                        remaining -= flow;
+                    }
+                    // A thin film that cannot spread any further dries up (optional; 0 keeps every drop).
+                    if (it == 0 && FilmEvaporation > 0 && L <= FilmEvaporation && _flows.Count == flowsBefore)
+                    { _flows.Add((key, -L)); evaporated += L; }
                 }
-                // A thin film that cannot spread any further dries up (optional; 0 keeps every drop).
-                if (FilmEvaporation > 0 && L <= FilmEvaporation && _flows.Count == flowsBefore)
-                { _flows.Add((key, -L)); evaporated += L; }
-            }
-            foreach (var (k, delta) in _flows)
-            {
-                _levels.TryGetValue(k, out int cur);
-                Set(k, cur + delta);
+                foreach (var (k, delta) in _flows)
+                {
+                    _levels.TryGetValue(k, out int cur);
+                    Set(k, cur + delta);
+                }
             }
             TotalEvaporated += evaporated;
 

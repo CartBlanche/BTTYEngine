@@ -223,7 +223,7 @@ namespace BTTYEngine.Tests
         [Fact]
         public void SpreadHasNoStrongDirectionalBias()
         {
-            var w = NewWorld(); Floor(w, 31);
+            var w = NewWorld(); Floor(w, 31); Basin(w, 1, 1, 29, 3);   // walled and symmetric about x = z = 15
             var sim = new FluidSim(w);
             sim.AddWater(15, 2, 15, M * 8);
             Run(sim, 400);
