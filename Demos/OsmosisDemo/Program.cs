@@ -30,7 +30,7 @@ namespace OsmosisDemo
     {
         OsmosisRuntime _osmosis;
         OsmosisDb _db;
-        readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree" };
+        readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree", "standing" };
         Vector3 _player = new Vector3(8f, 0.5f, 3f);
         Vector3 _target;
         KeyboardState _prevKeys;
@@ -40,12 +40,14 @@ namespace OsmosisDemo
         string _message = "";
         int _messageTicks;
         int _shots, _denied;
-        bool _autoWalk, _noStairs;
+        bool _autoWalk, _noStairs, _autoSit;
         float _feetY = 0.25f;          // height of the character's feet (top of the floor to start with)
         float _hopT = 1f;              // 0..1 progress of the current hop up a step; 1 = not hopping
         const float StepNoCapability = 0.3f;   // without movement.stairs.up the character cannot climb a ledge higher than this
         const float StepWithCapability = 0.55f; // with it, one voxel (0.5) at a time
         string _blockedNote = "";
+        bool _seated;
+        SourceInstance _seat;          // the chair being sat on (its reserved slot is taken while seated)
         int _frame;
 
         // visuals
@@ -61,6 +63,7 @@ namespace OsmosisDemo
         protected override bool HandleArg(string arg, Func<string> next)
         {
             if (arg == "--auto") { _autoWalk = true; return true; }   // scripted walk past every source
+            if (arg == "--auto-sit") { _autoSit = true; return true; }   // scripted: walk to the chair, sit, try to fire, stand
             if (arg == "--no-stairs") { _noStairs = true; return true; }   // scripted: the stairs source starts disabled, to show the blocked climb
             return false;
         }
@@ -101,7 +104,7 @@ namespace OsmosisDemo
             _target = _player;
             Camera.Target = new Vector3(8f, 0.5f, 7f);
             Camera.Distance = 26f; Camera.Yaw = 0.3f; Camera.Pitch = 0.95f;
-            _ready = !_autoWalk && !IsScripted;
+            _ready = !_autoWalk && !_autoSit && !IsScripted;
             Paused = _ready;
         }
 
@@ -110,7 +113,7 @@ namespace OsmosisDemo
             _player = new Vector3(8f, 0.5f, 3f); _target = _player; _feetY = 0.25f; _hopT = 1f; _blockedNote = "";
             _osmosis.Reset();
             foreach (var s in _osmosis.Sources) s.Enabled = true;
-            _flags.Clear(); _flags.Add("grounded"); _flags.Add("handsFree");
+            _flags.Clear(); _flags.Add("grounded"); _flags.Add("handsFree"); _flags.Add("standing"); _seated = false; _seat = null;
             _shots = _denied = 0; _message = ""; _lastFireTick = -1000;
             _ready = true; Paused = true;
         }
@@ -138,12 +141,24 @@ namespace OsmosisDemo
             if (Pressed(Keys.P) && !_ready) Paused = !Paused;
             if (Pressed(Keys.D1)) Toggle("handsFree");
             if (Pressed(Keys.D2)) Toggle("grounded");
+            if (Pressed(Keys.C)) SitOrStand();
             if (Pressed(Keys.D3)) { var st = _osmosis.Sources.First(x => x.SourceId == "stairs1"); st.Enabled = !st.Enabled; Telemetry.Event("stairs1", st.Enabled ? "enabled" : "disabled"); }
             if (Pressed(Keys.D4)) { var s = _osmosis.Sources.First(x => x.SourceId == "rifle1"); s.Enabled = !s.Enabled; Telemetry.Event("rifle1", s.Enabled ? "enabled" : "disabled"); }
 
             bool fire = false;
             Vector3 aim = Vector3.Zero;
-            if (_autoWalk)
+            if (_autoSit)
+            {
+                // Scripted: walk to the chair, sit, try to fire while seated, stand, fire again.
+                if (_frame == 1) _target = W(12f, 0.5f, 3.3f);
+                if (_frame == 250) SitOrStand();
+                if (_frame >= 260 && _frame < 290) { fire = true; aim = _player + W(0, 0, 2); }
+                if (_frame == 300) SitOrStand();
+                if (_frame == 310) SitOrStand();          // should sit again: the slot was released
+                if (_frame == 330) SitOrStand();
+                if (_frame >= 340 && _frame < 370) { fire = true; aim = _player + W(0, 0, 2); }
+            }
+            else if (_autoWalk)
             {
                 // Scripted: walk a loop through the pistol, rifle, stairs and chair, firing along the way.
                 float t = _frame * dt;
@@ -182,6 +197,7 @@ namespace OsmosisDemo
         // bump; with it (granted while near stairs) it hops up one voxel at a time. Stepping down is always allowed.
         void Move(float dt)
         {
+            if (_seated) { if (_target != _player) { _blockedNote = "you are seated: stand up first (C)"; _target = _player; } _player.Y = _feetY + 0.12f; return; }
             bool canClimb = _osmosis.Resolved.Has("movement.stairs.up");
             float allowance = canClimb ? StepWithCapability : StepNoCapability;
             var delta = _target - _player; delta.Y = 0f;
@@ -210,6 +226,36 @@ namespace OsmosisDemo
             float hop = _hopT < 1f ? 0.18f * MathF.Sin(MathF.PI * _hopT) : 0f;
             _player.Y = _feetY + 0.25f + hop;
             Telemetry.Gauge("player feet y", _feetY);
+        }
+
+        // Sitting is a capability the chair grants (interact.sit) and the chair's reserved slot is claimed while someone sits. Sitting changes the
+        // character's flags: it is no longer "standing", so everything that needs standing (firing, stairs, sitting again) switches off, and the
+        // chair now offers interact.stand because the flag "seated" is set.
+        void SitOrStand()
+        {
+            if (_seated)
+            {
+                if (!_osmosis.Resolved.Has("interact.stand")) { _message = "cannot stand: no source grants interact.stand"; _messageTicks = 40; return; }
+                _seated = false;
+                _flags.Remove("seated"); _flags.Add("standing");
+                if (_seat != null) { _seat.OccupiedSlots = Math.Max(0, _seat.OccupiedSlots - 1); _player.Z = _seat.Z - 0.9f; _player.X = _seat.X; _target = _player; }
+                _seat = null; _blockedNote = ""; _message = "stood up"; _messageTicks = 40; Telemetry.Event("stand", "");
+                return;
+            }
+            var grant = _osmosis.Resolved.Grants.FirstOrDefault(g => g.CapabilityId == "interact.sit");
+            if (grant.Capability == null)
+            {
+                _message = _osmosis.Candidates.Any(c => c.Source.Package.Id.Contains("chair"))
+                    ? "cannot sit: the chair is in range but you do not meet its conditions (see the list below)"
+                    : "cannot sit: no chair in range";
+                _messageTicks = 60; return;
+            }
+            var chair = _osmosis.Sources.First(x => x.SourceId == grant.SourceId);
+            if (chair.OccupiedSlots >= chair.Package.Slots) { _message = "cannot sit: the chair is occupied"; _messageTicks = 40; return; }
+            chair.OccupiedSlots++; _seat = chair; _seated = true;
+            _flags.Remove("standing"); _flags.Add("seated");
+            _player = new Vector3(chair.X, _feetY + 0.37f, chair.Z); _target = _player;
+            _message = "sat down"; _messageTicks = 40; Telemetry.Event("sit", chair.SourceId);
         }
 
         void Toggle(string flag)
@@ -249,6 +295,7 @@ namespace OsmosisDemo
                 Color body = s.Package.Id.Contains("pistol") ? new Color(110, 110, 125) : s.Package.Id.Contains("rifle") ? new Color(60, 60, 70)
                            : s.Package.Id.Contains("chair") ? new Color(150, 98, 48) : new Color(0, 0, 0, 0);
                 if (body.A > 0) _marks.Add((c + new Vector3(0f, 0.25f, 0f), s.Enabled ? body : new Color(90, 90, 90), s.Package.Id.Contains("rifle") ? 0.32f : 0.2f));
+                if (s.Package.Id.Contains("chair")) _marks.Add((c + new Vector3(0f, 0.55f, 0.28f), s.Enabled ? body : new Color(90, 90, 90), 0.2f));   // the back rest
                 bool active = candidates.Contains(s.SourceId);
                 Color ring = !s.Enabled ? new Color(120, 120, 120) : lingering.Contains(s.SourceId) ? new Color(255, 160, 40) : active ? new Color(40, 200, 80) : new Color(200, 60, 60);
                 Ring(c, s.Package.EnterRadius, ring, 0.07f);
@@ -289,6 +336,7 @@ namespace OsmosisDemo
             yield return "SPACE = Start / Reset";
             yield return "RMB (hold) = Walk";
             yield return "LMB = Fire (needs weapon.fire)";
+            yield return "C = Sit / stand";
             yield return "1 = Toggle handsFree";
             yield return "2 = Toggle grounded";
             yield return "3 = Enable/disable stairs";
@@ -306,12 +354,19 @@ namespace OsmosisDemo
             else if (_feetY > 0.4f) yield return $"on the stairs: {(_feetY - 0.25f) / Voxel.SIZE:0} step(s) up";
             foreach (var g in _osmosis.Resolved.Grants)
                 yield return $"GRANT {g.CapabilityId}  from {g.SourceId}{(g.Additive ? " (additive)" : "")}{(g.Lingering ? " (lingering)" : "")}";
+            // Why a nearby source is NOT giving you something. Conditions are about you (the character's flags), so they are listed with what is missing.
             int shown = 0;
             foreach (var t in _osmosis.Resolved.Trace)
             {
                 if (t.Outcome == Outcome.Granted || t.Outcome == Outcome.Merged) continue;
-                if (shown++ >= 6) break;
-                yield return $"  {t.Outcome}: {t.CapabilityId} <- {t.SourceId}  {t.Detail}";
+                if (shown++ >= 7) break;
+                if (t.Outcome == Outcome.ConditionFailed)
+                {
+                    var cap = _osmosis.Candidates.First(c => c.Source.SourceId == t.SourceId).Source.Package.Capabilities.First(c => c.CapabilityId == t.CapabilityId);
+                    var missing = cap.Conditions.Where(f => !_flags.Contains(f));
+                    yield return $"  NOT OFFERED {t.CapabilityId} from {t.SourceId}: you are missing {string.Join(" and ", missing)}";
+                }
+                else yield return $"  LOST {t.CapabilityId} from {t.SourceId}: {t.Detail}";
             }
         }
     }
