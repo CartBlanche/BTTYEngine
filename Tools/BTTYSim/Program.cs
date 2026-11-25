@@ -52,6 +52,7 @@ namespace BTTYSim
 
         static int VoxCommand(string[] a)
         {
+            if (a.Length == 4 && a[0] == "render") return VoxRender(a[1], int.Parse(a[2]), a[3]);
             if (a.Length != 2 || a[0] != "info") return Usage();
             var r = VoxFile.ReadFile(a[1]);
             foreach (var d in r.Diagnostics) Console.WriteLine(d);
@@ -70,6 +71,61 @@ namespace BTTYSim
                 }
             }
             return r.Ok ? 0 : 1;
+        }
+
+        // Draws model N from the front as the engine's default camera sees it (viewer on the +Z side looking at -Z, +X to the viewer's right, Y up), twice:
+        // left with the importer's rotation, right with the swap (x, y, z) to (x, z, y) that the older VoxToBvx tool uses. For checking handedness and facing.
+        static int VoxRender(string file, int model, string outPng)
+        {
+            var r = VoxFile.ReadFile(file); foreach (var d in r.Diagnostics) Console.WriteLine(d);
+            if (r.Value == null || model < 0 || model >= r.Value.Count) { Console.WriteLine("cannot read that model"); return 1; }
+            var m = r.Value[model];
+            // Importer axes are (x, up, forward). The older tool's axes: engine (x, up, z) = vox (x, z, y). The importer's engine z = size.y - 1 - vox y,
+            // so the older tool's z is the importer's z mirrored: zOld = (SizeZ - 1) - z.
+            var left = m.Voxels.Select(v => (v.x, v.y, v.z, v.color)).ToList();
+            var right = m.Voxels.Select(v => (v.x, v.y, m.SizeZ - 1 - v.z, v.color)).ToList();
+            const int S = 12, Pad = 10;
+            int w = m.SizeX * S, h = m.SizeY * S, W = w * 2 + Pad * 3, H = h + Pad * 2;
+            var px = new byte[W * H * 3]; for (int i = 0; i < px.Length; i += 3) { px[i] = 150; px[i + 1] = 195; px[i + 2] = 235; }
+            void Panel(List<(int x, int y, int z, Color color)> vox, int ox)
+            {
+                var best = new Dictionary<(int, int), (int z, Color c)>();
+                foreach (var v in vox) if (!best.TryGetValue((v.x, v.y), out var b) || v.z > b.z) best[(v.x, v.y)] = (v.z, v.color);   // nearest to a viewer on +Z is the largest z
+                foreach (var kv in best)
+                {
+                    var (x, y) = kv.Key; var c = kv.Value.c;
+                    float shade = 0.7f + 0.3f * kv.Value.z / Math.Max(1, m.SizeZ - 1);
+                    for (int dy = 0; dy < S; dy++) for (int dx = 0; dx < S; dx++)
+                    {
+                        int X = ox + x * S + dx, Y = Pad + (m.SizeY - 1 - y) * S + dy; int o = (Y * W + X) * 3;
+                        px[o] = (byte)(c.R * shade); px[o + 1] = (byte)(c.G * shade); px[o + 2] = (byte)(c.B * shade);
+                    }
+                }
+            }
+            Panel(left, Pad); Panel(right, Pad * 2 + w);
+            File.WriteAllBytes(outPng, EncodePng(px, W, H));
+            Console.WriteLine($"wrote {outPng}: left = importer (rotation), right = old (x, z, y) swap; both seen from the engine's default camera side");
+            return 0;
+        }
+
+        static byte[] EncodePng(byte[] rgb, int w, int h)
+        {
+            using var ms = new MemoryStream();
+            void Chunk(string type, byte[] data)
+            {
+                var len = BitConverter.GetBytes(data.Length); Array.Reverse(len); ms.Write(len);
+                var td = new byte[4 + data.Length]; System.Text.Encoding.ASCII.GetBytes(type).CopyTo(td, 0); data.CopyTo(td, 4); ms.Write(td);
+                uint crc = 0xFFFFFFFF; foreach (var b in td) { crc ^= b; for (int k = 0; k < 8; k++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1; }
+                var cb = BitConverter.GetBytes(~crc); Array.Reverse(cb); ms.Write(cb);
+            }
+            ms.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+            var ihdr = new byte[13]; BitConverter.GetBytes(w).Reverse().ToArray().CopyTo(ihdr, 0); BitConverter.GetBytes(h).Reverse().ToArray().CopyTo(ihdr, 4); ihdr[8] = 8; ihdr[9] = 2;
+            Chunk("IHDR", ihdr);
+            using var raw = new MemoryStream();
+            using (var z = new System.IO.Compression.ZLibStream(raw, System.IO.Compression.CompressionLevel.Optimal, true))
+                for (int y = 0; y < h; y++) { z.WriteByte(0); z.Write(rgb, y * w * 3, w * 3); }
+            Chunk("IDAT", raw.ToArray()); Chunk("IEND", Array.Empty<byte>());
+            return ms.ToArray();
         }
 
         // ---- rigs and baked models ----
@@ -145,7 +201,7 @@ namespace BTTYSim
 
         static int Usage()
         {
-            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | osmosis lint PATH... | osmosis trace PATH --source ID:PACKAGE@x,y,z [--source ...] --at x,y,z [--flags a,b] [--walk x,y,z] [--steps N] | vox info FILE.vox | rig validate FILE | rig info FILE [RIGID] | rig bake FILE.json RIGID OUT.bvm | rig export-vox FILE.json RIGID OUT.vox | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
+            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | osmosis lint PATH... | osmosis trace PATH --source ID:PACKAGE@x,y,z [--source ...] --at x,y,z [--flags a,b] [--walk x,y,z] [--steps N] | vox info FILE.vox | vox render FILE.vox MODEL OUT.png | rig validate FILE | rig info FILE [RIGID] | rig bake FILE.json RIGID OUT.bvm | rig export-vox FILE.json RIGID OUT.vox | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
             return 2;
         }
 
