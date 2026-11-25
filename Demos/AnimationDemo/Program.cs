@@ -41,7 +41,8 @@ namespace AnimationDemo
         string _conditionArg;                    // --condition NAME, resolved once the presets are loaded
         readonly List<Animator> _animators = new List<Animator>();
         bool _walking = true;                       // the base motion: walk or idle
-        bool _waving, _limp, _breathing = true, _stooped, _feetIk, _holding, _inertia, _child, _strideMatch;
+        bool _waving, _limp, _breathing = true, _stooped, _feetIk, _holding, _inertia, _child, _strideMatch, _baked;
+        string _modelPath, _bakedNote;
         Skeleton _childRig; Retargeter _retarget;
         Matrix[] _childJoints, _childParts; Pose _childPose, _srcPose;
         readonly RigBatcher _childBatcher = new RigBatcher();
@@ -96,6 +97,8 @@ namespace AnimationDemo
             if (arg == "--feet") { _feetIk = true; return true; }
             if (arg == "--inertia") { _inertia = true; return true; }
             if (arg == "--child") { _child = true; return true; }
+            if (arg == "--baked") { _baked = true; return true; }          // bake the loaded rig to the model format and play the reloaded copy
+            if (arg == "--model") { _modelPath = next(); return true; }    // play a baked .bvm instead of the JSON humanoid (its joint names must match the clips)
             if (arg == "--stride") { _strideMatch = true; return true; }
             if (arg == "--hold") { _holding = true; return true; }
             if (arg == "--count") { _count = int.Parse(next()); return true; }
@@ -108,6 +111,23 @@ namespace AnimationDemo
             string path = Path.Combine(AppContext.BaseDirectory, "Defs", "rigs", "humanoid.json");
             var loaded = RigDb.LoadFromFiles(path, Path.Combine(AppContext.BaseDirectory, "Defs", "rigs", "child.json"));
             if (!loaded.Ok || !loaded.Value.TryRig("humanoid", out _rig) || !loaded.Value.TryRig("child", out _childRig)) throw new InvalidDataException("Rig is invalid:\n" + string.Join("\n", loaded.Diagnostics));
+            if (_modelPath != null)
+            {
+                var m = ModelBinary.ReadFile(_modelPath);
+                if (!m.Ok) throw new InvalidDataException("Baked model is invalid:\n" + string.Join("\n", m.Diagnostics));
+                _rig = m.Value; _bakedNote = $"model: {Path.GetFileName(_modelPath)}";
+            }
+            else if (_baked)
+            {
+                var sw = Stopwatch.StartNew();
+                var bytes = ModelBinary.Write(_rig, out var bd);
+                if (bytes == null) throw new InvalidDataException("Cannot bake the rig:\n" + string.Join("\n", bd));
+                double bakeMs = sw.Elapsed.TotalMilliseconds; sw.Restart();
+                var again = ModelBinary.Read(bytes);
+                if (!again.Ok) throw new InvalidDataException("The baked rig does not load back:\n" + string.Join("\n", again.Diagnostics));
+                _rig = again.Value;
+                _bakedNote = $"baked: {bytes.Length} bytes, bake {bakeMs:0.0} ms, load {sw.Elapsed.TotalMilliseconds:0.0} ms";
+            }
             var clipsLoaded = ClipDb.LoadFromFiles(_rig, Path.Combine(AppContext.BaseDirectory, "Defs", "clips", "humanoid.clips.json"));
             if (!clipsLoaded.Ok) throw new InvalidDataException("Clips are invalid:\n" + string.Join("\n", clipsLoaded.Diagnostics));
             _clips = clipsLoaded.Value;
@@ -406,6 +426,7 @@ namespace AnimationDemo
             yield return $"draw submit {_drawMs:0.00} ms";
             yield return $"draw calls {_drawCalls}";
             yield return "";
+            if (_bakedNote != null) yield return _bakedNote;
             if (_child) yield return $"child: root scale {_retarget.RootScale:0.00}, stride {(_strideMatch ? "matched x" + _retarget.StrideSpeedScale.ToString("0.00") : "same speed")}";
             yield return $"switching: {(_inertia ? "hard cut + inertialization" : "cross-fade")}";
             yield return $"condition: {Conditions[_condition]}";

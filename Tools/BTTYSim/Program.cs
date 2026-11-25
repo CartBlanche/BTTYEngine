@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using BTTYEngine;
+using BTTYEngine.Animation;
 using BTTYEngine.Chemistry;
 using BTTYEngine.Defs;
 using BTTYEngine.Diagnostics;
@@ -17,6 +18,10 @@ namespace BTTYSim
     /// Headless command line tool for the engine's definitions and simulations. No window, no GPU.
     ///   validate PATH...            load definitions and run every check; exit code 1 on errors
     ///   explain A B  --defs PATH    why does A act on B (rules, effective chances)
+    ///   rig validate FILE           load a rig .json (and the .vox models it names) or a baked .bvm and report every problem
+    ///   rig info FILE [RIGID]       parts, joints, quads and bytes of a rig or baked model
+    ///   rig bake FILE.json RIGID OUT.bvm   bake a rig into the compact, checked model format
+    ///   rig export-vox FILE.json RIGID OUT.vox   write the rig's parts as named models for editing in MagicaVoxel
     ///   run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE]
     ///                               run a chemistry scenario and print counters and the state hash
     /// PATH is a .json file or a directory (all *.json inside, in name order).
@@ -35,15 +40,87 @@ namespace BTTYSim
                     case "run": return Run(args.Skip(1).ToArray());
                     case "water": return Water(args.Skip(1).ToArray());
                     case "osmosis": return OsmosisCommand(args.Skip(1).ToArray());
+                    case "rig": return RigCommand(args.Skip(1).ToArray());
                     default: return Usage();
                 }
             }
             catch (ArgumentException ex) { Console.Error.WriteLine("error: " + ex.Message); return 2; }
         }
 
+        // ---- rigs and baked models ----
+
+        static LoadResult<Skeleton> LoadRig(string file, string rigId, List<Diagnostic> diags)
+        {
+            if (file.EndsWith(".bvm", StringComparison.OrdinalIgnoreCase))
+            {
+                var m = ModelBinary.ReadFile(file); diags.AddRange(m.Diagnostics); return m;
+            }
+            var db = RigDb.LoadFromFiles(file); diags.AddRange(db.Diagnostics);
+            if (db.Value == null) return new LoadResult<Skeleton>(null, diags);
+            var pick = rigId != null ? (db.Value.TryRig(rigId, out var one) ? one : null) : db.Value.Rigs.Count == 1 ? db.Value.Rigs.First() : null;
+            if (pick == null)
+            {
+                diags.Add(new Diagnostic(Severity.Error, "ANM000", rigId == null ? $"The file holds {db.Value.Rigs.Count} rigs; name one: {string.Join(", ", db.Value.Rigs.Select(r => r.Id))}." : $"No rig '{rigId}' in the file.", file));
+                return new LoadResult<Skeleton>(null, diags);
+            }
+            return new LoadResult<Skeleton>(pick, diags);
+        }
+
+        static int RigCommand(string[] a)
+        {
+            if (a.Length < 2) return Usage();
+            var diags = new List<Diagnostic>();
+            switch (a[0])
+            {
+                case "validate":
+                case "info":
+                {
+                    var r = LoadRig(a[1], a.Length > 2 ? a[2] : null, diags);
+                    foreach (var d in diags) Console.WriteLine(d);
+                    int errors = diags.Count(d => d.Severity == Severity.Error);
+                    if (r.Value != null && a[0] == "info")
+                    {
+                        var rig = r.Value; int quads = rig.Parts.Sum(p => p.QuadCount);
+                        Console.WriteLine($"rig '{rig.Id}': {rig.Parts.Count} parts, {rig.JointCount} joints, {quads} quads, {rig.Joints.Count(j => j.Limits != null)} joints with limits");
+                        foreach (var p in rig.Parts) Console.WriteLine($"  part {p.Name,-12} {p.SizeX} x {p.SizeY} x {p.SizeZ}  {p.QuadCount} quads");
+                        var bytes = ModelBinary.Write(rig, out var bd); foreach (var d in bd) Console.WriteLine(d);
+                        if (bytes != null) Console.WriteLine($"baked size: {bytes.Length} bytes");
+                    }
+                    Console.WriteLine($"{errors} error(s), {diags.Count(d => d.Severity == Severity.Warning)} warning(s)");
+                    return errors > 0 ? 1 : 0;
+                }
+                case "bake":
+                {
+                    if (a.Length != 4) return Usage();
+                    var r = LoadRig(a[1], a[2], diags);
+                    if (r.Value == null) { foreach (var d in diags) Console.WriteLine(d); return 1; }
+                    var bytes = ModelBinary.Write(r.Value, out var bd); foreach (var d in diags.Concat(bd)) Console.WriteLine(d);
+                    if (bytes == null) return 1;
+                    File.WriteAllBytes(a[3], bytes);
+                    var back = ModelBinary.Read(bytes);                    // never ship a file that does not load back
+                    if (!back.Ok) { foreach (var d in back.Diagnostics) Console.WriteLine(d); return 1; }
+                    Console.WriteLine($"wrote {a[3]}: {bytes.Length} bytes, {r.Value.Parts.Count} parts, {r.Value.JointCount} joints (checked: loads back)");
+                    return 0;
+                }
+                case "export-vox":
+                {
+                    if (a.Length != 4) return Usage();
+                    var r = LoadRig(a[1], a[2], diags);
+                    if (r.Value == null) { foreach (var d in diags) Console.WriteLine(d); return 1; }
+                    var models = r.Value.Parts.Select(p => new VoxModel { Name = p.Name, SizeX = p.SizeX, SizeY = p.SizeY, SizeZ = p.SizeZ, Voxels = p.ActiveVoxels().ToList() }).ToList();
+                    var bytes = VoxFile.Write(models, out var vd); foreach (var d in vd) Console.WriteLine(d);
+                    if (bytes == null) return 1;
+                    File.WriteAllBytes(a[3], bytes);
+                    Console.WriteLine($"wrote {a[3]}: {models.Count} named models. Point each rig part at its model with \"vox\": {{ \"file\": \"{Path.GetFileName(a[3])}\", \"model\": \"<part name>\" }} and drop its size, color and marks.");
+                    return 0;
+                }
+                default: return Usage();
+            }
+        }
+
         static int Usage()
         {
-            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | osmosis lint PATH... | osmosis trace PATH --source ID:PACKAGE@x,y,z [--source ...] --at x,y,z [--flags a,b] [--walk x,y,z] [--steps N] | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
+            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | osmosis lint PATH... | osmosis trace PATH --source ID:PACKAGE@x,y,z [--source ...] --at x,y,z [--flags a,b] [--walk x,y,z] [--steps N] | rig validate FILE | rig info FILE [RIGID] | rig bake FILE.json RIGID OUT.bvm | rig export-vox FILE.json RIGID OUT.vox | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
             return 2;
         }
 
