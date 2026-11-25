@@ -37,7 +37,14 @@ namespace BTTYEngine
         private const int PaletteOffset = 28;
         private const int PaletteBytes  = 1024; // 256 × 4
 
-        public static void LoadSprite(string fn, ref VoxelSprite sprite)
+        /// <param name="engineAxes">
+        /// False (the default) keeps the voxels exactly as the file stores them, which is what <c>VoxelWorld.CopySprite</c> expects: it swaps the sprite's
+        /// Y and Z again when it stamps the sprite into the world, and the two swaps cancel, so a game sprite appears exactly as it was in MagicaVoxel.
+        /// True is for drawing a sprite directly in a Y-up scene (a demo, a rig part): the file's axes are one swap away from the model's real shape, which
+        /// shows as a front-to-back mirror (a sword changes hands and the model faces away), so the depth axis is reversed on load. That gives the same
+        /// voxels as <c>VoxFile</c> and the baked model format.
+        /// </param>
+        public static void LoadSprite(string fn, ref VoxelSprite sprite, bool engineAxes = false)
         {
             byte[] data;
             using (Stream raw = TitleContainer.OpenStream(fn))
@@ -108,7 +115,7 @@ namespace BTTYEngine
                             byte  index     = data[offset];
                             if (index == 0) continue; // air, leave voxel inactive
 
-                            chunk.SetVoxel(x, y, z, true, palette[index]);
+                            chunk.SetVoxel(x, y, engineAxes ? sizeZ - 1 - z : z, true, palette[index]);
                         }
                     }
                 }
