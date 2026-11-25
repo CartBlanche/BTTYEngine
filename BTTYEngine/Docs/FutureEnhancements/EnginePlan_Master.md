@@ -212,6 +212,15 @@ Agents will not install packages or change CI without your explicit approval.
 | Done | Demo polish | Lake level 6 (bowl about 3 units deep), a beach ball replaces the straw bale (sphere samples, 0.6 radius, rolls as it moves), `FluidCoupler.SphereSamples`. 198 tests. |
 | Done | Voxel beach ball and ground friction | The ball is now built from 0.15 unit cubes (a two voxel thick shell, radius four voxels), axis aligned so it reads as voxel art; its six stripes are painted from the ball's orientation so they roll. Crate and stone are cubes. None of the bodies are stored in the voxel world: they are separate entities, like `ChemistryBody`. Bodies now lose speed on dry ground (rolling and sliding friction) instead of coasting. `--zoom N` flag for close-up screenshots. |
 
+## 13b. Phase 3 Osmosis progress
+
+| Status | Item | Notes |
+|---|---|---|
+| Done | Spec gaps closed | `Osmosis.md` decision log v0.2: pure resolver versus stateful tracker, quantised distance, mode precedence (override, exclusive, additive), grouping, fixed-step linger, ordinal ordering, reserved slots, no persisted grants, dotted ids with registries. |
+| Done | O3.1 to O3.4 | `BTTYEngine/Osmosis/`: `PackageModels`, `KnowledgePackage`, `OsmosisDb` (validator), `ActivationTracker`, `CapabilityResolver` (with trace), `OsmosisRuntime`. 63 Osmosis tests (262 in the suite at that point), including a permutation test over 60 random scenes x 100 shuffles and exact-frame linger and hysteresis tests. |
+| Done | O3.5 | Reference packages in `Demos/Defs/osmosis/packages.json`; `BTTYSim osmosis lint` and `trace`; `Demos/OsmosisDemo`. |
+| Not started | O3.6 input bridge | `InputManager` takes capabilities as context; and adoption in VoxelShooter (D9: after the demos). |
+
 ## 14. Scheduled: the bridging demo (not started)
 
 **WildfireDemo, a separate project** (`Demos/WildfireDemo`, added to `Demos.slnx`), built **after Osmosis**, so the demos show how the engine and its systems evolved over time: `FireDemo`, then `ChemistryDemo`, then `FluidsDemo`, then this one joining them. Each demo stays as it was; none is folded into another.

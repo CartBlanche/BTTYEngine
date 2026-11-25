@@ -305,7 +305,9 @@ Status legend:
 | ✅ Done | Pure resolver with trace | `BTTYEngine/Osmosis/CapabilityResolver.cs` | Golden tables, mixed-mode precedence, and a permutation test over 60 random scenes x 100 shuffles. |
 | ✅ Done | `OsmosisRuntime` | `BTTYEngine/Osmosis/OsmosisRuntime.cs` | `ISimSystem` at 30 Hz; coarse distance cull; grant and revoke events with reasons; telemetry gauges and counters; bad sources reported, never ignored. |
 | ✅ Done | Reference packages | `Demos/Defs/osmosis/packages.json` | Pistol and rifle (exclusive, same conflict group), stairs (additive), chair (reserves a slot). Clean under the validator. |
-| ⏳ Not Started | `BTTYSim osmosis` lint and trace tool, debug overlay, demo, input bridge | _TBD_ | Section 18 steps 4 and 6. |
+| ✅ Done | `BTTYSim osmosis lint` and `trace` | `Tools/BTTYSim/Program.cs` | Lint exits 1 on errors. Trace places sources, puts a character (or walks one) and prints grants plus every loser with its reason. |
+| ✅ Done | Demo with on-screen explanation | `Demos/OsmosisDemo` | Walk to a pistol, rifle, stairs and chair; rings show the radii; the overlay lists grants and the loser table; fire is gated by the granted capability and its cooldown. A scripted walk was granted and revoked all four package types. |
+| ⏳ Not Started | Input bridge into `InputManager`, and use in VoxelShooter | _TBD_ | Section 18 step 6. The demo gates fire by checking the resolved set directly; wiring the engine's `InputManager` is next. |
 
 ---
 

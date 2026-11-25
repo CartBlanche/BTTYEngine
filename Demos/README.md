@@ -7,9 +7,12 @@ Separate DesktopGL executables that prove each engine feature before VoxelShoote
 | `BTTYDemoHost` | Shared host: window, voxel effect, world, orbit camera, particles, `SimClock`, telemetry and a SpriteBatch debug overlay with a built-in bitmap font (no content font needed). |
 | `ChemistryDemo` | **Burn and Douse**: a grass field with a stone wall (and a gap), a wooden fence, a straw hut and trees. Every spread, stop and burn-out comes from `Demos/Defs/*.json`. |
 | `FluidsDemo` | Cellular water on voxel terrain: a spring on a hill runs down a carved channel into a lake and out through an outlet. Pour with the mouse, dig with the other button and watch the water follow. |
+| `OsmosisDemo` | Capabilities from the world: walk up to a pistol, rifle, stairs and chair and gain what their JSON packages offer; overlapping sources are resolved and explained on screen. |
 | `FireDemo` | The existing Doom-style fire on the host. Baseline for the Chemistry demo. |
 
-Run: `dotnet run --project Demos/ChemistryDemo`, `Demos/FluidsDemo` or `Demos/FireDemo`.
+Run: `dotnet run --project Demos/ChemistryDemo`, `Demos/FluidsDemo`, `Demos/OsmosisDemo` or `Demos/FireDemo`.
+
+OsmosisDemo keys: Space starts and resets, hold RMB to walk towards the cursor, LMB fires (only while a source grants `weapon.fire`, with that package's cooldown), 1 and 2 toggle the `handsFree` and `grounded` flags, 4 enables or disables the rifle, P pauses. Rings show each source's enter radius (bright) and exit radius (dim); green means active, orange lingering, red inactive. `--auto` walks a scripted loop through every source.
 
 FluidsDemo keys: Space starts and resets, hold LMB to pour water at the cursor, hold RMB to dig, F toggles the spring, D opens and shuts the outlet, B drops a body at the cursor and N cycles its type (wooden crate floats, stone block sinks, beach ball rides high and rolls, and bodies are carried along by flowing water), P pauses. `--auto` starts with the spring on. Scripted runs (`--frames`) now skip vsync and real-time waiting, so they finish in seconds.
 

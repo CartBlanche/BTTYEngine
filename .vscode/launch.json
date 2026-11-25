@@ -37,6 +37,15 @@
             "console": "internalConsole"
         },
         {
+            "name": "Demo: Osmosis (capabilities from the world)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "Build Osmosis Demo",
+            "program": "${workspaceFolder}/Demos/OsmosisDemo/bin/Debug/net10.0/OsmosisDemo",
+            "cwd": "${workspaceFolder}/Demos/OsmosisDemo/bin/Debug/net10.0",
+            "console": "internalConsole"
+        },
+        {
             "name": "Demo: Fire",
             "type": "coreclr",
             "request": "launch",

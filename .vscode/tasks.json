@@ -26,6 +26,13 @@
             "problemMatcher": "$msCompile"
         },
         {
+            "label": "Build Osmosis Demo",
+            "type": "shell",
+            "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/Demos/OsmosisDemo/OsmosisDemo.csproj",
+            "group": "build",
+            "problemMatcher": "$msCompile"
+        },
+        {
             "label": "Build Fire Demo",
             "type": "shell",
             "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/Demos/FireDemo/FireDemo.csproj",
