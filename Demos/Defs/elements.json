@@ -1,0 +1,6 @@
+{
+  "elements": [
+    { "id": "fire",  "tags": ["hot"] },
+    { "id": "water", "tags": ["wet"] }
+  ]
+}

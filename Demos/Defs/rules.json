@@ -1,0 +1,17 @@
+{
+  "rules": [
+    // Rule 1: elements change materials.
+    { "id": "fire-grass",  "source": "fire",  "target": "grass", "effect": "ignite", "chance": 0.20 },
+    { "id": "fire-wood",   "source": "fire",  "target": "wood",  "effect": "ignite", "chance": 0.20 },
+    { "id": "fire-straw",  "source": "fire",  "target": "straw", "effect": "ignite", "chance": 0.20 },
+    { "id": "water-grass", "source": "water", "target": "grass", "effect": "wet" },
+    { "id": "water-wood",  "source": "water", "target": "wood",  "effect": "wet" },
+    { "id": "water-straw", "source": "water", "target": "straw", "effect": "wet" },
+    { "id": "water-dirt",  "source": "water", "target": "dirt",  "effect": "wet" },
+
+    // Rule 2: elements change elements.
+    { "id": "water-fire",  "source": "water", "target": "fire",  "effect": "extinguish" }
+
+    // Rule 3 (materials never change materials) is enforced by the loader: a rule whose source is a material is an error.
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  // flammability scales every ignite rule; burnTicks are chemistry steps (30 per second).
+  "materials": [
+    { "id": "grass", "tags": ["organic", "flammable"], "flammability": 0.6,  "burnTicks": 60,  "burnsInto": "ash",  "color": "#4A9A3A" },
+    { "id": "wood",  "tags": ["organic", "flammable"], "flammability": 0.25, "burnTicks": 240, "burnsInto": "ash",  "color": "#8A5A2B" },
+    { "id": "straw", "tags": ["organic", "flammable"], "flammability": 0.9,  "burnTicks": 30,                       "color": "#D8C060" },
+    { "id": "dirt",  "tags": ["earth"],                                                                              "color": "#6B4A2B" },
+    { "id": "stone", "tags": ["solid"],                                                                              "color": "#7A7A86" },
+    { "id": "ash",   "tags": ["burnt"],                                                                              "color": "#3A3A3E" }
+  ]
+}

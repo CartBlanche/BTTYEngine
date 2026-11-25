@@ -16,6 +16,9 @@ namespace BTTYEngine.Defs
         public int BurnTicks { get; init; }
         /// <summary>0 when nothing is left behind.</summary>
         public byte BurnsInto { get; init; }
+        /// <summary>0xRRGGBB, valid when HasColor.</summary>
+        public uint ColorRgb { get; init; }
+        public bool HasColor { get; init; }
     }
 
     public sealed class ElementDef
@@ -170,10 +173,20 @@ namespace BTTYEngine.Defs
                         diags.Add(new Diagnostic(Severity.Error, "DEF013", $"burnsInto '{m.BurnsInto}' is not a material.", where));
                     else into = MaterialId(m.BurnsInto);
                 }
+                uint rgb = 0; bool hasColor = false;
+                if (!string.IsNullOrEmpty(m.Color))
+                {
+                    if (m.Color.Length == 7 && m.Color[0] == '#' &&
+                        uint.TryParse(m.Color.AsSpan(1), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out rgb))
+                        hasColor = true;
+                    else
+                        diags.Add(new Diagnostic(Severity.Error, "DEF014", $"color '{m.Color}' must look like #RRGGBB.", where));
+                }
                 materialDefs.Add(new MaterialDef
                 {
                     Id = MaterialId(name), Name = name, Tags = Mask(m.Tags),
-                    Flammability = m.Flammability, BurnTicks = m.BurnTicks, BurnsInto = into
+                    Flammability = m.Flammability, BurnTicks = m.BurnTicks, BurnsInto = into,
+                    ColorRgb = rgb, HasColor = hasColor
                 });
             }
 

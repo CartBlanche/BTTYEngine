@@ -1,0 +1,277 @@
+using System;
+using System.Collections.Generic;
+using BTTYEngine.Defs;
+using BTTYEngine.Diagnostics;
+using BTTYEngine.Sim;
+using Microsoft.Xna.Framework;
+
+namespace BTTYEngine.Chemistry
+{
+    /// <summary>
+    /// Rule-based element simulation over a <see cref="VoxelWorld"/>, after the "elements act, materials never do" model.
+    ///
+    /// State is a sparse side layer (one entry per cell that is burning or wet), never stored in the voxel.
+    /// Each step visits only those cells. The only writes outside that layer are the burn-out conversion
+    /// (voxel replaced by its burnsInto material, or removed) and the telemetry. Materials never read other
+    /// materials: spread is always "a burning element acts on a neighbour's material".
+    ///
+    /// Full 3D: six face neighbours (+X -X +Y -Y +Z -Z). A world with one Z chunk is the 2.5D special case.
+    /// Deterministic for a given seed: iteration is in insertion order and randomness comes from the step.
+    /// </summary>
+    public sealed class ChemistrySim : ISimSystem
+    {
+        struct Cell
+        {
+            public byte Fire;      // element id, 0 = not burning
+            public int BurnLeft;   // sim steps remaining
+            public byte Wet;       // 0..255
+        }
+
+        static readonly int[] Dx = { 1, -1, 0, 0, 0, 0 };
+        static readonly int[] Dy = { 0, 0, 1, -1, 0, 0 };
+        static readonly int[] Dz = { 0, 0, 0, 0, 1, -1 };
+
+        readonly VoxelWorld _world;
+        readonly DefinitionDb _db;
+        readonly Telemetry _tel;
+        readonly Dictionary<long, Cell> _cells = new Dictionary<long, Cell>();
+        List<long> _order = new List<long>();
+        List<long> _scratch = new List<long>();
+        readonly List<(long key, byte element)> _ignitions = new List<(long, byte)>();
+        readonly List<long> _burnouts = new List<long>();
+        readonly HashSet<long> _litNow = new HashSet<long>();
+
+        // rule lookup: [element, material] -> rule chance for ignite / wet; [element, element] -> extinguish
+        readonly float[,] _igniteChance;
+        readonly float[,] _wetChance;
+        readonly bool[,] _extinguishes;
+
+        public string Name => "chemistry";
+        public int Divisor { get; set; } = 4; // 30 Hz at the 120 Hz base
+
+        /// <summary>Multiplier on spread chance per direction, order +X -X +Y -Y +Z -Z. Fire climbs, so +Y is above 1 by default.</summary>
+        public float[] DirectionBias { get; } = { 1f, 1f, 1.5f, 0.5f, 1f, 1f };
+
+        /// <summary>Wind direction as a unit-ish vector and strength. Spread chance is multiplied by 1 + strength * dot(dir, wind), floored at 0.</summary>
+        public Vector3 WindDirection { get; set; } = Vector3.Zero;
+        public float WindStrength { get; set; } = 0f;
+
+        /// <summary>Sim steps a fully wet cell takes to dry out.</summary>
+        public int WetSteps { get; set; } = 150;
+        /// <summary>How strongly wetness suppresses ignition: chance *= 1 - WetResistance * wet/255.</summary>
+        public float WetResistance { get; set; } = 0.9f;
+
+        public int BurningCount { get; private set; }
+        public int WetCount { get; private set; }
+        public long TotalIgnitions { get; private set; }
+        public long TotalBurnouts { get; private set; }
+        public long TotalExtinguished { get; private set; }
+
+        public ChemistrySim(VoxelWorld world, DefinitionDb db, Telemetry telemetry = null)
+        {
+            _world = world; _db = db; _tel = telemetry;
+            int e = db.Elements.Count + 1, m = db.Materials.Count + 1;
+            _igniteChance = new float[e, m];
+            _wetChance = new float[e, m];
+            _extinguishes = new bool[e, e];
+            foreach (var r in db.Rules)
+            {
+                switch (r.Effect)
+                {
+                    case ChemistryEffects.Ignite: _igniteChance[r.SourceElement, r.TargetMaterial] = r.Chance; break;
+                    case ChemistryEffects.Wet: _wetChance[r.SourceElement, r.TargetMaterial] = r.Chance; break;
+                    case ChemistryEffects.Extinguish: _extinguishes[r.SourceElement, r.TargetElement] = true; break;
+                }
+            }
+        }
+
+        static long Key(int x, int y, int z) => (long)x | ((long)y << 21) | ((long)z << 42);
+        static void Unkey(long k, out int x, out int y, out int z)
+        {
+            x = (int)(k & 0x1FFFFF); y = (int)((k >> 21) & 0x1FFFFF); z = (int)((k >> 42) & 0x1FFFFF);
+        }
+
+        public bool IsBurning(int x, int y, int z) => _cells.TryGetValue(Key(x, y, z), out var c) && c.Fire != 0;
+        public int WetLevel(int x, int y, int z) => _cells.TryGetValue(Key(x, y, z), out var c) ? c.Wet : 0;
+
+        /// <summary>Burning cells in insertion order (for visual adapters).</summary>
+        public IEnumerable<(int x, int y, int z, byte element)> BurningCells()
+        {
+            foreach (var k in _order)
+                if (_cells.TryGetValue(k, out var c) && c.Fire != 0)
+                {
+                    Unkey(k, out int x, out int y, out int z);
+                    yield return (x, y, z, c.Fire);
+                }
+        }
+
+        /// <summary>
+        /// An element acts on one cell from outside the simulation (a flaming arrow, rain, a hose). The rule chance is
+        /// skipped: the caller decides how often to apply. Applies rule 1 to the voxel's material and rule 2 to any
+        /// element already on the cell. Returns true if anything changed.
+        /// </summary>
+        public bool Apply(string element, int x, int y, int z)
+        {
+            if (!_db.TryElement(element, out var el)) return false;
+            return ApplyElement(el.Id, x, y, z);
+        }
+
+        bool ApplyElement(byte element, int x, int y, int z)
+        {
+            var v = _world.GetVoxel(x, y, z);
+            if (!v.Active) return false;
+            long key = Key(x, y, z);
+            _cells.TryGetValue(key, out var cell);
+            bool changed = false;
+
+            // Rule 2: element on element.
+            if (cell.Fire != 0 && _extinguishes[element, cell.Fire])
+            {
+                cell.Fire = 0; cell.BurnLeft = 0;
+                TotalExtinguished++; _tel?.Count("chem.extinguished");
+                changed = true;
+            }
+
+            // Rule 1: element on material.
+            if (v.Material != 0)
+            {
+                float wet = _wetChance[element, v.Material];
+                if (wet > 0f) { if (cell.Wet != 255) { cell.Wet = 255; changed = true; } }
+
+                float ig = _igniteChance[element, v.Material];
+                if (ig > 0f && cell.Fire == 0)
+                {
+                    var mat = _db.Material(v.Material);
+                    cell.Fire = element; cell.BurnLeft = Math.Max(1, mat.BurnTicks);
+                    TotalIgnitions++; _tel?.Count("chem.ignitions");
+                    changed = true;
+                }
+            }
+
+            if (!changed) return false;
+            Store(key, cell);
+            return true;
+        }
+
+        void Store(long key, Cell cell)
+        {
+            bool had = _cells.ContainsKey(key);
+            if (cell.Fire == 0 && cell.Wet == 0) { if (had) _cells.Remove(key); return; }
+            _cells[key] = cell;
+            if (!had) _order.Add(key);
+        }
+
+        public void Step(in SimStep step)
+        {
+            var rng = SimRng.ForStep(step, "chemistry");
+            _ignitions.Clear(); _burnouts.Clear();
+            float wetDrop = 255f / Math.Max(1, WetSteps);
+
+            // Pass 1: decide (reads state as it was at the start of the step).
+            foreach (long key in _order)
+            {
+                if (!_cells.TryGetValue(key, out var cell) || cell.Fire == 0) continue;
+                Unkey(key, out int x, out int y, out int z);
+
+                for (int d = 0; d < 6; d++)
+                {
+                    int nx = x + Dx[d], ny = y + Dy[d], nz = z + Dz[d];
+                    if (nx < 0 || ny < 0 || nz < 0) continue;
+                    var nv = _world.GetVoxel(nx, ny, nz);
+                    if (!nv.Active || nv.Material == 0) continue;
+                    float rule = _igniteChance[cell.Fire, nv.Material];
+                    if (rule <= 0f) continue;
+                    long nk = Key(nx, ny, nz);
+                    _cells.TryGetValue(nk, out var ncell);
+                    if (ncell.Fire != 0) continue;
+
+                    var nmat = _db.Material(nv.Material);
+                    float wind = 1f + WindStrength * (Dx[d] * WindDirection.X + Dy[d] * WindDirection.Y + Dz[d] * WindDirection.Z);
+                    float chance = rule * nmat.Flammability * DirectionBias[d] * Math.Max(0f, wind)
+                                   * (1f - WetResistance * ncell.Wet / 255f);
+                    if (chance > 0f && rng.Chance(Math.Min(1f, chance))) _ignitions.Add((nk, cell.Fire));
+                }
+            }
+
+            // Pass 2: apply. Cells lit this step keep a full timer until the next step.
+            _litNow.Clear();
+            foreach (var (nk, element) in _ignitions)
+            {
+                _cells.TryGetValue(nk, out var ncell);
+                if (ncell.Fire != 0) continue; // two neighbours lit it in the same step
+                Unkey(nk, out int x, out int y, out int z);
+                var mat = _db.Material(_world.GetVoxel(x, y, z).Material);
+                ncell.Fire = element; ncell.BurnLeft = Math.Max(1, mat.BurnTicks);
+                Store(nk, ncell);
+                _litNow.Add(nk);
+                TotalIgnitions++; _tel?.Count("chem.ignitions");
+            }
+
+            int burning = 0, wetCount = 0;
+            _scratch.Clear();
+            foreach (long key in _order)
+            {
+                if (!_cells.TryGetValue(key, out var cell)) continue;
+                if (cell.Fire != 0)
+                {
+                    cell.Wet = 0; // heat dries a cell
+                    if (!_litNow.Contains(key)) cell.BurnLeft--;
+                    if (cell.BurnLeft <= 0) { _burnouts.Add(key); cell.Fire = 0; cell.BurnLeft = 0; }
+                }
+                else if (cell.Wet > 0)
+                {
+                    cell.Wet = (byte)Math.Max(0f, cell.Wet - wetDrop);
+                }
+                if (cell.Fire == 0 && cell.Wet == 0) { _cells.Remove(key); continue; }
+                _cells[key] = cell;
+                _scratch.Add(key);
+                if (cell.Fire != 0) burning++;
+                if (cell.Wet > 0) wetCount++;
+            }
+            (_order, _scratch) = (_scratch, _order);
+
+            // Burn-out conversion: the only place the voxel world is written.
+            foreach (long key in _burnouts)
+            {
+                Unkey(key, out int x, out int y, out int z);
+                BurnOut(x, y, z);
+            }
+
+            BurningCount = burning; WetCount = wetCount;
+            _tel?.Gauge("chem.burning", burning);
+            _tel?.Gauge("chem.wet", wetCount);
+        }
+
+        void BurnOut(int x, int y, int z)
+        {
+            var v = _world.GetVoxel(x, y, z);
+            var mat = _db.Material(v.Material);
+            TotalBurnouts++; _tel?.Count("chem.burnouts");
+            if (mat == null || mat.BurnsInto == 0)
+            {
+                _world.SetVoxelActive(x, y, z, false);
+                _world.SetMaterial(x, y, z, 0);
+                return;
+            }
+            var into = _db.Material(mat.BurnsInto);
+            var top = into.HasColor ? new Color((int)(into.ColorRgb >> 16 & 0xFF), (int)(into.ColorRgb >> 8 & 0xFF), (int)(into.ColorRgb & 0xFF)) : new Color(v.TR, v.TG, v.TB);
+            var side = into.HasColor ? top * 0.7f : new Color(v.SR, v.SG, v.SB);
+            side.A = 255;
+            _world.SetVoxel(x, y, z, true, v.Destructable, v.Type, top, side, into.Id);
+        }
+
+        /// <summary>Fingerprint of the element layer (sorted, so it does not depend on insertion order). Voxel state is hashed by callers.</summary>
+        public ulong StateHash()
+        {
+            var keys = new List<long>(_cells.Keys);
+            keys.Sort();
+            var h = SimHash.Create();
+            foreach (var k in keys)
+            {
+                var c = _cells[k];
+                h.Add(k); h.Add(c.Fire); h.Add(c.BurnLeft); h.Add(c.Wet);
+            }
+            return h.Value;
+        }
+    }
+}

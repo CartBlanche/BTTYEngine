@@ -26,6 +26,8 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("burnTicks")] public int BurnTicks { get; set; }
         /// <summary>Material id left behind after burning (optional).</summary>
         [JsonPropertyName("burnsInto")] public string BurnsInto { get; set; }
+        /// <summary>Optional "#RRGGBB" top colour used when painting this material.</summary>
+        [JsonPropertyName("color")] public string Color { get; set; }
     }
 
     /// <summary>
