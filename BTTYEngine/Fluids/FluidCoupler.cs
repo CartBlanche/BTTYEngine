@@ -12,7 +12,9 @@ namespace BTTYEngine.Fluids
         public Vector3 CentreOfBuoyancy;
         /// <summary>Upward force in newtons: fluid density x g x body volume x submerged fraction.</summary>
         public Vector3 Buoyancy;
-        /// <summary>Resistance to the body's motion through the fluid, newtons.</summary>
+        /// <summary>Average water velocity at the submerged sample points, world units per second.</summary>
+        public Vector3 Current;
+        /// <summary>Resistance to the body's motion relative to the water, newtons. A body at rest in a current is pushed along with it.</summary>
         public Vector3 Drag;
         /// <summary>Torque about the body's position from the buoyancy acting at the centre of buoyancy, plus angular drag, newton metres.</summary>
         public Vector3 Torque;
@@ -40,11 +42,11 @@ namespace BTTYEngine.Fluids
             if (offsets.Length == 0 || volume <= 0f) return result;
 
             int under = 0;
-            Vector3 sum = Vector3.Zero;
+            Vector3 sum = Vector3.Zero, flow = Vector3.Zero;
             foreach (var o in offsets)
             {
                 var p = position + o;
-                if (IsUnderSurface(fluid, p)) { under++; sum += p; }
+                if (IsUnderSurface(fluid, p)) { under++; sum += p; flow += CurrentAtPoint(fluid, p); }
             }
             if (under == 0) return result;
 
@@ -52,9 +54,18 @@ namespace BTTYEngine.Fluids
             result.Submerged = f;
             result.CentreOfBuoyancy = sum / under;
             result.Buoyancy = new Vector3(0f, fluid.Density * Gravity * volume * f, 0f);
-            result.Drag = -velocity * (fluid.LinearDrag * mass * f);
+            // Drag acts on the velocity relative to the water, so a body in a current is carried along with it.
+            result.Current = flow / under;
+            result.Drag = -(velocity - result.Current) * (fluid.LinearDrag * mass * f);
             result.Torque = Vector3.Cross(result.CentreOfBuoyancy - position, result.Buoyancy) - angularVelocity * (fluid.AngularDrag * mass * f);
             return result;
+        }
+
+        static Vector3 CurrentAtPoint(FluidSim fluid, Vector3 p)
+        {
+            float S = Voxel.SIZE;
+            int x = (int)MathF.Round(p.X / S), y = (int)MathF.Floor((p.Y + Voxel.HALF_SIZE) / S), z = (int)MathF.Round(p.Z / S);
+            return x < 0 || y < 0 || z < 0 ? Vector3.Zero : fluid.CurrentAt(x, y, z);
         }
 
         /// <summary>
@@ -72,6 +83,14 @@ namespace BTTYEngine.Fluids
             if (level <= 0) return false;
             float floor = y * S - Voxel.HALF_SIZE;
             return p.Y <= floor + S * level / FluidSim.MaxLevel;
+        }
+
+        /// <summary>A regular grid of sample points filling a sphere of the given radius, centred on the origin (grid points outside the sphere are dropped).</summary>
+        public static Vector3[] SphereSamples(float radius, int perAxis = 5)
+        {
+            var pts = new System.Collections.Generic.List<Vector3>();
+            foreach (var b in BoxSamples(new Vector3(radius), perAxis)) if (b.LengthSquared() <= radius * radius * 1.0001f) pts.Add(b);
+            return pts.ToArray();
         }
 
         /// <summary>A regular grid of sample points filling a box of the given half extents, centred on the origin.</summary>

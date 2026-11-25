@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using BTTYEngine.Defs;
 using BTTYEngine.Diagnostics;
 using BTTYEngine.Sim;
+using Microsoft.Xna.Framework;
 
 namespace BTTYEngine.Fluids
 {
@@ -61,6 +62,27 @@ namespace BTTYEngine.Fluids
             Density = profile.Density;
             LinearDrag = profile.LinearDrag;
             AngularDrag = profile.AngularDrag;
+        }
+
+        /// <summary>
+        /// Turns the share of a cell's water that moved in a step into a current speed, in world units per second. 1 would mean a cell
+        /// passing 20 percent of its water on moves at 6 units per second; the default keeps streams at a believable walking pace.
+        /// </summary>
+        public float CurrentScale { get; set; } = 0.2f;
+        /// <summary>How much of the previous current survives each step (0 to 1). Higher is smoother and slower to settle.</summary>
+        public float CurrentPersistence { get; set; } = 0.7f;
+
+        readonly Dictionary<long, Vector3> _current = new Dictionary<long, Vector3>();
+        readonly Dictionary<long, Vector3> _currentAcc = new Dictionary<long, Vector3>();
+        readonly List<long> _currentKeys = new List<long>();
+
+        /// <summary>Horizontal water velocity in a cell (world units per second), estimated from how water spread through it recently. Zero where nothing flows or only falls.</summary>
+        public Vector3 CurrentAt(int x, int y, int z) => _current.TryGetValue(Key(x, y, z), out var v) ? v : Vector3.Zero;
+
+        void AddCurrent(long key, Vector3 v)
+        {
+            _currentAcc.TryGetValue(key, out var cur);
+            _currentAcc[key] = cur + v;
         }
 
         public long TotalAdded { get; private set; }
@@ -172,7 +194,7 @@ namespace BTTYEngine.Fluids
         /// <summary>Forgets all water, sources and drains. The voxel world is untouched.</summary>
         public void Reset()
         {
-            _levels.Clear(); _active.Clear(); _next.Clear(); _sources.Clear(); _drains.Clear();
+            _levels.Clear(); _active.Clear(); _next.Clear(); _sources.Clear(); _drains.Clear(); _current.Clear(); _currentAcc.Clear();
             Volume = 0; TotalAdded = TotalDrained = TotalEvaporated = LostVolume = 0;
             Version++;   // renderers must notice that the water is gone
         }
@@ -235,7 +257,7 @@ namespace BTTYEngine.Fluids
                     long bk = Key(x, y - 1, z);
                     _levels.TryGetValue(bk, out int bl);
                     int m = Math.Min(Math.Min(L, MaxLevel - bl), FallRate);
-                    if (m > 0) { Set(bk, bl + m); Set(key, L - m); }
+                    if (m > 0) { Set(bk, bl + m); Set(key, L - m); }   // falling is not turned into a current: a cell per step is an artefact, not a speed
                 }
             }
 
@@ -274,6 +296,8 @@ namespace BTTYEngine.Fluids
                         if (_drains.Contains(nk)) flow = remaining;
                         if (flow < 1) continue;
                         _flows.Add((key, -flow)); _flows.Add((nk, flow));
+                        var vSide = new Vector3(Dx[d], 0f, Dz[d]) * (Voxel.SIZE * CurrentScale * flow / Math.Max(L, 1));
+                        AddCurrent(key, vSide); AddCurrent(nk, vSide);
                         _inflow.TryGetValue(nk, out int inf); _inflow[nk] = inf + flow;
                         remaining -= flow;
                     }
@@ -288,6 +312,24 @@ namespace BTTYEngine.Fluids
                 }
             }
             TotalEvaporated += evaporated;
+
+            // Current: exponential moving average of the transfers seen this step (speed = share moved x cell size / step time).
+            float dt = Math.Max(1, Divisor) / 120f;
+            _currentKeys.Clear();
+            foreach (var k in _current.Keys) _currentKeys.Add(k);
+            foreach (var k in _currentKeys)
+            {
+                _currentAcc.TryGetValue(k, out var a);
+                var v = _current[k] * CurrentPersistence + (a / dt) * (1f - CurrentPersistence);
+                if (v.LengthSquared() < 1e-4f) _current.Remove(k); else _current[k] = v;
+                _currentAcc.Remove(k);
+            }
+            foreach (var kv in _currentAcc)
+            {
+                var v = (kv.Value / dt) * (1f - CurrentPersistence);
+                if (v.LengthSquared() >= 1e-4f) _current[kv.Key] = v;
+            }
+            _currentAcc.Clear();
 
             _tel?.Gauge("fluid.cells", _levels.Count);
             _tel?.Gauge("fluid.volume", Volume);

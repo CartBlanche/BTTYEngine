@@ -47,14 +47,17 @@ namespace FluidsDemo
             public float Radius = 0.4f, Density;
             public Color Colour;
             public string Name;
+            public bool Sphere;
+            public Vector3[] Samples;
+            public Quaternion Orient = Quaternion.Identity;
             public float Mass => Density * Volume;
-            public float Volume => 8f * Radius * Radius * Radius;
+            public float Volume => Sphere ? 4f / 3f * MathF.PI * Radius * Radius * Radius : 8f * Radius * Radius * Radius;
             public float Submerged;
         }
         readonly List<Floater> _floaters = new List<Floater>();
         static readonly (string name, string material, Color colour)[] BodyTypes =
         {
-            ("wooden crate", "wood", new Color(150, 98, 48)), ("stone block", "stone", new Color(120, 120, 130)), ("straw bale", "straw", new Color(216, 192, 96)),
+            ("wooden crate", "wood", new Color(150, 98, 48)), ("stone block", "stone", new Color(120, 120, 130)), ("beach ball", "ball", Color.White),
         };
         int _bodyType;
         DefinitionDb _db;
@@ -110,8 +113,8 @@ namespace FluidsDemo
             FillLake();
             AddOutlet();
             _springX = RiverTerrain.Spring.x; _springZ = RiverTerrain.Spring.z; _springY = Height(6, 8) + 1;
-            Camera.Target = new Vector3(8f, 2f, 8f);
-            Camera.Distance = 34f; Camera.Yaw = 2.5f; Camera.Pitch = 0.75f; Camera.Target = new Vector3(8f, 2f, 8f);
+            Camera.Target = new Vector3(8f, 3f, 8f);
+            Camera.Distance = 34f; Camera.Yaw = 2.5f; Camera.Pitch = 0.75f; Camera.Target = new Vector3(8f, 3f, 8f);
             World.MaxRebuildsPerBatch = 8; World.RebuildIntervalMs = 0;
             _ready = !_autoSpring && !IsScripted;
             Paused = _ready;
@@ -134,7 +137,9 @@ namespace FluidsDemo
         {
             var (name, material, colour) = BodyTypes[_bodyType];
             _db.TryMaterial(material, out var mat);
-            _floaters.Add(new Floater { Pos = new Vector3(vx * Voxel.SIZE, vy * Voxel.SIZE, vz * Voxel.SIZE), Density = mat.Density, Colour = colour, Name = name });
+            var body = new Floater { Pos = new Vector3(vx * Voxel.SIZE, vy * Voxel.SIZE, vz * Voxel.SIZE), Density = mat.Density, Colour = colour, Name = name, Sphere = material == "ball" };
+            if (body.Sphere) { body.Radius = 0.6f; body.Samples = FluidCoupler.SphereSamples(body.Radius, 5); } else body.Samples = _samples;
+            _floaters.Add(body);
             Telemetry.Event("drop", $"{name} density {mat.Density:0}");
         }
 
@@ -144,14 +149,25 @@ namespace FluidsDemo
             foreach (var f in _floaters)
             {
                 Telemetry.Gauge($"body{idx++} {f.Name} y", f.Pos.Y);
-                var forces = FluidCoupler.Evaluate(_fluid, f.Pos, f.Vel, Vector3.Zero, _samples, f.Volume, f.Mass);
+                var forces = FluidCoupler.Evaluate(_fluid, f.Pos, f.Vel, Vector3.Zero, f.Samples, f.Volume, f.Mass);
                 f.Submerged = forces.Submerged;
                 Telemetry.Gauge($"body{idx - 1} sub", forces.Submerged); Telemetry.Gauge($"body{idx - 1} x", f.Pos.X); Telemetry.Gauge($"body{idx - 1} z", f.Pos.Z);
                 var accel = new Vector3(0f, -FluidCoupler.Gravity, 0f) + (forces.Buoyancy + forces.Drag) / f.Mass;
                 f.Vel += accel * dt;
                 f.Pos += f.Vel * dt;
                 Collide(f);
+                if (f.Sphere) Roll(f, dt);
             }
+        }
+
+        // A ball turns as it moves: rolling about the axis perpendicular to its horizontal velocity, at v / r radians per second.
+        static void Roll(Floater f, float dt)
+        {
+            var h = new Vector3(f.Vel.X, 0f, f.Vel.Z);
+            float speed = h.Length();
+            if (speed < 0.01f) return;
+            var axis = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, h));
+            f.Orient = Quaternion.Normalize(Quaternion.CreateFromAxisAngle(axis, speed / f.Radius * dt) * f.Orient);
         }
 
         // Sphere against voxels using the six axis points: push out of any solid voxel along that axis and cancel the velocity into it.
@@ -227,6 +243,7 @@ namespace FluidsDemo
                 // Scripted: drop one of each body type above the lake.
                 int save = _bodyType;
                 for (int i = 0; i < BodyTypes.Length; i++) { _bodyType = i; DropBody(21 + i, 12, 19 + i); }
+                _bodyType = 2; DropBody(12, Height(12, 10) + 3, 10);   // and one ball into the river itself, to be carried downstream
                 _bodyType = save;
             }
             if (_frame == _resetAt) ResetScene();
@@ -259,6 +276,39 @@ namespace FluidsDemo
             Telemetry.Gauge("pending cells", _fluid.PendingCount);
         }
 
+        // A beach ball: a UV sphere in six coloured panels, turned by the ball's orientation so the stripes roll.
+        const int BallLon = 12, BallLat = 8;
+        static readonly Color[] BallPanels = { new Color(225, 50, 50), Color.White, new Color(40, 100, 220), Color.White, new Color(250, 200, 40), Color.White };
+        readonly VertexPositionNormalColor[] _ballVerts = new VertexPositionNormalColor[(BallLon + 1) * (BallLat + 1)];
+        readonly short[] _ballIdx = new short[BallLon * BallLat * 6];
+
+        void DrawBall(Floater f)
+        {
+            int v = 0;
+            for (int lat = 0; lat <= BallLat; lat++)
+            {
+                float phi = MathF.PI * lat / BallLat;          // 0 at the top pole
+                for (int lon = 0; lon <= BallLon; lon++)
+                {
+                    float theta = MathF.PI * 2f * lon / BallLon;
+                    var n = new Vector3(MathF.Sin(phi) * MathF.Cos(theta), MathF.Cos(phi), MathF.Sin(phi) * MathF.Sin(theta));
+                    var color = BallPanels[(lon % BallLon) / 2 % BallPanels.Length];
+                    if (lat == 0 || lat == BallLat) color = new Color(250, 200, 40);   // the poles are the cap
+                    var rn = Vector3.Transform(n, f.Orient);
+                    _ballVerts[v++] = new VertexPositionNormalColor(f.Pos + rn * f.Radius, rn, color);
+                }
+            }
+            int i = 0;
+            for (int lat = 0; lat < BallLat; lat++)
+                for (int lon = 0; lon < BallLon; lon++)
+                {
+                    short a = (short)(lat * (BallLon + 1) + lon), b = (short)(a + BallLon + 1);
+                    _ballIdx[i++] = a; _ballIdx[i++] = b; _ballIdx[i++] = (short)(a + 1);
+                    _ballIdx[i++] = (short)(a + 1); _ballIdx[i++] = b; _ballIdx[i++] = (short)(b + 1);
+                }
+            GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _ballVerts, 0, _ballVerts.Length, _ballIdx, 0, _ballIdx.Length / 3);
+        }
+
         VertexPositionNormalColor[] _bodyVerts = new VertexPositionNormalColor[64 * 24];
         short[] _bodyIdx = new short[64 * 36];
 
@@ -267,10 +317,11 @@ namespace FluidsDemo
             if (_floaters.Count > 0)
             {
                 int n = 0;
-                foreach (var f in _floaters) { if (n >= 64) break; ParticleCube.Create(ref _bodyVerts, ref _bodyIdx, f.Pos, n++, f.Radius, f.Colour); }
+                foreach (var f in _floaters) { if (f.Sphere || n >= 64) continue; ParticleCube.Create(ref _bodyVerts, ref _bodyIdx, f.Pos, n++, f.Radius, f.Colour); }
                 VoxelFx.SetTint(Vector3.One);
                 VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
-                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _bodyVerts, 0, n * 24, _bodyIdx, 0, n * 12);
+                if (n > 0) GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _bodyVerts, 0, n * 24, _bodyIdx, 0, n * 12);
+                foreach (var f in _floaters) if (f.Sphere) DrawBall(f);
             }
             if (_mesh.BatchCount == 0) return;
             var old = GraphicsDevice.BlendState;

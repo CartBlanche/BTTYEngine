@@ -235,6 +235,37 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void FlowingWaterHasACurrentThatFadesWhenItSettles()
+        {
+            var w = NewWorld(); Floor(w);
+            // A long walled channel along +X with a source at one end and a drain at the other.
+            for (int x = 3; x <= 24; x++) { Solid(w, x, 2, 9); Solid(w, x, 2, 11); Solid(w, x, 3, 9); Solid(w, x, 3, 11); }
+            Solid(w, 2, 2, 10); Solid(w, 2, 3, 10);
+            var sim = new FluidSim(w);
+            sim.AddSource(3, 2, 10, 80);
+            sim.AddDrain(24, 2, 10);
+            Run(sim, 300);
+            var mid = sim.CurrentAt(12, 2, 10);
+            Assert.True(mid.X > 0.05f, $"downstream current {mid}");
+            Assert.True(System.Math.Abs(mid.Z) < System.Math.Abs(mid.X), "the current runs along the channel");
+            Assert.Equal(0f, mid.Y);                       // falling water adds no vertical current
+
+            sim.ClearSources();
+            Run(sim, 3000, start: 300);
+            Assert.Equal(Vector3.Zero, sim.CurrentAt(12, 2, 10));
+        }
+
+        [Fact]
+        public void StillWaterHasNoCurrent()
+        {
+            var w = NewWorld(); Floor(w); Basin(w, 8, 8, 5, 3);
+            var sim = new FluidSim(w);
+            for (int x = 8; x < 13; x++) for (int z = 8; z < 13; z++) sim.AddWater(x, 2, z, M);
+            Run(sim, 200);
+            Assert.Equal(Vector3.Zero, sim.CurrentAt(10, 2, 10));
+        }
+
+        [Fact]
         public void ResetClearsEverythingAndTheSimIsUsableAgain()
         {
             var w = NewWorld(); Floor(w);

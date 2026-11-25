@@ -14,7 +14,7 @@ namespace BTTYDemoHost
         public static readonly (int x, int z) Outlet = (31, 24);
 
         /// <summary>Voxel layer of the lake surface: cells below this inside the bowl are pre-filled so there is deep water from the start.</summary>
-        public const int LakeLevel = 4;
+        public const int LakeLevel = 6;
 
         // Channel centre line, spring to lake.
         static readonly (double x, double z)[] Path = { (6, 8), (10, 9), (14, 12), (17, 16), (20, 18), (22, 20) };
@@ -22,8 +22,8 @@ namespace BTTYDemoHost
         static double BaseHeight(int x, int z)
         {
             double hill = 6.0 * Math.Exp(-((x - 6.0) * (x - 6.0) + (z - 8.0) * (z - 8.0)) / 40.0);
-            double lake = 4.5 * Math.Exp(-((x - Lake.x) * (double)(x - Lake.x) + (z - Lake.z) * (double)(z - Lake.z)) / 30.0);
-            return 5.0 + hill + (31 - x) * 0.07 - lake;
+            double lake = 6.5 * Math.Exp(-((x - Lake.x) * (double)(x - Lake.x) + (z - Lake.z) * (double)(z - Lake.z)) / 30.0);
+            return 7.0 + hill + (31 - x) * 0.07 - lake;
         }
 
         public static int Height(int x, int z)

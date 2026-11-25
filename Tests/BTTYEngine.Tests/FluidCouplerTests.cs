@@ -1,3 +1,4 @@
+using System;
 using BTTYEngine.Fluids;
 using Microsoft.Xna.Framework;
 using Xunit;
@@ -143,6 +144,50 @@ namespace BTTYEngine.Tests
             // The floor under a dry spot has no water above it.
             var dryFloor = new Vector3(0.5f, 0.5f, 0.5f);
             Assert.False(FluidCoupler.IsUnderSurface(sim, dryFloor));
+        }
+
+        [Fact]
+        public void ABodyAtRestInACurrentIsPushedAlongAndStopsWhenItMatchesTheFlow()
+        {
+            var w = new VoxelWorld(2, 2, 1);
+            for (int x = 0; x < 30; x++) for (int z = 0; z < 30; z++) for (int y = 0; y < 2; y++) w.SetVoxel(x, y, z, true, 1, VoxelType.Ground, C, C);
+            for (int x = 3; x <= 26; x++) for (int y = 2; y < 8; y++) { w.SetVoxel(x, y, 9, true, 1, VoxelType.Ground, C, C); w.SetVoxel(x, y, 11, true, 1, VoxelType.Ground, C, C); }
+            for (int y = 2; y < 8; y++) w.SetVoxel(2, y, 10, true, 1, VoxelType.Ground, C, C);
+            var sim = new FluidSim(w);
+            sim.AddSource(3, 2, 10, 25);
+            sim.AddDrain(26, 2, 10);
+            long tick = 0;
+            for (int i = 0; i < 300; i++) sim.Step(new BTTYEngine.Sim.SimStep(tick += 2, 1f / 60f, 0));
+            Assert.True(sim.CurrentAt(14, 2, 10).X > 0.05f, $"current {sim.CurrentAt(14, 2, 10)} level {sim.Level(14, 2, 10)} pending {sim.PendingCount}");
+
+            // A neutrally buoyant ball dropped into the middle of the stream.
+            var offsets = FluidCoupler.SphereSamples(0.2f, 3);
+            float volume = 4f / 3f * MathF.PI * 0.2f * 0.2f * 0.2f, mass = 1000f * volume;
+            var pos = new Vector3(14 * Voxel.SIZE, 0.95f, 10 * Voxel.SIZE);
+            var vel = Vector3.Zero;
+            float startX = pos.X;
+            for (int i = 0; i < 240; i++)
+            {
+                sim.Step(new BTTYEngine.Sim.SimStep(tick += 2, 1f / 60f, 0));
+                var f = FluidCoupler.Evaluate(sim, pos, vel, Vector3.Zero, offsets, volume, mass);
+                var a = new Vector3(0f, -FluidCoupler.Gravity, 0f) + (f.Buoyancy + f.Drag) / mass;
+                vel += a / 60f; pos += vel / 60f;
+                if (pos.Y < 0.95f) { pos.Y = 0.95f; vel.Y = 0f; }   // the channel floor (top at 0.75) under a ball of radius 0.2
+            }
+            Assert.True(pos.X > startX + 0.5f, $"carried {pos.X - startX} downstream");
+            Assert.True(vel.X > 0f);
+        }
+
+        [Fact]
+        public void SphereSamplesStayInsideTheSphereAndCoverIt()
+        {
+            var s = FluidCoupler.SphereSamples(0.4f, 5);
+            Assert.All(s, p => Assert.True(p.Length() <= 0.4f * 1.001f));
+            Assert.Contains(Vector3.Zero, s);
+            Assert.Contains(new Vector3(0.4f, 0f, 0f), s);
+            Assert.InRange(s.Length, 25, 60);       // 33 of the 125 grid points lie within the radius
+            Vector3 sum = Vector3.Zero; foreach (var p in s) sum += p;
+            Assert.InRange(sum.Length(), 0f, 1e-3f); // symmetric about the centre
         }
 
         [Fact]

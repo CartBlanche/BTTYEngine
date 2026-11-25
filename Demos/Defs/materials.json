@@ -7,6 +7,7 @@
     { "id": "straw", "tags": ["organic", "flammable"], "flammability": 0.9,  "burnTicks": 30,                       "color": "#D8C060", "density": 150 },
     { "id": "dirt",  "tags": ["earth"],                                                                              "color": "#6B4A2B", "porosity": 0.3, "density": 1500 },
     { "id": "stone", "tags": ["solid"],                                                                              "color": "#7A7A86", "absorbency": 0, "density": 2500 },
+    { "id": "ball",  "tags": ["toy"],                                                                                "color": "#E04040", "absorbency": 0, "density": 110 },
     { "id": "ash",   "tags": ["burnt"],                                                                              "color": "#3A3A3E", "absorbency": 0.3, "density": 600 }
   ]
 }
