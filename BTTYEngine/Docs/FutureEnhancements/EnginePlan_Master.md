@@ -73,6 +73,13 @@ O3.1 contracts and package schema (M), O3.2 runtime with hysteresis and linger (
 **Phase 4 Animation (8 items)**
 A4.0 rig spike with pivots (S-M, go/no-go gate), A4.1 rig, pose, clip (M), A4.2 layers, masks, additive modifiers (M), A4.3 rig JSON and `.vox` part export (M), A4.4 two-bone IK, FABRIK, foot plant, grip sockets (L), A4.5 inertialization and proportional retargeting (M), A4.6 Osmosis bridge (M), A4.7 ragdoll blend (L, optional).
 
+**Cross-cutting: lighting (backlog, not scheduled)**
+Today's `VoxelEffect.fx` is direct lighting only: one directional Lambert sun, a flat ambient colour, up to 8 unoccluded point lights, and AO baked into vertex colours per chunk from adjacent voxels (`Chunk.CalcAO`). There are no shadows, no bounce light and no point-light occlusion (a fire lights through walls). Verified by reading the shader. The default sun has a negative Y, so top faces light only if a demo sets a positive Y component. Options, in rising cost:
+- **LT1 voxel light grid (recommended first, M-L):** flood-fill block light, Minecraft style. Burning cells from Chemistry are the sources, light stops at solid voxels, updates through the `VoxelChanged` hook and the rebuild queue, baked into vertex colour so no shader rewrite is needed. Pairs with C1.4.
+- LT2 re-bake AO across chunk boundaries (S): diagonal and cross-chunk lookups currently count as unoccluded (`Chunk.IsVoxelAt`); this also likely explains the faint groove at chunk edges seen in the Fire demo.
+- LT3 sun shadow map (L).
+- LT4 voxel cone tracing or similar global illumination (XL, heavy on mobile).
+
 ## 6. Proof-of-concept demos
 
 | # | Demo | Shows | Days [A] | Success criteria (abridged) |
