@@ -7,11 +7,14 @@ Separate DesktopGL executables that prove each engine feature before VoxelShoote
 | `BTTYDemoHost` | Shared host: window, voxel effect, world, orbit camera, particles, `SimClock`, telemetry and a SpriteBatch debug overlay with a built-in bitmap font (no content font needed). |
 | `ChemistryDemo` | **Burn and Douse**: a grass field with a stone wall (and a gap), a wooden fence, a straw hut and trees. Every spread, stop and burn-out comes from `Demos/Defs/*.json`. |
 | `FluidsDemo` | Cellular water on voxel terrain: a spring on a hill runs down a carved channel into a lake and out through an outlet. Pour with the mouse, dig with the other button and watch the water follow. |
+| `AnimationDemo` | **The voxel puppet** (the Animation go/no-go spike): a 13-part humanoid turning about real pivots, walking, waving, with a crowd of 1, 25 or 100 and a built-in benchmark. |
 | `WildfireDemo` | **Everything joined** on a 64 x 64 level: the river-and-lake terrain, groves, a fence, a straw hut and floating crates. Fire stops at water, water puts fire out and gets boiled to steam, rain feeds the river, and you can dig, ignite, rain petrol or call a meteor. The bridge between the Chemistry and Fluids demos. |
 | `OsmosisDemo` | Capabilities from the world: walk up to a pistol, rifle, stairs and chair and gain what their JSON packages offer; overlapping sources are resolved and explained on screen. |
 | `FireDemo` | The existing Doom-style fire on the host. Baseline for the Chemistry demo. |
 
-Run: `dotnet run --project Demos/WildfireDemo`, `Demos/ChemistryDemo`, `Demos/FluidsDemo`, `Demos/OsmosisDemo` or `Demos/FireDemo`.
+Run: `dotnet run --project Demos/AnimationDemo`, `Demos/WildfireDemo`, `Demos/ChemistryDemo`, `Demos/FluidsDemo`, `Demos/OsmosisDemo` or `Demos/FireDemo`.
+
+AnimationDemo keys: 1, 2 and 3 pick 1, 25 or 100 puppets, M switches between one draw call per part and CPU batching, N cycles walk, wave and rest, J shows joint markers (one puppet). Flags: `--bench --frames 1450` measures every combination and prints a table; `--zoom N`, `--count N`, `--per-part`, `--rest`, `--wave`, `--gizmos`, `--no-hud`.
 
 WildfireDemo keys: Space starts and resets, LMB ignites the voxel under the mouse, hold RMB for the rain cloud (1 water, 2 petrol; water rain also adds to the water on the ground), M launches a burning meteor, hold G to dig, F toggles the spring, O opens and shuts the outlet, V cycles the wind, - and + change the spread rate, P pauses. `--auto` runs a script (fire in the east, a meteor into the west grove, then rain).
 

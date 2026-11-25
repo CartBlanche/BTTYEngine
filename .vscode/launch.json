@@ -37,6 +37,15 @@
             "console": "internalConsole"
         },
         {
+            "name": "Demo: Animation (voxel puppet)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "Build Animation Demo",
+            "program": "${workspaceFolder}/Demos/AnimationDemo/bin/Debug/net10.0/AnimationDemo",
+            "cwd": "${workspaceFolder}/Demos/AnimationDemo/bin/Debug/net10.0",
+            "console": "internalConsole"
+        },
+        {
             "name": "Demo: Wildfire (fire, water and bodies together)",
             "type": "coreclr",
             "request": "launch",
