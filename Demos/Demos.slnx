@@ -7,6 +7,7 @@
     <Project Path="OsmosisDemo/OsmosisDemo.csproj" />
     <Project Path="WildfireDemo/WildfireDemo.csproj" />
     <Project Path="AnimationDemo/AnimationDemo.csproj" />
+    <Project Path="ArmedDemo/ArmedDemo.csproj" />
   </Folder>
   <Project Path="../BTTYEngine/BTTYEngine.csproj" />
 </Solution>

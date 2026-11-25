@@ -19,6 +19,13 @@
             "problemMatcher": []
         },
         {
+            "label": "Run Armed Demo (Release, for recording)",
+            "type": "shell",
+            "command": "dotnet run -c Release --project ${workspaceFolder}/Demos/ArmedDemo/ArmedDemo.csproj",
+            "presentation": { "reveal": "silent", "panel": "dedicated", "clear": true },
+            "problemMatcher": []
+        },
+        {
             "label": "Run Wildfire Demo (Release, for recording)",
             "type": "shell",
             "command": "dotnet run -c Release --project ${workspaceFolder}/Demos/WildfireDemo/WildfireDemo.csproj",
@@ -71,6 +78,13 @@
             "label": "Build Animation Demo",
             "type": "shell",
             "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/Demos/AnimationDemo/AnimationDemo.csproj",
+            "group": "build",
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Build Armed Demo",
+            "type": "shell",
+            "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/Demos/ArmedDemo/ArmedDemo.csproj",
             "group": "build",
             "problemMatcher": "$msCompile"
         },

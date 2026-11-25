@@ -46,6 +46,15 @@
             "console": "internalConsole"
         },
         {
+            "name": "Demo: Armed (Osmosis drives the animation)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "Build Armed Demo",
+            "program": "${workspaceFolder}/Demos/ArmedDemo/bin/Debug/net10.0/ArmedDemo",
+            "cwd": "${workspaceFolder}/Demos/ArmedDemo/bin/Debug/net10.0",
+            "console": "internalConsole"
+        },
+        {
             "name": "Demo: Wildfire (fire, water and bodies together)",
             "type": "coreclr",
             "request": "launch",
