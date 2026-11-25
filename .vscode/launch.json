@@ -17,6 +17,36 @@
             "program": "${workspaceFolder}/VoxelShooter/Desktop/bin/Debug/net10.0/VoxelShooter"
         },
         {
+            "name": "Demo: Chemistry (Burn and Douse)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "Build Chemistry Demo",
+            "program": "${workspaceFolder}/Demos/ChemistryDemo/bin/Debug/net10.0/ChemistryDemo",
+            "args": ["--seed", "3"],
+            "cwd": "${workspaceFolder}/Demos/ChemistryDemo/bin/Debug/net10.0",
+            "console": "internalConsole"
+        },
+        {
+            "name": "Demo: Fluids (cellular water)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "Build Fluids Demo",
+            "program": "${workspaceFolder}/Demos/FluidsDemo/bin/Debug/net10.0/FluidsDemo",
+            "args": ["--seed", "1"],
+            "cwd": "${workspaceFolder}/Demos/FluidsDemo/bin/Debug/net10.0",
+            "console": "internalConsole"
+        },
+        {
+            "name": "Demo: Fire",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "Build Fire Demo",
+            "program": "${workspaceFolder}/Demos/FireDemo/bin/Debug/net10.0/FireDemo",
+            "args": ["--seed", "5"],
+            "cwd": "${workspaceFolder}/Demos/FireDemo/bin/Debug/net10.0",
+            "console": "internalConsole"
+        },
+        {
             "name": "iOS Debug",
             "type": "coreclr",
             "request": "launch",

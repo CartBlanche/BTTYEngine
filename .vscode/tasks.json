@@ -12,6 +12,34 @@
             "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/VoxelShooter/Desktop/VoxelShooter.csproj"
         },
         {
+            "label": "Build Chemistry Demo",
+            "type": "shell",
+            "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/Demos/ChemistryDemo/ChemistryDemo.csproj",
+            "group": "build",
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Build Fluids Demo",
+            "type": "shell",
+            "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/Demos/FluidsDemo/FluidsDemo.csproj",
+            "group": "build",
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Build Fire Demo",
+            "type": "shell",
+            "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/Demos/FireDemo/FireDemo.csproj",
+            "group": "build",
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Run unit tests",
+            "type": "shell",
+            "command": "dotnet test ${workspaceFolder}/Tests/BTTYEngine.Tests/BTTYEngine.Tests.csproj",
+            "group": "test",
+            "problemMatcher": "$msCompile"
+        },
+        {
             "label": "Debug iOS Build",
             "type": "shell",
             "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/VoxelShooter/iOS/VoxelShooter.csproj"
