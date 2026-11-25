@@ -887,3 +887,34 @@ namespace BTTYEngine.Tests
         }
     }
 }
+
+namespace BTTYEngine.Tests
+{
+    public class WaveWithConditionsTests
+    {
+        [Theory]
+        [InlineData("zombie")]
+        [InlineData("palsy")]
+        [InlineData("drunk")]
+        [InlineData("shiver")]
+        public void AWaveLaidOverACondition_KeepsTheWavingArmInsideItsLimitsAtEveryMoment(string condition)
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json"))) dir = Path.GetDirectoryName(dir);
+            var rig = RigDb.LoadFromFiles(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json")).Value; rig.TryRig("humanoid", out var s);
+            var clips = ClipDb.LoadFromFiles(s, Path.Combine(dir, "Demos", "Defs", "clips", "humanoid.clips.json")).Value; clips.TryClip("wave", out var wave);
+            var mods = ModifierDb.LoadFromFiles(s, Path.Combine(dir, "Demos", "Defs", "clips", "humanoid.modifiers.json")).Value;
+            var a = new Animator(s) { EnforceLimits = false };
+            a.Add(new AnimLayer(condition, mods.Create(s, condition), LayerMode.Additive));
+            a.Add(new AnimLayer("wave", new ClipSource(wave), LayerMode.Override, BoneMask.Subtree(s, "shoulderR")));     // above the condition: the override replaces the arm
+            var pose = s.NewPose();
+            int sh = s.IndexOf("shoulderR"), el = s.IndexOf("elbowR");
+            for (int i = 0; i < 600; i++)
+            {
+                a.Update(1f / 60f); a.Evaluate(pose);
+                Assert.True(s.Joints[sh].Limits.Contains(pose.Rotations[sh], 0.02f), $"{condition}: shoulder out of limits at step {i}");
+                Assert.True(s.Joints[el].Limits.Contains(pose.Rotations[el], 0.02f), $"{condition}: elbow out of limits at step {i}");
+            }
+        }
+    }
+}

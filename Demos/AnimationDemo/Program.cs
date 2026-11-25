@@ -143,12 +143,14 @@ namespace AnimationDemo
             var a = new Animator(_rig) { PhaseOffset = (index * 0.37f) % 1f };
             a.Add(new AnimLayer("idle", new ClipSource(Clip("idle")), LayerMode.Override, null, !_walking) { BlendSeconds = BlendSeconds });
             a.Add(new AnimLayer("walk", new ClipSource(Clip("walk")), LayerMode.Override, null, _walking) { BlendSeconds = BlendSeconds, DrivesPhase = true });
-            a.Add(new AnimLayer("wave", new ClipSource(Clip("wave")), LayerMode.Override, BoneMask.Subtree(_rig, "shoulderR"), _waving) { BlendSeconds = BlendSeconds });
             a.Add(new AnimLayer("stoop", new ClipSource(Clip("hunch")), LayerMode.Additive, null, _stooped, 0.8f) { BlendSeconds = BlendSeconds });
             a.Add(new AnimLayer("limp", new LimpModifier(_rig) { Left = true, Severity = 0.85f }, LayerMode.Additive, null, _limp) { BlendSeconds = BlendSeconds });
             for (int c = 1; c < Conditions.Length; c++)
                 a.Add(new AnimLayer(Conditions[c], _modifiers.Create(_rig, Conditions[c]), LayerMode.Additive, null, _condition == c) { BlendSeconds = BlendSeconds });
             a.Add(new AnimLayer("breathing", new BreathingModifier(_rig), LayerMode.Additive, null, _breathing) { BlendSeconds = BlendSeconds });
+            // The wave sits above the additive layers: an override replaces the arm outright, so a zombie's held arm posture cannot push the
+            // twisted waving shoulder past its limits (which folded the arm into the torso). The rest of the body keeps its condition.
+            a.Add(new AnimLayer("wave", new ClipSource(Clip("wave")), LayerMode.Override, BoneMask.Subtree(_rig, "shoulderR"), _waving) { BlendSeconds = BlendSeconds });
             if (_inertia) { a.Smoother = new Inertializer(_rig.JointCount); foreach (var l in a.Layers) l.BlendSeconds = 0f; }
             return a;
         }
