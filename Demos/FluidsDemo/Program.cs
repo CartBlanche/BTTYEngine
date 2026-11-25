@@ -154,6 +154,7 @@ namespace FluidsDemo
                 Telemetry.Gauge($"body{idx++} {f.Name} y", f.Pos.Y);
                 var forces = FluidCoupler.Evaluate(_fluid, f.Pos, f.Vel, Vector3.Zero, f.Samples, f.Volume, f.Mass);
                 f.Submerged = forces.Submerged;
+                Telemetry.Gauge($"body{idx - 1} spin deg", 2f * MathF.Acos(Math.Clamp(f.Orient.W, -1f, 1f)) * 180f / MathF.PI); Telemetry.Gauge($"body{idx - 1} speed", new Vector2(f.Vel.X, f.Vel.Z).Length());
                 Telemetry.Gauge($"body{idx - 1} sub", forces.Submerged); Telemetry.Gauge($"body{idx - 1} x", f.Pos.X); Telemetry.Gauge($"body{idx - 1} z", f.Pos.Z);
                 var accel = new Vector3(0f, -FluidCoupler.Gravity, 0f) + (forces.Buoyancy + forces.Drag) / f.Mass;
                 f.Vel += accel * dt;
@@ -286,6 +287,7 @@ namespace FluidsDemo
         // art; the six coloured panels are painted from the ball's orientation, so the stripes roll while the blob stays chunky.
         const float BallVoxel = 0.15f;                      // edge of one ball voxel, world units (radius is four voxels)
         static readonly Color[] BallPanels = { new Color(225, 50, 50), Color.White, new Color(40, 100, 220), Color.White, new Color(250, 200, 40), Color.White };
+        static readonly Vector3 BallMarkerDir = Vector3.Normalize(new Vector3(1f, 0.15f, 0.4f));
         static readonly Color BallCap = new Color(250, 200, 40);
         Vector3[] _ballLattice;                             // shell cell centres relative to the ball centre, for radius 0.6
         VertexPositionNormalColor[] _ballVerts = new VertexPositionNormalColor[0];
@@ -320,7 +322,8 @@ namespace FluidsDemo
                     // Colour from where this cell lies on the ball's own surface, so the pattern turns with the ball.
                     var local = Vector3.Transform(c, inv);
                     Color col;
-                    if (MathF.Abs(local.Y) > f.Radius * 0.82f) col = BallCap;
+                    if (Vector3.Dot(Vector3.Normalize(local), BallMarkerDir) > 0.93f) col = new Color(20, 20, 40);   // a dark valve patch: an easy mark to see the ball turn by
+                    else if (MathF.Abs(local.Y) > f.Radius * 0.82f) col = BallCap;
                     else
                     {
                         float lon = MathF.Atan2(local.Z, local.X) + MathF.PI;                     // 0 to 2 pi
