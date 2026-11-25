@@ -96,6 +96,8 @@ namespace ChemistryDemo
             Clock.Add(_sim);
             Clock.Add(new FireVisualSystem(this));
 
+            // Interactive runs wait for Space so nothing is missed; scripted runs (--auto, --frames) start immediately.
+            Paused = !_autoDemo && !IsScripted;
             Camera.Target = new Vector3(8f, 2f, 8f);
             Camera.Distance = 38f;
             Camera.Yaw = 0.8f; Camera.Pitch = 0.75f;
@@ -225,7 +227,7 @@ namespace ChemistryDemo
                 }
             }
             if (Pressed(Keys.V)) { _wind = (_wind + 1) % Winds.Length; ApplyWind(); }
-            if (Pressed(Keys.P)) Paused = !Paused;
+            if (Pressed(Keys.P) || Pressed(Keys.Space)) Paused = !Paused;
             _prevKeys = k; _prevMouse = m;
 
             // Visuals follow the simulation; they never feed back into it.
@@ -254,8 +256,8 @@ namespace ChemistryDemo
 
         protected override IEnumerable<string> OverlayLines()
         {
-            yield return "BURN AND DOUSE  seed " + Seed + (Paused ? "  PAUSED" : "");
-            yield return "LMB ignite  RMB douse  V wind  P pause  TAB details  ARROWS orbit  W S zoom";
+            yield return "BURN AND DOUSE  seed " + Seed + (Paused ? "  PAUSED: PRESS SPACE TO START" : "");
+            yield return "LMB ignite  RMB douse  V wind  SPACE start/pause  TAB details  ARROWS orbit  W S zoom";
             yield return $"burning {_sim.BurningCount}  wet {_sim.WetCount}  wind {Winds[_wind].name}  lights {_lights}";
             yield return $"ignitions {_sim.TotalIgnitions}  burnouts {_sim.TotalBurnouts}  extinguished {_sim.TotalExtinguished}";
             yield return $"fire emitters {_adapter.ActiveEmitters}  mesh rebuilds pending {World.PendingRebuilds}  done {World.TotalRebuilds}  TAB details";

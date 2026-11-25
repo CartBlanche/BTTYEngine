@@ -21,7 +21,7 @@ FireDemo: Space impact fire, R reset. ChemistryDemo: left click ignites the voxe
 - `--telemetry PATH` write JSON lines (events plus a final snapshot)
 - `--hash` print the simulation state hash on exit
 
-Same seed and frame count give the same hash. Example: `dotnet run --project Demos/ChemistryDemo -- --seed 3 --auto --frames 200 --hash` prints `hash fe0fa5de86d6f335 tick 399`.
+Same seed and frame count give the same hash. Example: `dotnet run --project Demos/ChemistryDemo -- --seed 3 --auto --frames 200 --hash` prints `hash d5ac8988dedb9e8e tick 399`.
 
 ## Content
 

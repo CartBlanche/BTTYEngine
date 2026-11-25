@@ -77,6 +77,9 @@ namespace BTTYDemoHost
         /// <summary>Freezes the simulation clock (rendering and camera keep running).</summary>
         protected bool Paused;
 
+        /// <summary>True when the run is scripted (--frames), so demos should not wait for input.</summary>
+        protected bool IsScripted => _maxFrames >= 0;
+
         /// <summary>Show every counter, gauge and recent event in the overlay (Tab toggles).</summary>
         protected bool ShowTelemetry;
         KeyboardState _prevKeys;
