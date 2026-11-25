@@ -1,0 +1,65 @@
+{
+  // Capability and flag registries: a package may only use ids listed here (the validator rejects anything else).
+  "capabilityRegistry": [
+    "weapon.fire", "weapon.reload", "weapon.aim",
+    "movement.stairs.up", "movement.stairs.down",
+    "interact.sit", "interact.push"
+  ],
+  "flagRegistry": [ "grounded", "handsFree", "armed" ],
+
+  "packages": [
+    {
+      "id": "weapon.pistol.basic",
+      "displayName": "Basic pistol",
+      "sourceKind": "item",
+      "priority": 10,
+      "conflictGroup": "weapon.primary",
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0 },
+      "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
+      "capabilities": [
+        { "capabilityId": "weapon.fire",   "inputHints": ["fire"],   "conditions": ["handsFree"], "animationTags": ["aim_pistol", "recoil_light"], "ikHints": { "rightHand": "grip_r", "leftHand": "support_l" }, "cooldownSeconds": 0.25 },
+        { "capabilityId": "weapon.reload", "inputHints": ["reload"], "conditions": ["handsFree"], "animationTags": ["reload_pistol"] }
+      ]
+    },
+    {
+      "id": "weapon.rifle.basic",
+      "displayName": "Basic rifle",
+      "sourceKind": "item",
+      "priority": 20,
+      "conflictGroup": "weapon.primary",
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0 },
+      "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
+      "capabilities": [
+        { "capabilityId": "weapon.fire", "inputHints": ["fire"], "conditions": ["handsFree"], "animationTags": ["aim_rifle", "recoil_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "foregrip_l" }, "cooldownSeconds": 0.12 }
+      ]
+    },
+    {
+      "id": "environment.stairs.standard",
+      "displayName": "Standard stairs",
+      "sourceKind": "environment",
+      "priority": 5,
+      "stackMode": "additive",
+      "activationRules": { "enterRadius": 2.0, "exitRadius": 2.6 },
+      "evictionRules": { "lingerSeconds": 0.25 },
+      "capabilities": [
+        { "capabilityId": "movement.stairs.up",   "conditions": ["grounded"], "animationTags": ["stairs_up"],   "ikHints": { "feet": "plant_on_steps" } },
+        { "capabilityId": "movement.stairs.down", "conditions": ["grounded"], "animationTags": ["stairs_down"], "ikHints": { "feet": "plant_on_steps" } }
+      ]
+    },
+    {
+      "id": "environment.chair.basic",
+      "displayName": "Chair",
+      "sourceKind": "environment",
+      "priority": 1,
+      "stackMode": "exclusive",
+      "slots": 1,
+      "activationRules": { "enterRadius": 1.0, "exitRadius": 1.4 },
+      "evictionRules": { "lingerSeconds": 0.2 },
+      "capabilities": [
+        { "capabilityId": "interact.sit", "conditions": ["grounded"], "animationTags": ["sit_down"], "ikHints": { "hips": "seat", "hands": "armrests" } }
+      ]
+    }
+  ]
+}
