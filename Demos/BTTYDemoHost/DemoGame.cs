@@ -47,7 +47,6 @@ namespace BTTYDemoHost
             _graphics = new GraphicsDeviceManager(this) { PreferredBackBufferWidth = 1280, PreferredBackBufferHeight = 720 };
             Content.RootDirectory = "Content";
             IsMouseVisible = true;
-            ParseArgs();
         }
 
         void ParseArgs()
@@ -62,10 +61,25 @@ namespace BTTYDemoHost
                     case "--screenshot": _screenshotPath = Next(); break;
                     case "--telemetry": _telemetryPath = Next(); break;
                     case "--hash": _printHash = true; break;
-                    default: throw new ArgumentException("Unknown argument " + Args[i]);
+                    default:
+                        if (!HandleArg(Args[i], Next)) throw new ArgumentException("Unknown argument " + Args[i]);
+                        break;
                 }
             }
         }
+
+        /// <summary>Override to change the world size. Default 2 x 2 x 1 chunks.</summary>
+        protected virtual VoxelWorld CreateWorld() => new VoxelWorld(2, 2, 1);
+
+        /// <summary>Handle a demo-specific command line flag. Call <paramref name="next"/> to read its value. Return false if unknown.</summary>
+        protected virtual bool HandleArg(string arg, Func<string> next) => false;
+
+        /// <summary>Freezes the simulation clock (rendering and camera keep running).</summary>
+        protected bool Paused;
+
+        /// <summary>Show every counter, gauge and recent event in the overlay (Tab toggles).</summary>
+        protected bool ShowTelemetry;
+        KeyboardState _prevKeys;
 
         /// <summary>Build the world, register ISimSystems on the clock and set the camera target.</summary>
         protected abstract void InitializeDemo();
@@ -76,13 +90,18 @@ namespace BTTYDemoHost
 
         protected override void LoadContent()
         {
+            ParseArgs(); // after the subclass constructor, so HandleArg can use its fields
             Window.Title = Title;
             _sprites = new SpriteBatch(GraphicsDevice);
             _overlay = new DebugOverlay(GraphicsDevice);
             VoxelFx = new VoxelEffect(Content.Load<Effect>("VoxelEffect"));
             Particles = new ParticleController(GraphicsDevice, VoxelFx);
             Clock = new SimClock(Seed);
-            World = new VoxelWorld(2, 2, 1);
+            World = CreateWorld();
+            // Engine lighting quirk: top faces light only with a positive Y sun component (see Demos/README.md).
+            World.SunDirection = Vector3.Normalize(new Vector3(-0.4f, 1f, -0.3f));
+            World.SunColor = new Color(150, 145, 130);
+            World.AmbientColor = new Color(90, 90, 110);
             Camera = new DemoCamera(GraphicsDevice.Viewport.AspectRatio, new Vector3(8f, 2f, 8f));
             if (_telemetryPath != null) { _sink = JsonLinesSink.ToFile(_telemetryPath); _sink.Attach(Telemetry); }
             InitializeDemo();
@@ -96,11 +115,13 @@ namespace BTTYDemoHost
         {
             var k = Keyboard.GetState();
             if (k.IsKeyDown(Keys.Escape)) Exit();
+            if (k.IsKeyDown(Keys.Tab) && !_prevKeys.IsKeyDown(Keys.Tab)) ShowTelemetry = !ShowTelemetry;
+            _prevKeys = k;
 
             // A fixed frame time under --frames keeps runs reproducible.
             var effective = _maxFrames >= 0 ? new GameTime(gameTime.TotalGameTime, TimeSpan.FromSeconds(1 / 60.0)) : gameTime;
 
-            Clock.Advance(effective.ElapsedGameTime.TotalSeconds);
+            if (!Paused) Clock.Advance(effective.ElapsedGameTime.TotalSeconds);
             Telemetry.Tick = Clock.Tick;
             UpdateDemo(effective);
             Camera.Update(effective, World);
@@ -126,7 +147,7 @@ namespace BTTYDemoHost
             if (shoot)
             {
                 _shot ??= new RenderTarget2D(GraphicsDevice, GraphicsDevice.PresentationParameters.BackBufferWidth,
-                    GraphicsDevice.PresentationParameters.BackBufferHeight);
+                    GraphicsDevice.PresentationParameters.BackBufferHeight, false, SurfaceFormat.Color, DepthFormat.Depth24);
                 GraphicsDevice.SetRenderTarget(_shot);
             }
 
@@ -174,7 +195,7 @@ namespace BTTYDemoHost
             Particles.Draw();
 
             _sprites.Begin();
-            _overlay.Draw(_sprites, OverlayLines(), Telemetry);
+            _overlay.Draw(_sprites, OverlayLines(), ShowTelemetry ? Telemetry : null);
             _sprites.End();
         }
 

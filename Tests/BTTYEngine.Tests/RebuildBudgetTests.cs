@@ -44,6 +44,18 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void SetVoxelDoesNotQueueButQueueRebuildDoes()
+        {
+            var w = World3x3();
+            w.SetVoxel(S + 5, S + 5, 5, true, 1, VoxelType.Ground, C, C);
+            Assert.Equal(0, w.PendingRebuilds);
+            w.QueueRebuild(S + 5, S + 5, 5);
+            Assert.Equal(1, w.PendingRebuilds);
+            w.QueueRebuild(-1, 0, 0); // out of bounds is ignored
+            Assert.Equal(1, w.PendingRebuilds);
+        }
+
+        [Fact]
         public void RepeatedEditsDoNotDuplicateQueueEntries()
         {
             var w = World3x3();

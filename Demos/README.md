@@ -5,9 +5,13 @@ Separate DesktopGL executables that prove each engine feature before VoxelShoote
 | Project | What it is |
 |---|---|
 | `BTTYDemoHost` | Shared host: window, voxel effect, world, orbit camera, particles, `SimClock`, telemetry and a SpriteBatch debug overlay with a built-in bitmap font (no content font needed). |
+| `ChemistryDemo` | **Burn and Douse**: a grass field with a stone wall (and a gap), a wooden fence, a straw hut and trees. Every spread, stop and burn-out comes from `Demos/Defs/*.json`. |
 | `FireDemo` | The existing Doom-style fire on the host. Baseline for the Chemistry demo. |
 
-Run: `dotnet run --project Demos/FireDemo`. Keys: Space impact fire, R reset, arrows orbit, W/S zoom, Q/E raise or lower the target, Esc quit.
+Run: `dotnet run --project Demos/ChemistryDemo` or `Demos/FireDemo`.
+
+Keys, all demos: arrows orbit, W/S zoom, Q/E raise or lower the target, Tab shows every counter and recent event, Esc quits.
+FireDemo: Space impact fire, R reset. ChemistryDemo: left click ignites the voxel under the mouse, hold right click to douse (radius 2), V cycles the wind (none, east, west, south, north), P pauses. Chemistry-only flags: `--defs DIR` (default: the copied `Defs/`), `--auto` (ignite at frame 5, hose from frame 90 to 130).
 
 ## Command line (every demo)
 
@@ -17,7 +21,7 @@ Run: `dotnet run --project Demos/FireDemo`. Keys: Space impact fire, R reset, ar
 - `--telemetry PATH` write JSON lines (events plus a final snapshot)
 - `--hash` print the simulation state hash on exit
 
-Same seed and frame count give the same hash. Example: `dotnet run --project Demos/FireDemo -- --seed 5 --frames 240 --hash`.
+Same seed and frame count give the same hash. Example: `dotnet run --project Demos/ChemistryDemo -- --seed 3 --auto --frames 200 --hash` prints `hash fe0fa5de86d6f335 tick 399`.
 
 ## Content
 

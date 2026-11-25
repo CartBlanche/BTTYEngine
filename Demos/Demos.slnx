@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/Demos/">
     <Project Path="BTTYDemoHost/BTTYDemoHost.csproj" />
+    <Project Path="ChemistryDemo/ChemistryDemo.csproj" />
     <Project Path="FireDemo/FireDemo.csproj" />
   </Folder>
   <Project Path="../BTTYEngine/BTTYEngine.csproj" />

@@ -115,6 +115,17 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void BurnOutQueuesAMeshRebuild()
+        {
+            var (w, db, sim, _) = Setup();
+            Put(w, db, "grass", 3, 3, 3);
+            Assert.Equal(0, w.PendingRebuilds); // SetVoxel alone does not queue
+            sim.Apply("fire", 3, 3, 3);
+            Run(sim, 30);
+            Assert.True(w.PendingRebuilds > 0);
+        }
+
+        [Fact]
         public void MaterialWithoutBurnsIntoVanishes()
         {
             var (w, db, sim, _) = Setup();
@@ -283,6 +294,39 @@ namespace BTTYEngine.Tests
             Assert.Equal(4, sim.Divisor);
             for (int i = 0; i < 40; i++) clock.Advance(1.0 / 60); // 40 frames = 20 chemistry steps at 30 Hz
             Assert.True(sim.TotalIgnitions > 1);
+        }
+
+        [Fact]
+        public void BurningChangedReportsIgniteExtinguishAndBurnOut()
+        {
+            var (w, db, sim, _) = Setup();
+            var log = new System.Collections.Generic.List<(int, int, int, bool)>();
+            sim.BurningChanged += (x, y, z, on) => log.Add((x, y, z, on));
+            Put(w, db, "grass", 3, 3, 3);
+            Put(w, db, "grass", 8, 3, 3);
+
+            sim.Apply("fire", 3, 3, 3);
+            Assert.Equal(new[] { (3, 3, 3, true) }, log.ToArray());
+
+            sim.Apply("water", 3, 3, 3);
+            Assert.Equal((3, 3, 3, false), log[1]);
+
+            sim.Apply("fire", 8, 3, 3);
+            Run(sim, 20);
+            Assert.Equal((8, 3, 3, false), log[^1]); // burn-out
+            Assert.Equal(4, log.Count);
+        }
+
+        [Fact]
+        public void SpreadIgnitionsAreReported()
+        {
+            var (w, db, sim, _) = Setup();
+            int on = 0;
+            sim.BurningChanged += (_, _, _, b) => { if (b) on++; };
+            for (int x = 0; x < 8; x++) Put(w, db, "grass", x, 3, 3);
+            sim.Apply("fire", 0, 3, 3);
+            Run(sim, 200);
+            Assert.Equal(sim.TotalIgnitions, on);
         }
 
         [Fact]

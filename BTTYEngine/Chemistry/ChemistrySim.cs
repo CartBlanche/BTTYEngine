@@ -61,6 +61,10 @@ namespace BTTYEngine.Chemistry
         /// <summary>How strongly wetness suppresses ignition: chance *= 1 - WetResistance * wet/255.</summary>
         public float WetResistance { get; set; } = 0.9f;
 
+        /// <summary>Raised with (x, y, z, true) when a cell catches fire and (x, y, z, false) when it stops burning, either extinguished
+        /// or just before burn-out conversion. For visuals only: handlers must not call back into the simulation.</summary>
+        public event Action<int, int, int, bool> BurningChanged;
+
         public int BurningCount { get; private set; }
         public int WetCount { get; private set; }
         public long TotalIgnitions { get; private set; }
@@ -143,6 +147,7 @@ namespace BTTYEngine.Chemistry
             {
                 cell.Fire = 0; cell.BurnLeft = 0;
                 TotalExtinguished++; _tel?.Count("chem.extinguished");
+                BurningChanged?.Invoke(x, y, z, false);
                 changed = true;
             }
 
@@ -158,6 +163,7 @@ namespace BTTYEngine.Chemistry
                     var mat = _db.Material(v.Material);
                     cell.Fire = element; cell.BurnLeft = Math.Max(1, mat.BurnTicks);
                     TotalIgnitions++; _tel?.Count("chem.ignitions");
+                    BurningChanged?.Invoke(x, y, z, true);
                     changed = true;
                 }
             }
@@ -219,6 +225,7 @@ namespace BTTYEngine.Chemistry
                 Store(nk, ncell);
                 _litNow.Add(nk);
                 TotalIgnitions++; _tel?.Count("chem.ignitions");
+                BurningChanged?.Invoke(x, y, z, true);
             }
 
             int burning = 0, wetCount = 0;
@@ -248,6 +255,7 @@ namespace BTTYEngine.Chemistry
             foreach (long key in _burnouts)
             {
                 Unkey(key, out int x, out int y, out int z);
+                BurningChanged?.Invoke(x, y, z, false);
                 BurnOut(x, y, z);
             }
 
@@ -272,6 +280,7 @@ namespace BTTYEngine.Chemistry
             var side = into.HasColor ? top * 0.7f : new Color(v.SR, v.SG, v.SB);
             side.A = 255;
             _world.SetVoxel(x, y, z, true, v.Destructable, v.Type, top, side, into.Id);
+            _world.QueueRebuild(x, y, z); // SetVoxel does not queue; the converted voxel must become visible
         }
 
         /// <summary>Fingerprint of the element layer (sorted, so it does not depend on insertion order). Voxel state is hashed by callers.</summary>

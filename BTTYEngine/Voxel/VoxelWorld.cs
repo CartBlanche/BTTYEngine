@@ -247,6 +247,17 @@ namespace BTTYEngine
             handler?.Invoke(new VoxelChange(x, y, z, before, c.Voxels[lx, ly, lz]));
         }
 
+        /// <summary>
+        /// Queues the mesh rebuilds a change at this cell needs (its chunk, plus neighbours when it sits on a chunk edge).
+        /// <see cref="SetVoxel(int,int,int,bool,byte,VoxelType,Color,Color)"/> deliberately does not queue, so bulk loads stay cheap;
+        /// call this after editing a live world. <see cref="SetVoxelActive"/> already queues for itself.
+        /// </summary>
+        public void QueueRebuild(int x, int y, int z)
+        {
+            if (x < 0 || y < 0 || z < 0 || x >= X_SIZE || y >= Y_SIZE || z >= Z_SIZE) return;
+            QueueChunksAffectedBy(GetChunkAtWorldPosition(x, y, z), x & (Chunk.X_SIZE - 1), y & (Chunk.Y_SIZE - 1), z & (Chunk.Z_SIZE - 1));
+        }
+
         /// <summary>Changes only the material id. No mesh rebuild (material does not affect the mesh).</summary>
         public void SetMaterial(int x, int y, int z, byte material)
         {

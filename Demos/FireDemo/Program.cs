@@ -50,8 +50,6 @@ namespace FireDemo
                     for (int y = 0; y < 2; y++)
                         World.SetVoxel(x, y, z, true, 1, VoxelType.Ground, stone, stone * 0.7f);
 
-            // The engine's lighting expects a +Y sun component for top faces to light (Y convention quirk); see Demos/README.md.
-            World.SunDirection = Vector3.Normalize(new Vector3(-0.4f, 1f, -0.3f));
             _rng = SimRng.ForStream(Seed, "fire-demo");
             _fire = new FireManager(Seed, setAsInstance: false);
             // Voxel y=2 is the first free cell above the floor; screen space is voxel * 0.5.
