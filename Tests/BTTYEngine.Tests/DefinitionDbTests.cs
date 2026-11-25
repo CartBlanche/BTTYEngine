@@ -141,7 +141,7 @@ namespace BTTYEngine.Tests
             Assert.Equal(0, oil.Element);
             r.Value.TryFluid("water", out var water);
             Assert.Equal(3, water.SpreadIterations);   // default
-            Assert.Equal(r.Value.Element(water.Element).Name, "water");
+            Assert.Equal("water", r.Value.Element(water.Element).Name);
         }
 
         [Theory]

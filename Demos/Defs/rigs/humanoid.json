@@ -1,0 +1,43 @@
+{
+  // A humanoid built from 13 rigid voxel parts. Sizes, pivots and offsets are in voxel cells; Y is up and the figure faces +Z.
+  // A pivot is where the part turns: "top face centre" pivots sit half a cell above the top cell's centre so a limb swings from its end.
+  // The root joint (hips) is 13 cells above the floor: thigh 6 + shin 5 + foot 2.
+  "rigs": [
+    {
+      "id": "humanoid",
+      "parts": [
+        { "name": "pelvis",   "size": [6, 3, 4], "color": "#2E3B55", "pivot": [2.5, 1, 1.5] },
+        { "name": "torso",    "size": [6, 7, 4], "color": "#C84B3A", "pivot": [2.5, -0.5, 1.5],
+          "marks": [ { "at": [2, 3, 3], "color": "#F0E0A0" }, { "at": [3, 3, 3], "color": "#F0E0A0" }, { "at": [2, 5, 3], "color": "#F0E0A0" }, { "at": [3, 5, 3], "color": "#F0E0A0" } ] },
+        { "name": "head",     "size": [5, 5, 5], "color": "#EBC59B", "pivot": [2, -0.5, 2],
+          "marks": [ { "at": [1, 3, 4], "color": "#1E1E28" }, { "at": [3, 3, 4], "color": "#1E1E28" }, { "at": [2, 1, 4], "color": "#A04545" },
+                     { "at": [0, 4, 0], "color": "#5A3A22" }, { "at": [1, 4, 0], "color": "#5A3A22" }, { "at": [2, 4, 0], "color": "#5A3A22" }, { "at": [3, 4, 0], "color": "#5A3A22" }, { "at": [4, 4, 0], "color": "#5A3A22" } ] },
+        { "name": "upperArmL", "size": [2, 5, 2], "color": "#C84B3A", "pivot": [0.5, 4.5, 0.5] },
+        { "name": "upperArmR", "size": [2, 5, 2], "color": "#C84B3A", "pivot": [0.5, 4.5, 0.5] },
+        { "name": "foreArmL",  "size": [2, 5, 2], "color": "#EBC59B", "pivot": [0.5, 4.5, 0.5] },
+        { "name": "foreArmR",  "size": [2, 5, 2], "color": "#EBC59B", "pivot": [0.5, 4.5, 0.5] },
+        { "name": "thighL",    "size": [3, 6, 3], "color": "#2E3B55", "pivot": [1, 5.5, 1] },
+        { "name": "thighR",    "size": [3, 6, 3], "color": "#2E3B55", "pivot": [1, 5.5, 1] },
+        { "name": "shinL",     "size": [3, 5, 3], "color": "#2E3B55", "pivot": [1, 4.5, 1] },
+        { "name": "shinR",     "size": [3, 5, 3], "color": "#2E3B55", "pivot": [1, 4.5, 1] },
+        { "name": "footL",     "size": [3, 2, 5], "color": "#3A2A20", "pivot": [1, 1.5, 1] },
+        { "name": "footR",     "size": [3, 2, 5], "color": "#3A2A20", "pivot": [1, 1.5, 1] }
+      ],
+      "joints": [
+        { "name": "hips",       "parent": "",          "offset": [0, 13, 0],    "part": "pelvis" },
+        { "name": "spine",      "parent": "hips",      "offset": [0, 1.5, 0],   "part": "torso" },
+        { "name": "neck",       "parent": "spine",     "offset": [0, 7, 0],     "part": "head" },
+        { "name": "shoulderL",  "parent": "spine",     "offset": [-4, 6, 0],    "part": "upperArmL" },
+        { "name": "shoulderR",  "parent": "spine",     "offset": [4, 6, 0],     "part": "upperArmR" },
+        { "name": "elbowL",     "parent": "shoulderL", "offset": [0, -5, 0],    "part": "foreArmL" },
+        { "name": "elbowR",     "parent": "shoulderR", "offset": [0, -5, 0],    "part": "foreArmR" },
+        { "name": "hipL",       "parent": "hips",      "offset": [-1.5, 0, 0],  "part": "thighL" },
+        { "name": "hipR",       "parent": "hips",      "offset": [1.5, 0, 0],   "part": "thighR" },
+        { "name": "kneeL",      "parent": "hipL",      "offset": [0, -6, 0],    "part": "shinL" },
+        { "name": "kneeR",      "parent": "hipR",      "offset": [0, -6, 0],    "part": "shinR" },
+        { "name": "ankleL",     "parent": "kneeL",     "offset": [0, -5, 0],    "part": "footL" },
+        { "name": "ankleR",     "parent": "kneeR",     "offset": [0, -5, 0],    "part": "footR" }
+      ]
+    }
+  ]
+}
