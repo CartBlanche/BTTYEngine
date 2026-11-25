@@ -87,6 +87,9 @@ namespace BTTYEngine
         }
 
         public void SetVoxel(int x, int y, int z, bool active, byte destruct, VoxelType type, Color top, Color side)
+            => SetVoxel(x, y, z, active, destruct, type, top, side, 0);
+
+        public void SetVoxel(int x, int y, int z, bool active, byte destruct, VoxelType type, Color top, Color side, byte material)
         {
             if (x < 0 || y < 0 || z < 0 || x >= X_SIZE || y >= Y_SIZE || z >= Z_SIZE) return;
 
@@ -94,6 +97,7 @@ namespace BTTYEngine
             v.Active       = active;
             v.Type         = type;
             v.Destructable = destruct;
+            v.Material     = material;
             v.TR           = top.R;
             v.TG           = top.G;
             v.TB           = top.B;

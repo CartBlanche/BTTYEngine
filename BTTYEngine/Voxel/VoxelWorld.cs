@@ -6,6 +6,9 @@ using System.Text;
 
 namespace BTTYEngine
 {
+    /// <summary>A single voxel edit: world cell plus the voxel before and after.</summary>
+    public readonly record struct VoxelChange(int X, int Y, int Z, Voxel Before, Voxel After);
+
     public class VoxelWorld
     {
         public int X_CHUNKS = 25, Y_CHUNKS = 25, Z_CHUNKS = 1;
@@ -197,18 +200,42 @@ namespace BTTYEngine
             //waitingForUpdate = false;
         }
 
+        /// <summary>Raised after any voxel changes through SetVoxel, SetVoxelActive or SetMaterial. Not raised for out-of-bounds calls.</summary>
+        public event Action<VoxelChange> VoxelChanged;
+
         public void SetVoxel(int x, int y, int z, bool active, byte destruct, VoxelType type, Color top, Color side)
+            => SetVoxel(x, y, z, active, destruct, type, top, side, 0);
+
+        public void SetVoxel(int x, int y, int z, bool active, byte destruct, VoxelType type, Color top, Color side, byte material)
         {
             if (x < 0 || y < 0 || z < 0 || x >= X_SIZE || y >= Y_SIZE || z >= Z_SIZE) return;
 
             Chunk c = GetChunkAtWorldPosition(x, y, z);
 
-            
+            int lx = x & (Chunk.X_SIZE - 1), ly = y & (Chunk.Y_SIZE - 1), lz = z & (Chunk.Z_SIZE - 1);
+            var handler = VoxelChanged;
+            Voxel before = handler != null ? c.Voxels[lx, ly, lz] : default;
 
             // Chunk dimensions are powers of two, use bitmask to get the local voxel offset.
-            c.SetVoxel(x & (Chunk.X_SIZE - 1), y & (Chunk.Y_SIZE - 1), z & (Chunk.Z_SIZE - 1), active, destruct, type, top, side);
+            c.SetVoxel(lx, ly, lz, active, destruct, type, top, side, material);
 
             c.Updated = true;
+
+            handler?.Invoke(new VoxelChange(x, y, z, before, c.Voxels[lx, ly, lz]));
+        }
+
+        /// <summary>Changes only the material id. No mesh rebuild (material does not affect the mesh).</summary>
+        public void SetMaterial(int x, int y, int z, byte material)
+        {
+            if (x < 0 || y < 0 || z < 0 || x >= X_SIZE || y >= Y_SIZE || z >= Z_SIZE) return;
+
+            Chunk c = GetChunkAtWorldPosition(x, y, z);
+            ref Voxel v = ref c.Voxels[x & (Chunk.X_SIZE - 1), y & (Chunk.Y_SIZE - 1), z & (Chunk.Z_SIZE - 1)];
+            if (v.Material == material) return;
+
+            Voxel before = v;
+            v.Material = material;
+            VoxelChanged?.Invoke(new VoxelChange(x, y, z, before, v));
         }
 
         public void SetVoxelActive(int x, int y, int z, bool active)
@@ -217,7 +244,9 @@ namespace BTTYEngine
 
             Chunk c = GetChunkAtWorldPosition(x, y, z);
 
-            c.Voxels[x & (Chunk.X_SIZE - 1), y & (Chunk.Y_SIZE - 1), z & (Chunk.Z_SIZE - 1)].Active = active;
+            ref Voxel vox = ref c.Voxels[x & (Chunk.X_SIZE - 1), y & (Chunk.Y_SIZE - 1), z & (Chunk.Z_SIZE - 1)];
+            Voxel before = vox;
+            vox.Active = active;
 
             // Queue this chunk and all neighbours for mesh rebuild.
             // Clamp bounds up front so the inner loop body needs no guard check.
@@ -228,6 +257,8 @@ namespace BTTYEngine
                 for (int yy = y0; yy <= y1; yy++)
                     for (int zz = z0; zz <= z1; zz++)
                         AddToUpdateQueue(Chunks[xx, yy, zz]);
+
+            VoxelChanged?.Invoke(new VoxelChange(x, y, z, before, vox));
         }
 
         public Voxel GetVoxel(int x, int y, int z)

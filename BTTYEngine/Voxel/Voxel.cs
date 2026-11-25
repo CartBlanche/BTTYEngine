@@ -33,6 +33,9 @@ namespace BTTYEngine
 
         public VoxelType Type;
 
+        /// <summary>Id into DefinitionDb materials; 0 = none. Added after the original fields so existing constructors are unaffected.</summary>
+        public byte Material;
+
         public Voxel(bool active, VoxelType type, byte tr, byte tg, byte tb, byte sr,byte sg,byte sb, byte destruct)
         {
             Active = active;
