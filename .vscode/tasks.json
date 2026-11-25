@@ -12,6 +12,48 @@
             "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/VoxelShooter/Desktop/VoxelShooter.csproj"
         },
         {
+            "label": "Run Animation Demo (Release, for recording)",
+            "type": "shell",
+            "command": "dotnet run -c Release --project ${workspaceFolder}/Demos/AnimationDemo/AnimationDemo.csproj",
+            "presentation": { "reveal": "silent", "panel": "dedicated", "clear": true },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run Wildfire Demo (Release, for recording)",
+            "type": "shell",
+            "command": "dotnet run -c Release --project ${workspaceFolder}/Demos/WildfireDemo/WildfireDemo.csproj",
+            "presentation": { "reveal": "silent", "panel": "dedicated", "clear": true },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run Osmosis Demo (Release, for recording)",
+            "type": "shell",
+            "command": "dotnet run -c Release --project ${workspaceFolder}/Demos/OsmosisDemo/OsmosisDemo.csproj",
+            "presentation": { "reveal": "silent", "panel": "dedicated", "clear": true },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run Fluids Demo (Release, for recording)",
+            "type": "shell",
+            "command": "dotnet run -c Release --project ${workspaceFolder}/Demos/FluidsDemo/FluidsDemo.csproj",
+            "presentation": { "reveal": "silent", "panel": "dedicated", "clear": true },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run Chemistry Demo (Release, for recording)",
+            "type": "shell",
+            "command": "dotnet run -c Release --project ${workspaceFolder}/Demos/ChemistryDemo/ChemistryDemo.csproj",
+            "presentation": { "reveal": "silent", "panel": "dedicated", "clear": true },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run Fire Demo (Release, for recording)",
+            "type": "shell",
+            "command": "dotnet run -c Release --project ${workspaceFolder}/Demos/FireDemo/FireDemo.csproj",
+            "presentation": { "reveal": "silent", "panel": "dedicated", "clear": true },
+            "problemMatcher": []
+        },
+        {
             "label": "Build Chemistry Demo",
             "type": "shell",
             "command": "dotnet build -p:Configuration=Debug ${workspaceFolder}/Demos/ChemistryDemo/ChemistryDemo.csproj",

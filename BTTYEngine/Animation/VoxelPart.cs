@@ -40,7 +40,10 @@ namespace BTTYEngine.Animation
         /// Builds a solid box of voxels with a gentle two-tone shading (so turning is visible) and optional marked voxels, and meshes it.
         /// No graphics device is needed.
         /// </summary>
-        public static VoxelPart Box(string name, int sx, int sy, int sz, Color colour, Vector3 pivot, IEnumerable<(int x, int y, int z, Color color)> marks = null)
+        /// <param name="inset">Shrinks the part sideways (X and Z) about its pivot axis by this fraction, for example 0.04. A part that tucks into the part above it
+        /// (an elbow or knee overlap) would otherwise share coplanar faces with it and flicker while it moves; slightly thinner, its overlapping
+        /// section sits inside the parent and the limb loses only a few percent of its width.</param>
+        public static VoxelPart Box(string name, int sx, int sy, int sz, Color colour, Vector3 pivot, IEnumerable<(int x, int y, int z, Color color)> marks = null, float inset = 0f)
         {
             var chunk = new AnimChunk(sx, sy, sz, false);
             for (int x = 0; x < sx; x++) for (int y = 0; y < sy; y++) for (int z = 0; z < sz; z++)
@@ -51,7 +54,19 @@ namespace BTTYEngine.Animation
             }
             if (marks != null) foreach (var m in marks) chunk.SetVoxel(m.x, m.y, m.z, true, m.color);
             chunk.UpdateMesh();
-            return new VoxelPart(name, chunk, pivot);
+            var part = new VoxelPart(name, chunk, pivot);
+            if (inset > 0f)
+            {
+                var c = part.PivotInMesh; float k = 1f - inset;
+                var v = chunk.VertexArray;
+                for (int i = 0; i < v.Length; i++)
+                {
+                    var pos = v[i].position;
+                    pos.X = c.X + (pos.X - c.X) * k; pos.Z = c.Z + (pos.Z - c.Z) * k;
+                    v[i].position = pos;
+                }
+            }
+            return part;
         }
     }
 }

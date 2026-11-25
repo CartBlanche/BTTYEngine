@@ -64,6 +64,30 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void InsetShrinksAPartSidewaysAboutItsPivotAxisOnly()
+        {
+            var plain = VoxelPart.Box("a", 4, 6, 4, Color.Red, new Vector3(1.5f, 5.5f, 1.5f));
+            var inset = VoxelPart.Box("a", 4, 6, 4, Color.Red, new Vector3(1.5f, 5.5f, 1.5f), null, 0.1f);
+            Assert.Equal(plain.VertexCount, inset.VertexCount);
+            var c = plain.PivotInMesh;
+            for (int i = 0; i < plain.VertexCount; i++)
+            {
+                var p = plain.Vertices[i].position; var q = inset.Vertices[i].position;
+                Assert.Equal(c.X + (p.X - c.X) * 0.9f, q.X, 4);
+                Assert.Equal(c.Z + (p.Z - c.Z) * 0.9f, q.Z, 4);
+                Assert.Equal(p.Y, q.Y, 5);
+            }
+            Assert.Equal(plain.PivotInMesh, inset.PivotInMesh);          // the pivot itself does not move
+        }
+
+        [Fact]
+        public void InsetOutsideTheAllowedRangeIsAnError()
+        {
+            var r = Load("{\"rigs\":[{\"id\":\"r\",\"parts\":[{\"name\":\"a\",\"size\":[2,2,2],\"color\":\"#FFFFFF\",\"inset\":0.5}],\"joints\":[{\"name\":\"j\",\"parent\":\"\",\"offset\":[0,0,0],\"part\":\"a\"}]}]}");
+            Assert.Contains(r.Diagnostics, d => d.Code == "ANM017");
+        }
+
+        [Fact]
         public void UnusedPartIsAWarningNotAnError()
         {
             var r = Load("{\"rigs\":[{\"id\":\"r\",\"parts\":[{\"name\":\"spare\",\"size\":[1,1,1],\"color\":\"#FFFFFF\"}],\"joints\":[{\"name\":\"j\",\"parent\":\"\",\"offset\":[0,0,0]}]}]}");

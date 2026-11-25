@@ -95,8 +95,9 @@ namespace BTTYEngine.Animation
                     marks.Add((m.At[0], m.At[1], m.At[2], mc));
                 }
                 if (!marksOk) continue;
+                if (p.Inset < 0f || p.Inset > 0.2f || float.IsNaN(p.Inset)) { diags.Add(new Diagnostic(Severity.Error, "ANM017", "inset must be between 0 and 0.2.", pw)); continue; }
                 partIndex[p.Name] = parts.Count;
-                parts.Add(VoxelPart.Box(p.Name, p.Size[0], p.Size[1], p.Size[2], color, pivot, marks));
+                parts.Add(VoxelPart.Box(p.Name, p.Size[0], p.Size[1], p.Size[2], color, pivot, marks, p.Inset));
             }
 
             var joints = new List<Joint>(); var jointIndex = new Dictionary<string, int>(StringComparer.Ordinal);

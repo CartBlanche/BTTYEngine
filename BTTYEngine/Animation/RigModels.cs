@@ -27,6 +27,8 @@ namespace BTTYEngine.Animation
         [JsonPropertyName("pivot")] public float[] Pivot { get; set; }
         /// <summary>Optional single voxels painted a different colour (eyes, hands, buttons).</summary>
         [JsonPropertyName("marks")] public List<MarkEntry> Marks { get; set; }
+        /// <summary>Fraction (0 to 0.2) to shrink the part sideways about its pivot axis. Use about 0.04 on a part that tucks into the one above it, so the overlap does not flicker.</summary>
+        [JsonPropertyName("inset")] public float Inset { get; set; }
     }
 
     public sealed class MarkEntry
