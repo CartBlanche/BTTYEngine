@@ -56,7 +56,14 @@ namespace ChemistryDemo
         int _autoFrame;
         int _resetAt = -1;
         bool _ready = true;   // waiting for Space; the simulation has not started
-        bool _autoPetrol;
+        bool _autoPetrol, _autoMeteor;
+
+        // Entities that take part in chemistry without being voxels: wooden crates and a burning meteor.
+        readonly List<ChemistryBody> _crates = new List<ChemistryBody>();
+        ChemistryBody _meteor;
+        Vector3 _meteorVel;
+        bool _meteorLanded;
+        static readonly (int x, int z)[] CrateSpots = { (12, 15), (13, 7), (20, 12) };
 
         // Rain cloud: follows the mouse and drops water or petrol onto the first voxel below each drop.
         const int MaxDrops = 400, PuffCount = 14;
@@ -73,8 +80,8 @@ namespace ChemistryDemo
         SimRng _rainRng;
         int _tool;                                       // 0 water, 1 petrol
         static readonly string[] ToolNames = { "water", "petrol" };
-        VertexPositionNormalColor[] _cloudVerts = new VertexPositionNormalColor[(PuffCount + MaxDrops) * 24];
-        short[] _cloudIdx = new short[(PuffCount + MaxDrops) * 36];
+        VertexPositionNormalColor[] _cloudVerts = new VertexPositionNormalColor[(PuffCount + MaxDrops + 16) * 24];
+        short[] _cloudIdx = new short[(PuffCount + MaxDrops + 16) * 36];
         int _cloudCubes;
         int _scriptFrame;
 
@@ -90,6 +97,7 @@ namespace ChemistryDemo
             {
                 case "--defs": _defsDir = next(); return true;
                 case "--reset-at": _resetAt = int.Parse(next()); return true; // scripted: press R at this frame (for verification)
+                case "--auto-meteor": _autoDemo = true; _autoMeteor = true; return true; // scripted: a meteor strikes the field at frame 5
                 case "--auto-petrol": _autoDemo = true; _autoPetrol = true; return true; // scripted: petrol rain on a strip, then ignite one end
                 case "--auto": _autoDemo = true; return true; // scripted: ignite at frame 5, hose from frame 90 to 130 (for screenshots and hash runs)
                 default: return false;
@@ -126,6 +134,9 @@ namespace ChemistryDemo
             _adapter = new FireVisualAdapter();
             _sim = new ChemistrySim(World, _db, Telemetry);
             _sim.BurningChanged += OnBurningChanged;
+            _sim.BodyBurningChanged += (b, on) => Telemetry.Event(on ? "body ignites" : "body out", b == _meteor ? "meteor" : "crate");
+            _sim.BodyBurntOut += b => Telemetry.Event("body burnt", b == _meteor ? "meteor" : "crate");
+            SpawnBodies();
             Clock.Add(_sim);
             Clock.Add(new FireVisualSystem(this));
 
@@ -277,6 +288,12 @@ namespace ChemistryDemo
                 float newY = p.Y - _dropSpeed[i] * dt;
                 int vx = (int)MathF.Floor(p.X / Voxel.SIZE), vz = (int)MathF.Floor(p.Z / Voxel.SIZE);
                 // Walk the drop's vertical path voxel by voxel so a fast drop cannot tunnel through a thin layer.
+                bool hitBody = false;
+                if (_tool == 0)
+                    foreach (var body in _sim.Bodies)
+                        if (!body.Burnt && Vector3.DistanceSquared(body.Position, new Vector3(p.X, newY, p.Z)) < body.Radius * body.Radius)
+                        { _sim.ApplyToBody("water", body); hitBody = true; break; }
+                if (hitBody) { _drops[i] = _drops[--_dropCount]; _dropSpeed[i] = _dropSpeed[_dropCount]; i--; continue; }
                 int yFrom = (int)MathF.Floor(p.Y / Voxel.SIZE), yTo = (int)MathF.Floor(newY / Voxel.SIZE);
                 bool landed = false;
                 for (int vy = yFrom; vy >= yTo && vy >= 0; vy--)
@@ -295,7 +312,12 @@ namespace ChemistryDemo
 
             if (_resetAt >= 0 && ++_scriptFrame == _resetAt) ResetScene();
             bool raining = false;
-            if (_autoDemo && _autoPetrol)
+            if (_autoDemo && _autoMeteor)
+            {
+                _autoFrame++;
+                if (_autoFrame == 5) LaunchMeteor(new Vector2(8.5f, 6f));
+            }
+            else            if (_autoDemo && _autoPetrol)
             {
                 _autoFrame++;
                 _tool = 1;
@@ -318,6 +340,8 @@ namespace ChemistryDemo
                 if (over && m.LeftButton == ButtonState.Pressed && _prevMouse.LeftButton == ButtonState.Released) Ignite(hit);
                 raining = m.RightButton == ButtonState.Pressed;
             }
+            if (Pressed(Keys.M)) LaunchMeteor(_cloudTarget);
+            if (!Paused) UpdateMeteor((float)gameTime.ElapsedGameTime.TotalSeconds);
             if (Pressed(Keys.D1)) { _tool = 0; Telemetry.Event("tool", ToolNames[0]); }
             if (Pressed(Keys.D2)) { _tool = 1; Telemetry.Event("tool", ToolNames[1]); }
             if (Pressed(Keys.OemMinus)) { _sim.SpreadRate = Math.Max(0.1f, _sim.SpreadRate / 1.25f); Telemetry.Event("spread", _sim.SpreadRate.ToString("0.00")); }
@@ -345,6 +369,7 @@ namespace ChemistryDemo
                         if (World.GetVoxel(x, y, z).Active) { World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0); }
             _original.Clear(); _soaked.Clear(); _dropCount = 0; _sim.SpreadRate = 1f;
             _sim.Reset();
+            SpawnBodies();
             _adapter.Clear(_fire);
             _fire.Reset();
             _sceneRng = SimRng.ForStream(Seed, "scene");
@@ -353,6 +378,40 @@ namespace ChemistryDemo
             _wind = 0; ApplyWind();
             _ready = true; Paused = true;
             Telemetry.Event("reset", "scene rebuilt");
+        }
+
+        void SpawnBodies()
+        {
+            foreach (var b in new List<ChemistryBody>(_sim.Bodies)) _sim.RemoveBody(b);
+            _crates.Clear(); _meteor = null; _meteorLanded = false;
+            _db.TryMaterial("wood", out var wood);
+            foreach (var (x, z) in CrateSpots)
+            {
+                var c = new ChemistryBody(new Vector3((x + 0.5f) * Voxel.SIZE, 3f * Voxel.SIZE + 0.2f, (z + 0.5f) * Voxel.SIZE), 0.4f, wood.Id);
+                _crates.Add(c); _sim.AddBody(c);
+            }
+        }
+
+        void LaunchMeteor(Vector2 targetXZ)
+        {
+            if (_meteor != null) _sim.RemoveBody(_meteor);
+            _db.TryMaterial("wood", out var wood);
+            var target = new Vector3(targetXZ.X, 1.5f, targetXZ.Y);
+            var start = target + new Vector3(-7f, 11f, -5f);
+            _meteor = new ChemistryBody(start, 0.55f, wood.Id);
+            _meteorVel = Vector3.Normalize(target - start) * 14f;
+            _meteorLanded = false;
+            _sim.AddBody(_meteor);
+            _sim.ApplyToBody("fire", _meteor);
+            Telemetry.Event("meteor", $"{targetXZ.X:0.0},{targetXZ.Y:0.0}");
+        }
+
+        void UpdateMeteor(float dt)
+        {
+            if (_meteor == null || _meteor.Burnt || _meteorLanded) return;
+            _meteor.Position += _meteorVel * dt;
+            int vx = (int)MathF.Floor(_meteor.Position.X / Voxel.SIZE), vy = (int)MathF.Floor((_meteor.Position.Y - _meteor.Radius * 0.5f) / Voxel.SIZE), vz = (int)MathF.Floor(_meteor.Position.Z / Voxel.SIZE);
+            if (_meteor.Position.Y < 0.4f || World.GetVoxel(vx, vy, vz).Active) { _meteorLanded = true; Telemetry.Event("meteor lands", $"{vx},{vy},{vz}"); }
         }
 
         void ApplyWind()
@@ -374,11 +433,22 @@ namespace ChemistryDemo
                 ParticleCube.Create(ref _cloudVerts, ref _cloudIdx, center + _puffs[i], n++, i == 0 ? 0.5f : 0.38f, puff);
             for (int i = 0; i < _dropCount; i++)
                 ParticleCube.Create(ref _cloudVerts, ref _cloudIdx, _drops[i], n++, 0.05f, drop);
+            foreach (var c in _crates)
+                if (!c.Burnt) ParticleCube.Create(ref _cloudVerts, ref _cloudIdx, c.Position, n++, c.Radius * 0.9f, BodyColor(c, new Color(150, 98, 48)));
+            if (_meteor != null && !_meteor.Burnt)
+                ParticleCube.Create(ref _cloudVerts, ref _cloudIdx, _meteor.Position, n++, _meteor.Radius * 0.9f, BodyColor(_meteor, new Color(90, 80, 75)));
             _cloudCubes = n;
             VoxelFx.SetFullbright();
             VoxelFx.SetTint(Vector3.One);
             VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
             GraphicsDevice.DrawUserIndexedPrimitives(Microsoft.Xna.Framework.Graphics.PrimitiveType.TriangleList, _cloudVerts, 0, n * 24, _cloudIdx, 0, n * 12);
+        }
+
+        static Color BodyColor(ChemistryBody b, Color baseColor)
+        {
+            if (b.IsBurning) return Color.Lerp(baseColor, new Color(255, 120, 20), 0.75f);
+            if (b.Wet > 0) return Color.Lerp(baseColor, new Color(30, 60, 100), 0.4f * b.Wet / 255f);
+            return baseColor;
         }
 
         protected override void RegisterLights(VoxelWorld world) => _lights = _adapter.RegisterPointLights(world);
@@ -400,6 +470,7 @@ namespace ChemistryDemo
             yield return "1 = Water";
             yield return "2 = Petrol";
             yield return "- / + = Spread rate";
+            yield return "M = Meteor";
             yield return "V = Wind";
             yield return "P = Pause";
         }
@@ -410,7 +481,7 @@ namespace ChemistryDemo
             yield return $"BURN AND DOUSE  seed {Seed}  {state}";
             yield return $"tool {ToolNames[_tool]}  spread x{_sim.SpreadRate:0.00}  wind {Winds[_wind].name}  lights {_lights}";
             yield return $"burning {_sim.BurningCount}  wet {_sim.WetCount}  ignitions {_sim.TotalIgnitions}  burnouts {_sim.TotalBurnouts}  out {_sim.TotalExtinguished}";
-            yield return $"emitters {_adapter.ActiveEmitters}  rebuilds pending {World.PendingRebuilds}";
+            yield return $"emitters {_adapter.ActiveEmitters}  rebuilds pending {World.PendingRebuilds}  crates {_crates.FindAll(c => !c.Burnt).Count}/{_crates.Count}";
         }
     }
 }
