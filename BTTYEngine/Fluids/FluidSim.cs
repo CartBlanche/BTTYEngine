@@ -158,6 +158,7 @@ namespace BTTYEngine.Fluids
         {
             _levels.Clear(); _active.Clear(); _next.Clear(); _sources.Clear(); _drains.Clear();
             Volume = 0; TotalAdded = TotalDrained = TotalEvaporated = LostVolume = 0;
+            Version++;   // renderers must notice that the water is gone
         }
 
         void OnVoxelChanged(VoxelChange c)

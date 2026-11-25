@@ -114,6 +114,19 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void ResetEmptiesTheMeshOnTheNextUpdate()
+        {
+            var (_, sim) = Setup();
+            var mesh = new FluidMesh();
+            sim.AddWater(5, 2, 5, M);
+            mesh.Update(sim);
+            Assert.True(mesh.QuadCount > 0);
+            sim.Reset();
+            Assert.True(mesh.Update(sim));   // the version changed even though nothing was added
+            Assert.Equal(0, mesh.QuadCount);
+        }
+
+        [Fact]
         public void LargeBodiesSplitIntoBatchesThatFitSixteenBitIndices()
         {
             var (_, sim) = Setup();

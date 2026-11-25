@@ -35,6 +35,7 @@ namespace FluidsDemo
         KeyboardState _prevKeys;
         int _frame;
         float _pourBudget;
+        int _resetAt = -1;
 
         protected override Color ClearColor => new Color(150, 195, 235);   // daylight sky
 
@@ -47,6 +48,7 @@ namespace FluidsDemo
         protected override bool HandleArg(string arg, Func<string> next)
         {
             if (arg == "--auto") { _autoSpring = true; return true; } // scripted: spring on from the start
+            if (arg == "--reset-at") { _resetAt = int.Parse(next()); return true; } // scripted: press Space-to-reset at this frame
             return false;
         }
 
@@ -136,6 +138,7 @@ namespace FluidsDemo
             var k = Keyboard.GetState(); var m = Mouse.GetState();
             bool Pressed(Keys key) => k.IsKeyDown(key) && !_prevKeys.IsKeyDown(key);
             _frame++;
+            if (_frame == _resetAt) ResetScene();
 
             if (Pressed(Keys.Space)) { if (_ready) { _ready = false; Paused = false; Telemetry.Event("start"); } else ResetScene(); }
             if (Pressed(Keys.P) && !_ready) Paused = !Paused;
