@@ -261,6 +261,22 @@ To keep this document stable for future agents:
   - Authoring chosen: data-driven assets.
   - Multiplayer deferred; single-player only for now.
 
+- v0.2 (resolves the specification gaps found in the review, `research/Research_AnimationAndOsmosis.md` 5.4; behaviour is now fixed and tested):
+  - **Stateful and pure halves.** `ActivationTracker` holds the memory (enter/exit hysteresis, linger, hard eviction). `CapabilityResolver.Resolve(candidates, flags)` is pure: no clock, no randomness, no state.
+  - **Quantised distance.** Distances are compared in steps of 1/32 world unit (`OsmosisConstants.DistanceQuantum`) before the tie-break, so float noise cannot flip a winner. `sourceId` and `capabilityId` compare with `string.CompareOrdinal`.
+  - **Ordering inside a group** (section 8 step 3): package priority desc, instance priority offset desc, quantised distance asc, `sourceId` ordinal, then `capabilityId` ordinal.
+  - **Mode precedence inside a group:** `override` beats `exclusive` beats `additive`. An override suppresses every other entry in its group (several overrides use the normal ordering). With no override the first exclusive wins and also suppresses additive entries. A group of only additive entries is granted in full. Mode is decided before priority, so a low-priority override still beats a high-priority exclusive.
+  - **Grouping.** A capability is grouped by its package's `conflictGroup`, or by its own `capabilityId` when there is none. Different capability ids in one `conflictGroup` compete; the winner takes the group and the losers are suppressed with a reason.
+  - **Conditions** (`capabilities[].conditions`) are character flags. An entry whose flags are not all present is filtered out before grouping and reported as `ConditionFailed`, so it cannot win or block.
+  - **Time** is fixed-step simulation time. Linger is counted in whole steps (`round(lingerSeconds / dt)`): a lost source stays a candidate for exactly that many steps, then is evicted with reason `Timeout`. Coming back inside `exitRadius` during linger revives it and resets the timer. With no linger the eviction reports its cause (`Distance` or `ConditionFailed`).
+  - **Eviction reasons:** `Distance`, `HardDistance`, `ConditionFailed`, `Timeout`, `Disabled`, `Removed`.
+  - **Output order** is always sorted (grants by capability then source id); no dictionary or set order reaches the output.
+  - **Occupancy reserved:** packages carry `slots` (validated, unused) and source instances carry `OccupiedSlots`, so claim/release can be added without a schema break.
+  - **Saving:** active grants are not persisted. They are recomputed from world state after load.
+  - **Capability ids are dotted lowercase** with at least two segments (`movement.stairs.up`). An optional `capabilityRegistry` (and `flagRegistry`) in the package files makes the validator reject any id not listed.
+  - **Loader.** Packages load through their own `OsmosisDb` (same `Diagnostic` and `LoadResult` types as the definitions loader) rather than the chemistry `DefinitionDb`, so Osmosis stays independent of materials and elements. Tags are the planned bridge between them.
+  - **Validation codes:** OSM001 to OSM030 (see `OsmosisDb`); runtime source errors OSM100 to OSM102. A package with any error stops the whole load: nothing half-valid is ever granted.
+
 Future entries should append; do not rewrite history.
 
 ---
@@ -284,21 +300,21 @@ Status legend:
 | Status | Work Item | Location | Notes |
 |---|---|---|---|
 | ✅ Done | Initial architecture draft spec | [Osmosis.md](./Osmosis.md) | Draft v0.1 created with goals, data contract, resolver rules, and lifecycle. |
-| ⏳ Not Started | C# contracts/interfaces | _TBD_ | Planned in section 18 step 1. |
-| ⏳ Not Started | Package schema + validator | _TBD_ | Planned in section 18 step 2. |
-| ⏳ Not Started | OsmosisRuntime + resolver + hysteresis | _TBD_ | Planned in section 18 step 3. |
-| ⏳ Not Started | Debug overlay/telemetry hooks | _TBD_ | Planned in section 18 step 4. |
-| ⏳ Not Started | Reference packages (pistol, stairs) | _TBD_ | Planned in section 18 step 5. |
-| ⏳ Not Started | Demo loop integration | _TBD_ | Planned in section 18 step 6. |
+| ✅ Done | C# contracts, package schema, validator | `BTTYEngine/Osmosis/PackageModels.cs`, `KnowledgePackage.cs`, `OsmosisDb.cs` | JSON via System.Text.Json source generation; 26 diagnostic codes; registries; tests in `Tests/BTTYEngine.Tests/OsmosisTests.cs`. |
+| ✅ Done | Activation tracker (hysteresis, linger, hard evict) | `BTTYEngine/Osmosis/ActivationTracker.cs` | Fixed-step time, exact linger frames, evictions with reasons. |
+| ✅ Done | Pure resolver with trace | `BTTYEngine/Osmosis/CapabilityResolver.cs` | Golden tables, mixed-mode precedence, and a permutation test over 60 random scenes x 100 shuffles. |
+| ✅ Done | `OsmosisRuntime` | `BTTYEngine/Osmosis/OsmosisRuntime.cs` | `ISimSystem` at 30 Hz; coarse distance cull; grant and revoke events with reasons; telemetry gauges and counters; bad sources reported, never ignored. |
+| ✅ Done | Reference packages | `Demos/Defs/osmosis/packages.json` | Pistol and rifle (exclusive, same conflict group), stairs (additive), chair (reserves a slot). Clean under the validator. |
+| ⏳ Not Started | `BTTYSim osmosis` lint and trace tool, debug overlay, demo, input bridge | _TBD_ | Section 18 steps 4 and 6. |
 
 ---
 
 ## 17) Open Questions
 
-1. Should capability IDs be globally namespaced (`movement.stairs.up`)?
+1. ~~Should capability IDs be globally namespaced (`movement.stairs.up`)?~~ **Answered in v0.2:** yes, dotted lowercase, optionally checked against a registry.
 2. Do we need per-capability cooldown authority in Osmosis or gameplay layer?
 3. What minimum validator rule set is required before first content ships?
-4. How should save/load persist transient active grants (if at all)?
+4. ~~How should save/load persist transient active grants (if at all)?~~ **Answered in v0.2:** not persisted; recomputed from world state.
 5. Which debug UI surface is preferred in BTTYEngine demos?
 
 ---
