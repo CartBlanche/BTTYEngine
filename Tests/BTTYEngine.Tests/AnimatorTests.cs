@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using BTTYEngine.Animation;
 using BTTYEngine.Diagnostics;
+using BTTYEngine.Osmosis;
 using BTTYEngine.Sim;
 using Microsoft.Xna.Framework;
 using Xunit;
@@ -1028,6 +1029,167 @@ namespace BTTYEngine.Tests
                 Assert.Equal(a, b);
                 Assert.True(Angle(a, lim.Clamp(a)) < 0.01f);
             }
+        }
+    }
+}
+
+namespace BTTYEngine.Tests
+{
+    public class OsmosisBridgeTests
+    {
+        static string Find(string rel)
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", rel))) dir = Path.GetDirectoryName(dir);
+            Assert.NotNull(dir); return Path.Combine(dir, "Demos", "Defs", rel);
+        }
+        static Stream S(string json) => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
+
+        static (Skeleton rig, ClipDb clips, BindingDb binds) Load()
+        {
+            var r = RigDb.LoadFromFiles(Find("rigs/humanoid.json")).Value; r.TryRig("humanoid", out var rig);
+            var clips = ClipDb.LoadFromFiles(rig, Find("clips/humanoid.clips.json")).Value;
+            var b = BindingDb.LoadFromFiles(rig, clips, Find("clips/humanoid.bindings.json"));
+            Assert.True(b.Ok, string.Join("\n", b.Diagnostics));
+            return (rig, clips, b.Value);
+        }
+
+        static OsmosisDb Packages()
+        {
+            var r = OsmosisDb.LoadFromFiles(Find("osmosis/packages.json")); Assert.True(r.Ok, string.Join("\n", r.Diagnostics)); return r.Value;
+        }
+
+        // Runs the real Osmosis runtime with a held pistol so the bridge sees real resolved grants.
+        static OsmosisRuntime Runtime(OsmosisDb db, string package, bool contact = true)
+        {
+            var rt = new OsmosisRuntime(db) { CharacterPosition = Vector3.Zero, Flags = new HashSet<string> { "grounded", "handsFree", "standing" }, Contact = _ => contact };
+            rt.AddSource("held", package, 0.2f, 0f, 0f);
+            return rt;
+        }
+        static void Run(OsmosisRuntime rt, int steps, long start = 0)
+        {
+            for (int i = 0; i < steps; i++) { long t = start + i; rt.Step(new SimStep(t, 1f / 30f, SimRng.SplitMix64(1 ^ SimRng.SplitMix64((ulong)t)))); }
+        }
+
+        [Fact]
+        public void TheShippedBindingsLoadCleanAndNameRealClipsAndJoints()
+        {
+            var (rig, clips, binds) = Load();
+            Assert.True(binds.TryTag("aim_pistol", out var t)); Assert.Equal(LayerMode.Override, t.Mode); Assert.NotNull(t.Mask);
+            Assert.True(binds.TrySlot("rightHand", out var s)); Assert.Equal(rig.IndexOf("handR"), s.Chain.End);
+        }
+
+        [Theory]
+        [InlineData("{ nope", "ANM300")]
+        [InlineData("{\"tags\":[{\"clip\":\"idle\"}]}", "ANM301")]
+        [InlineData("{\"tags\":[{\"tag\":\"a\",\"clip\":\"idle\",\"mask\":[\"neck\"]},{\"tag\":\"a\",\"clip\":\"idle\",\"mask\":[\"neck\"]}]}", "ANM302")]
+        [InlineData("{\"tags\":[{\"tag\":\"a\",\"clip\":\"nope\"}]}", "ANM303")]
+        [InlineData("{\"tags\":[{\"tag\":\"a\",\"clip\":\"idle\",\"mode\":\"blend\"}]}", "ANM304")]
+        [InlineData("{\"tags\":[{\"tag\":\"a\",\"clip\":\"hunch\",\"mode\":\"override\",\"mask\":[\"neck\"]}]}", "ANM305")]
+        [InlineData("{\"tags\":[{\"tag\":\"a\",\"clip\":\"idle\",\"mask\":[\"neck\"],\"weight\":5}]}", "ANM306")]
+        [InlineData("{\"tags\":[{\"tag\":\"a\",\"clip\":\"idle\",\"mask\":[\"neck\"],\"blendSeconds\":-1}]}", "ANM307")]
+        [InlineData("{\"tags\":[{\"tag\":\"a\",\"clip\":\"idle\",\"mask\":[\"tail\"]}]}", "ANM308")]
+        [InlineData("{\"ikSlots\":[{\"chain\":[\"a\",\"b\",\"c\"]}]}", "ANM310")]
+        [InlineData("{\"ikSlots\":[{\"slot\":\"x\",\"chain\":[\"shoulderR\",\"elbowR\",\"handR\"]},{\"slot\":\"x\",\"chain\":[\"shoulderR\",\"elbowR\",\"handR\"]}]}", "ANM311")]
+        [InlineData("{\"ikSlots\":[{\"slot\":\"x\",\"chain\":[\"shoulderR\",\"elbowR\"]}]}", "ANM312")]
+        [InlineData("{\"ikSlots\":[{\"slot\":\"x\",\"chain\":[\"shoulderR\",\"elbowR\",\"tail\"]}]}", "ANM313")]
+        [InlineData("{\"ikSlots\":[{\"slot\":\"x\",\"chain\":[\"shoulderR\",\"elbowL\",\"handR\"]}]}", "ANM314")]
+        [InlineData("{\"ikSlots\":[{\"slot\":\"x\",\"chain\":[\"shoulderR\",\"elbowR\",\"handR\"],\"blendSeconds\":99}]}", "ANM315")]
+        public void ReportsErrors(string json, string code)
+        {
+            var (rig, clips, _) = Load();
+            var r = BindingDb.Load(rig, clips, ("t.json", S(json)));
+            Assert.False(r.Ok); Assert.Null(r.Value);
+            Assert.Contains(r.Diagnostics, d => d.Code == code);
+        }
+
+        [Fact]
+        public void WarnsAboutAnUnmaskedOverrideAndAnEmptyFile()
+        {
+            var (rig, clips, _) = Load();
+            var w = BindingDb.Load(rig, clips, ("t.json", S("{\"tags\":[{\"tag\":\"a\",\"clip\":\"idle\"}]}")));
+            Assert.True(w.Ok); Assert.Contains(w.Diagnostics, d => d.Code == "ANM309" && d.Severity == Severity.Warning);
+            var e = BindingDb.Load(rig, clips, ("t.json", S("{}")));
+            Assert.True(e.Ok); Assert.Contains(e.Diagnostics, d => d.Code == "ANM316");
+        }
+
+        [Fact]
+        public void AHeldPistolRaisesTheAimLayerAndAskedForGripsAndLowersThemAfterTheLinger()
+        {
+            var (rig, clips, binds) = Load(); var db = Packages();
+            var anim = new Animator(rig); var bridge = new OsmosisAnimationBridge(anim, binds);
+            var rt = Runtime(db, "weapon.pistol.basic");
+            Run(rt, 4);
+            bridge.Update(rt.Resolved, 1f / 30f);
+            Assert.Contains("aim_pistol", bridge.ActiveTags);
+            Assert.True(anim.Find("osm:aim_pistol").Enabled);
+            Assert.Contains("recoil_light", bridge.UnboundTags);                 // no art for it on this rig: ignored, listed
+            Assert.Equal(new[] { "leftHand", "rightHand" }, bridge.Goals.Select(g => g.Slot).ToArray());
+            for (int i = 0; i < 12; i++) bridge.Update(rt.Resolved, 1f / 30f);
+            Assert.All(bridge.Goals, g => Assert.Equal(1f, g.Weight, 3));
+            Assert.Equal("grip_r", bridge.Goals.First(g => g.Slot == "rightHand").Socket);
+            Assert.Equal("support_l", bridge.Goals.First(g => g.Slot == "leftHand").Socket);
+
+            // dropped: contact lost, the grant lingers 0.5 s, then goes
+            rt.Contact = _ => false;
+            long t = 4; int stillOn = 0;
+            for (int i = 0; i < 40; i++) { Run(rt, 1, t++); bridge.Update(rt.Resolved, 1f / 30f); if (anim.Find("osm:aim_pistol").Enabled) stillOn++; }
+            Assert.InRange(stillOn, 10, 20);                                     // about the 0.5 s linger (15 steps at 30 Hz)
+            Assert.False(anim.Find("osm:aim_pistol").Enabled);
+            Assert.All(bridge.Goals, g => Assert.Equal(0f, g.Weight, 3));
+            Assert.Empty(bridge.ActiveTags);
+        }
+
+        [Fact]
+        public void TheHandReachesTheSocketAndWithoutAGrantTheArmIsLeftAlone()
+        {
+            var (rig, clips, binds) = Load(); var db = Packages();
+            var anim = new Animator(rig); var bridge = new OsmosisAnimationBridge(anim, binds);
+            var rt = Runtime(db, "weapon.pistol.basic"); Run(rt, 4);
+            for (int i = 0; i < 20; i++) { bridge.Update(rt.Resolved, 1f / 30f); anim.Update(1f / 30f); }
+            var pose = rig.NewPose(); anim.Evaluate(pose);
+            var scratch = new Matrix[rig.JointCount]; var joints = new Matrix[rig.JointCount];
+            rig.EvaluateJoints(pose, Matrix.Identity, joints);
+            var grip = joints[rig.IndexOf("handR")].Translation + new Vector3(0.15f, -0.3f, -0.35f);      // a grip a little way from where the aim pose already holds the hand, as a held weapon's would be
+            bridge.SolveIk(pose, Matrix.Identity, name => name == "grip_r" ? grip : (Vector3?)null, scratch);
+            rig.EvaluateJoints(pose, Matrix.Identity, joints);
+            Assert.True(Vector3.Distance(joints[rig.IndexOf("handR")].Translation, grip) < 0.1f, $"hand {joints[rig.IndexOf("handR")].Translation} grip {grip}");
+            Assert.True(rig.WithinLimits(pose, 0.02f));
+
+            var quiet = new Animator(rig); var b2 = new OsmosisAnimationBridge(quiet, binds);
+            b2.Update(new ResolvedSet(), 1f / 30f);
+            var p1 = rig.NewPose(); quiet.Update(0.1f); quiet.Evaluate(p1); var p2 = rig.NewPose(); p2.CopyFrom(p1);
+            b2.SolveIk(p2, Matrix.Identity, _ => Vector3.One, scratch);
+            for (int i = 0; i < rig.JointCount; i++) Assert.Equal(p1.Rotations[i], p2.Rotations[i]);
+        }
+
+        [Fact]
+        public void ARifleWinsTheSharedGroupAndItsAimReplacesThePistolsWithBothAtOnceImpossible()
+        {
+            var (rig, clips, binds) = Load(); var db = Packages();
+            var anim = new Animator(rig); var bridge = new OsmosisAnimationBridge(anim, binds);
+            var rt = Runtime(db, "weapon.rifle.basic"); Run(rt, 4);
+            bridge.Update(rt.Resolved, 1f / 30f);
+            Assert.Equal(new[] { "aim_rifle" }, bridge.ActiveTags.ToArray());
+            Assert.False(anim.Find("osm:aim_pistol").Enabled);
+            Assert.Equal("foregrip_l", bridge.Goals.First(g => g.Slot == "leftHand").Socket);
+        }
+
+        [Fact]
+        public void TheBridgeIsDeterministicAndHandlesANullResolvedSet()
+        {
+            var (rig, clips, binds) = Load(); var db = Packages();
+            string Trace()
+            {
+                var anim = new Animator(rig); var bridge = new OsmosisAnimationBridge(anim, binds); var rt = Runtime(db, "weapon.pistol.basic");
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < 30; i++) { Run(rt, 1, i); bridge.Update(rt.Resolved, 1f / 30f); sb.Append(string.Join(",", bridge.ActiveTags)).Append(bridge.Goals[0].Weight.ToString("0.000")).Append(';'); }
+                return sb.ToString();
+            }
+            Assert.Equal(Trace(), Trace());
+            var a = new Animator(rig); var b = new OsmosisAnimationBridge(a, binds);
+            b.Update(null, 0.1f);
+            Assert.Empty(b.ActiveTags);
         }
     }
 }

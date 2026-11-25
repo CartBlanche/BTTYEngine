@@ -57,27 +57,55 @@ namespace BTTYEngine.Animation
             float sinA = MathF.Sqrt(1f - cosA * cosA);
             Vector3 newB = a + dir * (l1 * cosA) + bend * (l1 * sinA);
 
-            var original = (pose.Rotations[Root], pose.Rotations[Mid]);
-
-            // Turn the root joint so the upper bone points at the new middle position.
-            Rotate(pose, joints, Root, a, b, newB);
-            _rig.EvaluateJoints(pose, root, joints);
-            // Then turn the middle joint so the lower bone points at the target (or as near as it reaches).
-            Vector3 midNow = joints[Mid].Translation;
-            Rotate(pose, joints, Mid, midNow, joints[End].Translation, midNow + Vector3.Normalize(target - midNow) * l2);
-
+            var origR = pose.Rotations[Root]; var origM = pose.Rotations[Mid];
+            Quaternion bestR = origR, bestM = origM; float bestErr = float.MaxValue;
+            var lr = _rig.Joints[Root].Limits; var lm = _rig.Joints[Mid].Limits;
+            // Candidate 0 turns the upper bone by the shortest arc. A real elbow or knee only bends about one axis, so the upper bone usually also has
+            // to twist until that axis lines up with the plane the limb bends in; candidates 1 and 2 add that twist, either way round. The best
+            // result inside the joint limits wins, and the plain version is kept whenever it already reaches the target.
+            for (int cand = 0; cand < 3; cand++)
+            {
+                pose.Rotations[Root] = origR; pose.Rotations[Mid] = origM;
+                _rig.EvaluateJoints(pose, root, joints);
+                Rotate(pose, joints, Root, a, b, newB);
+                _rig.EvaluateJoints(pose, root, joints);
+                Vector3 midNow = joints[Mid].Translation;
+                var lowerDir = Vector3.Normalize(target - midNow);
+                if (cand > 0)
+                {
+                    var upper = Vector3.Normalize(midNow - joints[Root].Translation);
+                    var n = Vector3.Cross(upper, lowerDir);
+                    if (n.LengthSquared() < 1e-8f) continue;                          // limb is straight: no bend plane to align to
+                    n.Normalize(); if (cand == 2) n = -n;
+                    var xw = Vector3.TransformNormal(Vector3.UnitX, joints[Root]);       // the middle joint bends about the root joint's X axis
+                    xw -= upper * Vector3.Dot(xw, upper);
+                    if (xw.LengthSquared() > 1e-8f)
+                    {
+                        xw.Normalize();
+                        float phi = MathF.Atan2(Vector3.Dot(upper, Vector3.Cross(xw, n)), Vector3.Dot(xw, n));
+                        ApplyWorldDelta(pose, joints, Root, Quaternion.CreateFromAxisAngle(upper, phi));
+                        _rig.EvaluateJoints(pose, root, joints);
+                    }
+                }
+                midNow = joints[Mid].Translation;
+                Rotate(pose, joints, Mid, midNow, joints[End].Translation, midNow + Vector3.Normalize(target - midNow) * l2);
+                if (respectLimits)
+                {
+                    // The analytic answer can bend a joint the wrong way (a knee backwards). Hold both joints inside their ranges; the foot may then miss
+                    // the target slightly, which is the right trade: a plausible pose beats an exact but broken one.
+                    if (lr != null) pose.Rotations[Root] = lr.Clamp(pose.Rotations[Root]);
+                    if (lm != null) pose.Rotations[Mid] = lm.Clamp(pose.Rotations[Mid]);
+                }
+                _rig.EvaluateJoints(pose, root, joints);
+                float err = Vector3.Distance(joints[End].Translation, target);
+                if (err < bestErr - 1e-4f) { bestErr = err; bestR = pose.Rotations[Root]; bestM = pose.Rotations[Mid]; }
+                if (cand == 0 && err < 1e-3f) break;
+            }
+            pose.Rotations[Root] = bestR; pose.Rotations[Mid] = bestM;
             if (weight < 1f)
             {
-                pose.Rotations[Root] = Quaternion.Slerp(original.Item1, pose.Rotations[Root], weight);
-                pose.Rotations[Mid] = Quaternion.Slerp(original.Item2, pose.Rotations[Mid], weight);
-            }
-            if (respectLimits)
-            {
-                // The analytic answer can bend a joint the wrong way (a knee backwards). Hold both joints inside their ranges; the foot may then miss
-                // the target slightly, which is the right trade: a plausible pose beats an exact but broken one.
-                var lr = _rig.Joints[Root].Limits; var lm = _rig.Joints[Mid].Limits;
-                if (lr != null) pose.Rotations[Root] = lr.Clamp(pose.Rotations[Root]);
-                if (lm != null) pose.Rotations[Mid] = lm.Clamp(pose.Rotations[Mid]);
+                pose.Rotations[Root] = Quaternion.Slerp(origR, bestR, weight);
+                pose.Rotations[Mid] = Quaternion.Slerp(origM, bestM, weight);
             }
             return reachable;
         }
@@ -105,12 +133,16 @@ namespace BTTYEngine.Animation
             var u = from - pivot; var v = to - pivot;
             if (u.LengthSquared() < 1e-10f || v.LengthSquared() < 1e-10f) return;
             u.Normalize(); v.Normalize();
-            var delta = FromTo(u, v);
+            ApplyWorldDelta(pose, joints, j, FromTo(u, v));
+        }
+
+        // Applies a world-space turn to joint j and stores the result as its local rotation under the parent.
+        void ApplyWorldDelta(Pose pose, Matrix[] joints, int j, Quaternion delta)
+        {
             var worldRot = RotationOf(joints[j]);
             var newWorld = Quaternion.Normalize(Quaternion.Concatenate(worldRot, delta));      // first the old orientation, then the extra world turn
             int parent = _rig.Joints[j].Parent;
             var parentRot = parent < 0 ? Quaternion.Identity : RotationOf(joints[parent]);
-            if (parent < 0) parentRot = Quaternion.Identity;
             pose.Rotations[j] = Quaternion.Normalize(Quaternion.Concatenate(newWorld, Quaternion.Inverse(parentRot)));
         }
 

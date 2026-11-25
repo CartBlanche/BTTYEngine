@@ -1,0 +1,14 @@
+{
+  // How Osmosis intent looks on the humanoid. A package capability carries animationTags and ikHints; this file says what each means on this rig.
+  // tags: a tag switches on a clip layer while any granted capability carries it (override layers need a mask so the legs keep walking).
+  // ikSlots: an ikHints key (for example "rightHand") names the three-joint limb chain that reaches for the socket the hint points at.
+  // Tags with no entry here (stairs_up, reload_pistol, recoil_light, ...) are simply ignored on this rig and listed in the demo overlay.
+  "tags": [
+    { "tag": "aim_pistol", "clip": "aim_pistol", "mode": "override", "mask": ["shoulderR", "shoulderL"], "blendSeconds": 0.25 },
+    { "tag": "aim_rifle",  "clip": "aim_rifle",  "mode": "override", "mask": ["shoulderR", "shoulderL"], "blendSeconds": 0.3 }
+  ],
+  "ikSlots": [
+    { "slot": "rightHand", "chain": ["shoulderR", "elbowR", "handR"], "blendSeconds": 0.2 },
+    { "slot": "leftHand",  "chain": ["shoulderL", "elbowL", "handL"], "blendSeconds": 0.2 }
+  ]
+}

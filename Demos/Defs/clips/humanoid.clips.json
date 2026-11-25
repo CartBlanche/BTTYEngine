@@ -1,5 +1,7 @@
 // Clips for the humanoid rig. Keyframes are euler [pitch X, yaw Y, roll Z] in degrees per joint; times are seconds; a joint with no track keeps its rest rotation.
 // walk, idle and wave override; hunch is additive (a stoop laid over any base motion). The walk is the earlier sine walk, sampled every eighth of a cycle.
+// aim_pistol and aim_rifle are arm poses that animation bindings switch on while a weapon package is granted (see humanoid.bindings.json).
+
 {
  "clips": [
   {
@@ -1323,6 +1325,166 @@
        8,
        0,
        4
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "aim_pistol",
+   "duration": 1.0,
+   "loop": false,
+   "additive": false,
+   "tracks": {
+    "shoulderR": [
+     {
+      "t": 0,
+      "euler": [
+       -82,
+       0,
+       4
+      ]
+     },
+     {
+      "t": 1.0,
+      "euler": [
+       -82,
+       0,
+       4
+      ]
+     }
+    ],
+    "elbowR": [
+     {
+      "t": 0,
+      "euler": [
+       -12,
+       0,
+       0
+      ]
+     },
+     {
+      "t": 1.0,
+      "euler": [
+       -12,
+       0,
+       0
+      ]
+     }
+    ],
+    "shoulderL": [
+     {
+      "t": 0,
+      "euler": [
+       -70,
+       0,
+       14
+      ]
+     },
+     {
+      "t": 1.0,
+      "euler": [
+       -70,
+       0,
+       14
+      ]
+     }
+    ],
+    "elbowL": [
+     {
+      "t": 0,
+      "euler": [
+       -40,
+       0,
+       0
+      ]
+     },
+     {
+      "t": 1.0,
+      "euler": [
+       -40,
+       0,
+       0
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "aim_rifle",
+   "duration": 1.0,
+   "loop": false,
+   "additive": false,
+   "tracks": {
+    "shoulderR": [
+     {
+      "t": 0,
+      "euler": [
+       -60,
+       0,
+       6
+      ]
+     },
+     {
+      "t": 1.0,
+      "euler": [
+       -60,
+       0,
+       6
+      ]
+     }
+    ],
+    "elbowR": [
+     {
+      "t": 0,
+      "euler": [
+       -55,
+       0,
+       0
+      ]
+     },
+     {
+      "t": 1.0,
+      "euler": [
+       -55,
+       0,
+       0
+      ]
+     }
+    ],
+    "shoulderL": [
+     {
+      "t": 0,
+      "euler": [
+       -78,
+       0,
+       10
+      ]
+     },
+     {
+      "t": 1.0,
+      "euler": [
+       -78,
+       0,
+       10
+      ]
+     }
+    ],
+    "elbowL": [
+     {
+      "t": 0,
+      "euler": [
+       -35,
+       0,
+       0
+      ]
+     },
+     {
+      "t": 1.0,
+      "euler": [
+       -35,
+       0,
+       0
       ]
      }
     ]
