@@ -20,7 +20,11 @@ namespace BTTYEngine.Animation
 
         public bool TryRig(string id, out Skeleton skeleton) => _rigs.TryGetValue(id ?? "", out skeleton);
 
-        public static LoadResult<RigDb> Load(params (string name, Stream stream)[] sources)
+        public static LoadResult<RigDb> Load(params (string name, Stream stream)[] sources) => Load(null, sources);
+
+        /// <param name="openRelative">Opens a file a rig refers to (a .vox model) given the rig file's name and the relative path, or returns null when it cannot.
+        /// Without it, a part that names a .vox file is an error (ANM033).</param>
+        public static LoadResult<RigDb> Load(Func<string, string, Stream> openRelative, params (string name, Stream stream)[] sources)
         {
             var diags = new List<Diagnostic>();
             var rigs = new Dictionary<string, Skeleton>(StringComparer.Ordinal);
@@ -32,7 +36,7 @@ namespace BTTYEngine.Animation
                 if (file?.Rigs == null) { diags.Add(new Diagnostic(Severity.Error, "ANM001", "File has no rigs.", name)); continue; }
                 foreach (var r in file.Rigs)
                 {
-                    var s = Build(r, name, diags);
+                    var s = Build(r, name, diags, openRelative);
                     if (s != null && !rigs.TryAdd(s.Id, s)) diags.Add(new Diagnostic(Severity.Error, "ANM003", $"Duplicate rig id '{s.Id}'.", name));
                 }
             }
@@ -48,7 +52,11 @@ namespace BTTYEngine.Animation
                 foreach (var p in paths)
                     try { streams.Add((p, File.OpenRead(p))); }
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { diags.Add(new Diagnostic(Severity.Error, "ANM000", ex.Message, p)); }
-                var r = Load(streams.ToArray());
+                var r = Load((rigFile, rel) =>
+                {
+                    try { return File.OpenRead(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rigFile)) ?? "", rel)); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { return null; }
+                }, streams.ToArray());
                 diags.AddRange(r.Diagnostics);
                 return new LoadResult<RigDb>(diags.Any(d => d.Severity == Severity.Error) ? null : r.Value, diags);
             }
@@ -64,8 +72,9 @@ namespace BTTYEngine.Animation
             return true;
         }
 
-        static Skeleton Build(RigEntry r, string src, List<Diagnostic> diags)
+        static Skeleton Build(RigEntry r, string src, List<Diagnostic> diags, Func<string, string, Stream> openRelative)
         {
+            var voxCache = new Dictionary<string, IReadOnlyList<VoxModel>>(StringComparer.Ordinal);
             if (r == null || string.IsNullOrWhiteSpace(r.Id)) { diags.Add(new Diagnostic(Severity.Error, "ANM002", "A rig has no id.", src)); return null; }
             string where = $"{src}: rig '{r.Id}'";
             int errors0 = diags.Count(d => d.Severity == Severity.Error);
@@ -76,28 +85,40 @@ namespace BTTYEngine.Animation
                 if (p == null || string.IsNullOrWhiteSpace(p.Name)) { diags.Add(new Diagnostic(Severity.Error, "ANM010", "A part has no name.", where)); continue; }
                 string pw = $"{where}, part '{p.Name}'";
                 if (partIndex.ContainsKey(p.Name)) { diags.Add(new Diagnostic(Severity.Error, "ANM011", "Duplicate part name.", pw)); continue; }
-                if (p.Size == null || p.Size.Length != 3 || p.Size.Any(v => v < 1 || v > 32)) { diags.Add(new Diagnostic(Severity.Error, "ANM012", "size must be [x, y, z], each 1 to 32 voxels.", pw)); continue; }
-                if (!ParseColor(p.Color, out var color)) { diags.Add(new Diagnostic(Severity.Error, "ANM013", $"color '{p.Color}' must look like #RRGGBB.", pw)); continue; }
-                var pivot = new Vector3(p.Size[0] - 1, 0, p.Size[2] - 1) / 2f;   // default: centre of the bottom face
+                VoxModel voxModel = null;
+                if (p.Vox != null)
+                {
+                    if (p.Size != null || p.Color != null || (p.Marks != null && p.Marks.Count > 0)) { diags.Add(new Diagnostic(Severity.Error, "ANM035", "A part takes either a 'vox' model or size, color and marks, not both.", pw)); continue; }
+                    voxModel = LoadVoxModel(p.Vox, src, pw, diags, openRelative, voxCache);
+                    if (voxModel == null) continue;
+                }
+                else
+                {
+                    if (p.Size == null || p.Size.Length != 3 || p.Size.Any(v => v < 1 || v > 32)) { diags.Add(new Diagnostic(Severity.Error, "ANM012", "size must be [x, y, z], each 1 to 32 voxels.", pw)); continue; }
+                    if (!ParseColor(p.Color, out _)) { diags.Add(new Diagnostic(Severity.Error, "ANM013", $"color '{p.Color}' must look like #RRGGBB.", pw)); continue; }
+                }
+                int[] size = voxModel != null ? new[] { voxModel.SizeX, voxModel.SizeY, voxModel.SizeZ } : p.Size;
+                var pivot = new Vector3(size[0] - 1, 0, size[2] - 1) / 2f;   // default: centre of the bottom face
                 if (p.Pivot != null)
                 {
                     if (p.Pivot.Length != 3) { diags.Add(new Diagnostic(Severity.Error, "ANM014", "pivot must be [x, y, z].", pw)); continue; }
                     pivot = new Vector3(p.Pivot[0], p.Pivot[1], p.Pivot[2]);
-                    if (pivot.X < -0.5f || pivot.Y < -0.5f || pivot.Z < -0.5f || pivot.X > p.Size[0] - 0.5f || pivot.Y > p.Size[1] - 0.5f || pivot.Z > p.Size[2] - 0.5f)
+                    if (pivot.X < -0.5f || pivot.Y < -0.5f || pivot.Z < -0.5f || pivot.X > size[0] - 0.5f || pivot.Y > size[1] - 0.5f || pivot.Z > size[2] - 0.5f)
                     { diags.Add(new Diagnostic(Severity.Error, "ANM015", "pivot lies outside the part.", pw)); continue; }
                 }
                 var marks = new List<(int, int, int, Color)>();
                 bool marksOk = true;
                 foreach (var m in p.Marks ?? new List<MarkEntry>())
                 {
-                    if (m?.At == null || m.At.Length != 3 || m.At[0] < 0 || m.At[1] < 0 || m.At[2] < 0 || m.At[0] >= p.Size[0] || m.At[1] >= p.Size[1] || m.At[2] >= p.Size[2] || !ParseColor(m.Color, out var mc))
+                    if (m?.At == null || m.At.Length != 3 || m.At[0] < 0 || m.At[1] < 0 || m.At[2] < 0 || m.At[0] >= size[0] || m.At[1] >= size[1] || m.At[2] >= size[2] || !ParseColor(m.Color, out var mc))
                     { diags.Add(new Diagnostic(Severity.Error, "ANM016", "A mark needs 'at' inside the part and a #RRGGBB color.", pw)); marksOk = false; continue; }
                     marks.Add((m.At[0], m.At[1], m.At[2], mc));
                 }
                 if (!marksOk) continue;
                 if (p.Inset < 0f || p.Inset > 0.2f || float.IsNaN(p.Inset)) { diags.Add(new Diagnostic(Severity.Error, "ANM017", "inset must be between 0 and 0.2.", pw)); continue; }
                 partIndex[p.Name] = parts.Count;
-                parts.Add(VoxelPart.Box(p.Name, p.Size[0], p.Size[1], p.Size[2], color, pivot, marks, p.Inset));
+                if (voxModel != null) parts.Add(VoxelPart.FromVoxels(p.Name, voxModel.SizeX, voxModel.SizeY, voxModel.SizeZ, voxModel.Voxels, pivot, p.Inset));
+                else { ParseColor(p.Color, out var color); parts.Add(VoxelPart.Box(p.Name, p.Size[0], p.Size[1], p.Size[2], color, pivot, marks, p.Inset)); }
             }
 
             var joints = new List<Joint>(); var jointIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -146,6 +167,29 @@ namespace BTTYEngine.Animation
 
             if (diags.Count(d => d.Severity == Severity.Error) > errors0) return null;
             return new Skeleton(r.Id, joints, parts);
+        }
+
+        // Finds the named model in a .vox file the rig points at (each file is read once per rig).
+        static VoxModel LoadVoxModel(VoxRefEntry v, string src, string pw, List<Diagnostic> diags, Func<string, string, Stream> openRelative, Dictionary<string, IReadOnlyList<VoxModel>> cache)
+        {
+            if (v.File == null || v.Model == null || v.File.Length == 0 || v.Model.Length == 0) { diags.Add(new Diagnostic(Severity.Error, "ANM033", "'vox' needs a file and a model name.", pw)); return null; }
+            if (!cache.TryGetValue(v.File, out var models))
+            {
+                Stream stream = openRelative?.Invoke(src, v.File);
+                if (stream == null) { diags.Add(new Diagnostic(Severity.Error, "ANM033", $"Cannot open the .vox file '{v.File}'.", pw)); return null; }
+                using (stream)
+                {
+                    var read = VoxFile.Read(stream, v.File);
+                    foreach (var d in read.Diagnostics) diags.Add(new Diagnostic(d.Severity, d.Severity == Severity.Error ? "ANM033" : d.Code, d.Message, pw));
+                    if (!read.Ok) return null;
+                    models = read.Value;
+                }
+                cache[v.File] = models;
+            }
+            var found = models.FirstOrDefault(m => string.Equals(m.Name, v.Model, StringComparison.Ordinal));
+            if (found == null) { diags.Add(new Diagnostic(Severity.Error, "ANM034", $"No model named '{v.Model}' in '{v.File}' (it has: {string.Join(", ", models.Select(m => m.Name))}).", pw)); return null; }
+            if (found.SizeX > 32 || found.SizeY > 32 || found.SizeZ > 32) { diags.Add(new Diagnostic(Severity.Error, "ANM036", $"Model '{v.Model}' is {found.SizeX} x {found.SizeY} x {found.SizeZ}; a part is at most 32 per side.", pw)); return null; }
+            return found;
         }
     }
 }

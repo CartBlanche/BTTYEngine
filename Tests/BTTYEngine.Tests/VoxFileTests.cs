@@ -114,3 +114,83 @@ namespace BTTYEngine.Tests
         }
     }
 }
+
+namespace BTTYEngine.Tests
+{
+    public class VoxPartRigTests
+    {
+        static string Find(string rel)
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", rel))) dir = Path.GetDirectoryName(dir);
+            Assert.NotNull(dir); return Path.Combine(dir, "Demos", "Defs", rel);
+        }
+        static readonly System.Text.Json.JsonSerializerOptions Opt = new System.Text.Json.JsonSerializerOptions { ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true, PropertyNameCaseInsensitive = true };
+
+        static Stream S(string json) => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
+
+        static Func<string, string, Stream> Files(params (string name, byte[] data)[] files) =>
+            (rig, rel) => files.Where(f => f.name == rel).Select(f => (Stream)new MemoryStream(f.data)).FirstOrDefault();
+
+        static string OneJointRig(string partJson) =>
+            "{\"rigs\":[{\"id\":\"r\",\"parts\":[" + partJson + "],\"joints\":[{\"name\":\"root\",\"parent\":\"\",\"offset\":[0,0,0],\"part\":\"p\"}]}]}";
+
+        static byte[] OneModel(string name, int sx, int sy, int sz) =>
+            VoxFile.Write(new[] { new VoxModel { Name = name, SizeX = sx, SizeY = sy, SizeZ = sz, Voxels = new[] { (0, 0, 0, new Color(200, 30, 30)), (sx - 1, sy - 1, sz - 1, new Color(30, 30, 200)) } } }, out _);
+
+        [Fact]
+        public void APartCanTakeItsVoxelsFromAVoxModel()
+        {
+            var r = RigDb.Load(Files(("p.vox", OneModel("head", 3, 3, 3))), ("r.json", S(OneJointRig("{\"name\":\"p\",\"vox\":{\"file\":\"p.vox\",\"model\":\"head\"},\"pivot\":[1,0,1]}"))));
+            Assert.True(r.Ok, string.Join("\n", r.Diagnostics));
+            r.Value.TryRig("r", out var rig);
+            Assert.Equal(2 * 6, rig.Parts[0].QuadCount);                    // two separate voxels, six faces each
+            Assert.Equal((3, 3, 3), (rig.Parts[0].SizeX, rig.Parts[0].SizeY, rig.Parts[0].SizeZ));
+        }
+
+        [Fact]
+        public void VoxProblemsAreReportedWithTheirCodes()
+        {
+            string Part(string extra) => "{\"name\":\"p\"," + extra + "}";
+            var ok = Files(("p.vox", OneModel("head", 3, 3, 3)), ("big.vox", OneModel("huge", 40, 4, 4)), ("bad.vox", new byte[] { 1, 2, 3, 4, 5 }));
+            LoadResult<RigDb> Load(string part, Func<string, string, Stream> open) => RigDb.Load(open, ("r.json", S(OneJointRig(part))));
+            Assert.Contains(Load(Part("\"vox\":{\"file\":\"missing.vox\",\"model\":\"head\"}"), ok).Diagnostics, d => d.Code == "ANM033");
+            Assert.Contains(Load(Part("\"vox\":{\"file\":\"bad.vox\",\"model\":\"head\"}"), ok).Diagnostics, d => d.Code == "ANM033");
+            Assert.Contains(Load(Part("\"vox\":{\"file\":\"p.vox\"}"), ok).Diagnostics, d => d.Code == "ANM033");
+            Assert.Contains(Load(Part("\"vox\":{\"file\":\"p.vox\",\"model\":\"head\"}"), null).Diagnostics, d => d.Code == "ANM033");     // no way to open files
+            Assert.Contains(Load(Part("\"vox\":{\"file\":\"p.vox\",\"model\":\"nope\"}"), ok).Diagnostics, d => d.Code == "ANM034" && d.Message.Contains("head"));
+            Assert.Contains(Load(Part("\"vox\":{\"file\":\"p.vox\",\"model\":\"head\"},\"size\":[2,2,2],\"color\":\"#FFFFFF\""), ok).Diagnostics, d => d.Code == "ANM035");
+            Assert.Contains(Load(Part("\"vox\":{\"file\":\"big.vox\",\"model\":\"huge\"}"), ok).Diagnostics, d => d.Code == "ANM036");
+        }
+
+        [Fact]
+        public void TheHumanoidBuiltFromVoxModelsPosesAndMeshesLikeTheBoxVersion()
+        {
+            // Export every box part of the humanoid to a .vox, then point a copy of the rig at it: same joints, same limits, same look.
+            string jsonPath = Find("rigs/humanoid.json");
+            var boxRig = RigDb.LoadFromFiles(jsonPath).Value; boxRig.TryRig("humanoid", out var box);
+            var models = box.Parts.Select(p => new VoxModel { Name = p.Name, SizeX = p.SizeX, SizeY = p.SizeY, SizeZ = p.SizeZ, Voxels = p.ActiveVoxels().ToList() }).ToList();
+            var vox = VoxFile.Write(models, out var wd); Assert.Empty(wd);
+
+            var file = System.Text.Json.JsonSerializer.Deserialize<RigFile>(File.ReadAllText(jsonPath), Opt);
+            foreach (var p in file.Rigs[0].Parts) { p.Vox = new VoxRefEntry { File = "humanoid.vox", Model = p.Name }; p.Size = null; p.Color = null; p.Marks = null; }
+            var copy = RigDb.Load(Files(("humanoid.vox", vox)), ("r.json", S(System.Text.Json.JsonSerializer.Serialize(file))));
+            Assert.True(copy.Ok, string.Join("\n", copy.Diagnostics));
+            copy.Value.TryRig("humanoid", out var fromVox);
+
+            Assert.Equal(box.JointCount, fromVox.JointCount);
+            for (int i = 0; i < box.Parts.Count; i++)
+            {
+                Assert.Equal(box.Parts[i].QuadCount, fromVox.Parts[i].QuadCount);
+                Assert.Equal(box.Parts[i].ActiveVoxels().ToList(), fromVox.Parts[i].ActiveVoxels().ToList());      // already in x, y, z order
+                Assert.Equal(box.Parts[i].PivotInMesh, fromVox.Parts[i].PivotInMesh);
+                Assert.Equal(box.Parts[i].Inset, fromVox.Parts[i].Inset);
+            }
+            var pose = box.NewPose(); pose.Rotations[box.IndexOf("kneeL")] = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.7f);
+            var a = new Matrix[box.JointCount]; var pa = new Matrix[box.Parts.Count]; var b = new Matrix[box.JointCount]; var pb = new Matrix[box.Parts.Count];
+            box.Evaluate(pose, Matrix.Identity, a, pa); fromVox.Evaluate(pose, Matrix.Identity, b, pb);
+            for (int i = 0; i < pa.Length; i++) Assert.Equal(pa[i], pb[i]);
+            for (int i = 0; i < box.JointCount; i++) Assert.Equal(box.Joints[i].Limits?.Max, fromVox.Joints[i].Limits?.Max);
+        }
+    }
+}

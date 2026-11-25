@@ -29,6 +29,16 @@ namespace BTTYEngine.Animation
         [JsonPropertyName("marks")] public List<MarkEntry> Marks { get; set; }
         /// <summary>Fraction (0 to 0.2) to shrink the part sideways about its pivot axis. Use about 0.04 on a part that tucks into the one above it, so the overlap does not flicker.</summary>
         [JsonPropertyName("inset")] public float Inset { get; set; }
+        /// <summary>Take the part's voxels from a model in a MagicaVoxel file instead of a box (then leave out size, color and marks).</summary>
+        [JsonPropertyName("vox")] public VoxRefEntry Vox { get; set; }
+    }
+
+    public sealed class VoxRefEntry
+    {
+        /// <summary>Path of the .vox file, relative to the rig file.</summary>
+        [JsonPropertyName("file")] public string File { get; set; }
+        /// <summary>Name of the model in that file (its scene-graph name).</summary>
+        [JsonPropertyName("model")] public string Model { get; set; }
     }
 
     public sealed class MarkEntry
