@@ -300,7 +300,7 @@ Status legend:
 | Status | Work Item | Location | Notes |
 |---|---|---|---|
 | ✅ Done | Initial architecture draft spec | [Osmosis.md](./Osmosis.md) | Draft v0.1 created with goals, data contract, resolver rules, and lifecycle. |
-| ✅ Done | C# contracts, package schema, validator | `BTTYEngine/Osmosis/PackageModels.cs`, `KnowledgePackage.cs`, `OsmosisDb.cs` | JSON via System.Text.Json source generation; 26 diagnostic codes; registries; tests in `Tests/BTTYEngine.Tests/OsmosisTests.cs`. |
+| ✅ Done | C# contracts, package schema, validator | `BTTYEngine/Osmosis/PackageModels.cs`, `KnowledgePackage.cs`, `OsmosisDb.cs` | JSON via System.Text.Json source generation; validator codes OSM000 to OSM030; registries; tests in `Tests/BTTYEngine.Tests/OsmosisTests.cs`. |
 | ✅ Done | Activation tracker (hysteresis, linger, hard evict) | `BTTYEngine/Osmosis/ActivationTracker.cs` | Fixed-step time, exact linger frames, evictions with reasons. |
 | ✅ Done | Pure resolver with trace | `BTTYEngine/Osmosis/CapabilityResolver.cs` | Golden tables, mixed-mode precedence, and a permutation test over 60 random scenes x 100 shuffles. |
 | ✅ Done | `OsmosisRuntime` | `BTTYEngine/Osmosis/OsmosisRuntime.cs` | `ISimSystem` at 30 Hz; coarse distance cull; grant and revoke events with reasons; telemetry gauges and counters; bad sources reported, never ignored. |

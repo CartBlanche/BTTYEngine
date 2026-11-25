@@ -7,6 +7,7 @@ using BTTYEngine.Chemistry;
 using BTTYEngine.Defs;
 using BTTYEngine.Diagnostics;
 using BTTYEngine.Fluids;
+using BTTYEngine.Osmosis;
 using BTTYEngine.Sim;
 using Microsoft.Xna.Framework;
 
@@ -33,6 +34,7 @@ namespace BTTYSim
                     case "explain": return Explain(args.Skip(1).ToArray());
                     case "run": return Run(args.Skip(1).ToArray());
                     case "water": return Water(args.Skip(1).ToArray());
+                    case "osmosis": return OsmosisCommand(args.Skip(1).ToArray());
                     default: return Usage();
                 }
             }
@@ -41,7 +43,7 @@ namespace BTTYSim
 
         static int Usage()
         {
-            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
+            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | osmosis lint PATH... | osmosis trace PATH --source ID:PACKAGE@x,y,z [--source ...] --at x,y,z [--flags a,b] [--walk x,y,z] [--steps N] | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
             return 2;
         }
 
@@ -184,6 +186,83 @@ namespace BTTYSim
                 }
             }
             return 0;
+        }
+
+        /// <summary>Osmosis tools. lint: validate packages (exit 1 on errors). trace: place sources, put a character somewhere (or walk it) and print who won each capability and why.</summary>
+        static int OsmosisCommand(string[] a)
+        {
+            if (a.Length == 0) return Usage();
+            string sub = a[0];
+            var rest = a.Skip(1).ToArray();
+            if (sub == "lint")
+            {
+                var files = Expand(rest);
+                if (files.Length == 0) throw new ArgumentException("no package files found");
+                var r = OsmosisDb.LoadFromFiles(files);
+                foreach (var d in r.Diagnostics) Console.WriteLine(d);
+                int errors = r.Diagnostics.Count(d => d.Severity == Severity.Error);
+                if (r.Value != null) Console.WriteLine($"{r.Value.Packages.Count} packages, {r.Value.CapabilityRegistry.Count} registered capabilities, {r.Value.FlagRegistry.Count} registered flags");
+                Console.WriteLine($"{errors} error(s), {r.Diagnostics.Count(d => d.Severity == Severity.Warning)} warning(s)");
+                return errors > 0 ? 1 : 0;
+            }
+            if (sub != "trace") return Usage();
+
+            var paths = new List<string>(); var sources = new List<string>();
+            string at = "0,0,0", walkTo = null, flags = ""; int steps = 30;
+            for (int i = 0; i < rest.Length; i++)
+            {
+                string Next() => i + 1 < rest.Length ? rest[++i] : throw new ArgumentException("missing value for " + rest[i]);
+                switch (rest[i])
+                {
+                    case "--source": sources.Add(Next()); break;
+                    case "--at": at = Next(); break;
+                    case "--walk": walkTo = Next(); break;
+                    case "--flags": flags = Next(); break;
+                    case "--steps": steps = int.Parse(Next()); break;
+                    default: if (rest[i].StartsWith("--")) throw new ArgumentException("unknown option " + rest[i]); paths.Add(rest[i]); break;
+                }
+            }
+            var files2 = Expand(paths);
+            if (files2.Length == 0) throw new ArgumentException("no package files found");
+            var load = OsmosisDb.LoadFromFiles(files2);
+            if (load.Value == null) { foreach (var d in load.Diagnostics) Console.WriteLine(d); return 1; }
+
+            var tel = new Telemetry(256);
+            var rt = new OsmosisRuntime(load.Value, tel);
+            rt.Flags = new HashSet<string>(flags.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+            foreach (var spec in sources)
+            {
+                // id:package@x,y,z
+                int colon = spec.IndexOf(':'), atIdx = spec.IndexOf('@');
+                if (colon < 0 || atIdx < colon) throw new ArgumentException($"bad --source '{spec}', expected id:package@x,y,z");
+                var p = ParseVec(spec.Substring(atIdx + 1));
+                rt.AddSource(spec.Substring(0, colon), spec.Substring(colon + 1, atIdx - colon - 1), p.X, p.Y, p.Z);
+            }
+            foreach (var d in rt.Diagnostics) Console.WriteLine(d);
+
+            var start = ParseVec(at); var end = walkTo != null ? ParseVec(walkTo) : start;
+            var clock = new SimClock(1); clock.Add(rt);
+            rt.GrantChanged += (cap, src, why) => Console.WriteLine($"  tick {clock.Tick}: {cap} from {src}: {why}");
+            for (int s = 0; s < steps; s++)
+            {
+                float t = steps <= 1 ? 1f : s / (float)(steps - 1);
+                rt.CharacterPosition = Vector3.Lerp(start, end, t);
+                for (int k = 0; k < rt.Divisor; k++) clock.StepOne();
+            }
+
+            Console.WriteLine($"character at {rt.CharacterPosition.X:0.##},{rt.CharacterPosition.Y:0.##},{rt.CharacterPosition.Z:0.##} flags [{string.Join(",", rt.Flags.OrderBy(x => x, StringComparer.Ordinal))}]");
+            Console.WriteLine($"candidates {rt.Candidates.Count}, grants {rt.Resolved.Grants.Count}");
+            foreach (var g in rt.Resolved.Grants) Console.WriteLine($"  GRANT {g.CapabilityId} <- {g.SourceId} ({g.PackageId}){(g.Additive ? " additive" : "")}{(g.Lingering ? " lingering" : "")}");
+            foreach (var t in rt.Resolved.Trace) Console.WriteLine($"  {t.Outcome,-20} {t.CapabilityId} <- {t.SourceId} [{t.Group}]{(t.Detail != null ? " " + t.Detail : "")}");
+            return 0;
+        }
+
+        static Vector3 ParseVec(string s)
+        {
+            var p = s.Split(',');
+            if (p.Length != 3) throw new ArgumentException($"expected x,y,z but got '{s}'");
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            return new Vector3(float.Parse(p[0], inv), float.Parse(p[1], inv), float.Parse(p[2], inv));
         }
 
         static int Run(string[] a)
