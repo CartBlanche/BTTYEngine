@@ -133,6 +133,19 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void SamplesSunkIntoTerrainCountAsSubmergedOnlyWithWaterOverhead()
+        {
+            var (w, sim, surface) = Tank(6);
+            // A pillar of solid voxels in the water: a point inside it, with water above the pillar, is still under the surface.
+            w.SetVoxel(6, 2, 6, true, 1, VoxelType.Ground, C, C);
+            var inside = new Vector3(6 * Voxel.SIZE, 2 * Voxel.SIZE, 6 * Voxel.SIZE);
+            Assert.True(FluidCoupler.IsUnderSurface(sim, inside));
+            // The floor under a dry spot has no water above it.
+            var dryFloor = new Vector3(0.5f, 0.5f, 0.5f);
+            Assert.False(FluidCoupler.IsUnderSurface(sim, dryFloor));
+        }
+
+        [Fact]
         public void BoxSamplesCoverTheBox()
         {
             var s = FluidCoupler.BoxSamples(new Vector3(1f, 2f, 3f), 3);

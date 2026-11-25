@@ -16,5 +16,6 @@
       <Link>Content\Demos.mgcb</Link>
       <Platform>DesktopGL</Platform>
     </MonoGameContentReference>
+    <None Include="..\Defs\*.json" Link="Defs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

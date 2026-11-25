@@ -57,12 +57,17 @@ namespace BTTYEngine.Fluids
             return result;
         }
 
-        /// <summary>True when the point lies inside a water cell, below that cell's surface.</summary>
+        /// <summary>
+        /// True when the point lies inside a water cell, below that cell's surface. A point that has sunk into solid terrain (a box
+        /// corner against a sloping bank) counts as submerged when there is water directly above it, since that part of the body is
+        /// still under the water.
+        /// </summary>
         public static bool IsUnderSurface(FluidSim fluid, Vector3 p)
         {
             float S = Voxel.SIZE;
             int x = (int)MathF.Round(p.X / S), y = (int)MathF.Floor((p.Y + Voxel.HALF_SIZE) / S), z = (int)MathF.Round(p.Z / S);
             if (x < 0 || y < 0 || z < 0) return false;
+            if (fluid.IsSolid(x, y, z)) return fluid.Level(x, y + 1, z) > 0;
             int level = fluid.Level(x, y, z);
             if (level <= 0) return false;
             float floor = y * S - Voxel.HALF_SIZE;

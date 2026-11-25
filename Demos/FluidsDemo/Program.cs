@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using BTTYDemoHost;
 using BTTYEngine;
+using BTTYEngine.Defs;
 using BTTYEngine.Fluids;
+using System.IO;
+using System.Linq;
 using BTTYEngine.Sim;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -36,6 +39,26 @@ namespace FluidsDemo
         int _frame;
         float _pourBudget;
         int _resetAt = -1;
+
+        // Floating bodies: a toy integrator (gravity, voxel collision) driven by the FluidCoupler's forces, to show floating and sinking.
+        sealed class Floater
+        {
+            public Vector3 Pos, Vel;
+            public float Radius = 0.4f, Density;
+            public Color Colour;
+            public string Name;
+            public float Mass => Density * Volume;
+            public float Volume => 8f * Radius * Radius * Radius;
+            public float Submerged;
+        }
+        readonly List<Floater> _floaters = new List<Floater>();
+        static readonly (string name, string material, Color colour)[] BodyTypes =
+        {
+            ("wooden crate", "wood", new Color(150, 98, 48)), ("stone block", "stone", new Color(120, 120, 130)), ("straw bale", "straw", new Color(216, 192, 96)),
+        };
+        int _bodyType;
+        DefinitionDb _db;
+        Vector3[] _samples;
 
         protected override Color ClearColor => new Color(150, 195, 235);   // daylight sky
 
@@ -75,9 +98,16 @@ namespace FluidsDemo
             World.AmbientColor = new Color(185, 185, 200);
             World.SunColor = new Color(215, 210, 195);
             BuildTerrain();
-            _fluid = new FluidSim(World, Telemetry) { FilmEvaporation = 4 };
+            string defs = Path.Combine(AppContext.BaseDirectory, "Defs");
+            var loaded = DefinitionDb.LoadFromFiles(Directory.GetFiles(defs, "*.json").OrderBy(f => f, StringComparer.Ordinal).ToArray());
+            if (!loaded.Ok) throw new InvalidDataException("Definitions are invalid:\n" + string.Join("\n", loaded.Diagnostics));
+            _db = loaded.Value;
+            _samples = FluidCoupler.BoxSamples(new Vector3(0.4f), 5);
+            _fluid = new FluidSim(World, Telemetry);
+            if (_db.TryFluid("water", out var water)) _fluid.ApplyProfile(water);   // spread, film and drag come from fluids.json
             _mesh = new FluidMesh { ShallowColor = new Color(70, 170, 255, 190), DeepColor = new Color(10, 90, 230, 230) };
             Clock.Add(_fluid);
+            FillLake();
             AddOutlet();
             _springX = RiverTerrain.Spring.x; _springZ = RiverTerrain.Spring.z; _springY = Height(6, 8) + 1;
             Camera.Target = new Vector3(8f, 2f, 8f);
@@ -89,12 +119,64 @@ namespace FluidsDemo
             Telemetry.Event("start", $"seed {Seed}");
         }
 
+        // Pre-fill the lake bowl so there is deep water from the start (the river then tops it up).
+        void FillLake() => RiverTerrain.FillLake((x, y, z) => _fluid.AddWater(x, y, z, FluidSim.MaxLevel));
+
         // A river mouth at the low east edge, so the spring reaches a steady state instead of flooding the map.
         bool _outletOn = true;
         void AddOutlet()
         {
             _fluid.ClearDrains();
             if (_outletOn) _fluid.AddDrain(RiverTerrain.Outlet.x, Height(RiverTerrain.Outlet.x, RiverTerrain.Outlet.z), RiverTerrain.Outlet.z);
+        }
+
+        void DropBody(int vx, int vy, int vz)
+        {
+            var (name, material, colour) = BodyTypes[_bodyType];
+            _db.TryMaterial(material, out var mat);
+            _floaters.Add(new Floater { Pos = new Vector3(vx * Voxel.SIZE, vy * Voxel.SIZE, vz * Voxel.SIZE), Density = mat.Density, Colour = colour, Name = name });
+            Telemetry.Event("drop", $"{name} density {mat.Density:0}");
+        }
+
+        void UpdateFloaters(float dt)
+        {
+            int idx = 0;
+            foreach (var f in _floaters)
+            {
+                Telemetry.Gauge($"body{idx++} {f.Name} y", f.Pos.Y);
+                var forces = FluidCoupler.Evaluate(_fluid, f.Pos, f.Vel, Vector3.Zero, _samples, f.Volume, f.Mass);
+                f.Submerged = forces.Submerged;
+                Telemetry.Gauge($"body{idx - 1} sub", forces.Submerged); Telemetry.Gauge($"body{idx - 1} x", f.Pos.X); Telemetry.Gauge($"body{idx - 1} z", f.Pos.Z);
+                var accel = new Vector3(0f, -FluidCoupler.Gravity, 0f) + (forces.Buoyancy + forces.Drag) / f.Mass;
+                f.Vel += accel * dt;
+                f.Pos += f.Vel * dt;
+                Collide(f);
+            }
+        }
+
+        // Sphere against voxels using the six axis points: push out of any solid voxel along that axis and cancel the velocity into it.
+        void Collide(Floater f)
+        {
+            float S = Voxel.SIZE, H = Voxel.HALF_SIZE, r = f.Radius;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int axis = 0; axis < 6; axis++)
+                {
+                    int sign = (axis & 1) == 0 ? 1 : -1, a = axis >> 1;
+                    var p = f.Pos; float[] c = { p.X, p.Y, p.Z };
+                    c[a] += sign * r;
+                    int vx = (int)MathF.Round(c[0] / S), vy = (int)MathF.Round(c[1] / S), vz = (int)MathF.Round(c[2] / S);
+                    if (vx < 0 || vy < 0 || vz < 0 || vx >= World.X_SIZE || vy >= World.Y_SIZE || vz >= World.Z_SIZE || !World.GetVoxel(vx, vy, vz).Active) continue;
+                    int[] v = { vx, vy, vz };
+                    float face = v[a] * S - sign * H;          // the face of that voxel that points back at the body
+                    float pen = (c[a] - face) * sign;           // how far the sphere's edge is inside
+                    if (pen <= 0f) continue;
+                    float[] pos = { f.Pos.X, f.Pos.Y, f.Pos.Z }; float[] vel = { f.Vel.X, f.Vel.Y, f.Vel.Z };
+                    pos[a] -= sign * pen;
+                    if (vel[a] * sign > 0f) vel[a] = 0f;
+                    f.Pos = new Vector3(pos[0], pos[1], pos[2]); f.Vel = new Vector3(vel[0], vel[1], vel[2]);
+                }
+            }
         }
 
         void SetSpring(bool on)
@@ -125,9 +207,11 @@ namespace FluidsDemo
         {
             for (int x = 0; x < 32; x++) for (int y = 0; y < 16; y++) for (int z = 0; z < 32; z++)
                 if (World.GetVoxel(x, y, z).Active) World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black);
+            _floaters.Clear();
             _fluid.Reset();
             _springOn = false; _outletOn = true; AddOutlet();
             BuildTerrain();
+            FillLake();
             World.UpdateWorldMeshes();
             _ready = true; Paused = true;
             Telemetry.Event("reset");
@@ -138,11 +222,20 @@ namespace FluidsDemo
             var k = Keyboard.GetState(); var m = Mouse.GetState();
             bool Pressed(Keys key) => k.IsKeyDown(key) && !_prevKeys.IsKeyDown(key);
             _frame++;
+            if (_autoSpring && _frame == 400)
+            {
+                // Scripted: drop one of each body type above the lake.
+                int save = _bodyType;
+                for (int i = 0; i < BodyTypes.Length; i++) { _bodyType = i; DropBody(21 + i, 12, 19 + i); }
+                _bodyType = save;
+            }
             if (_frame == _resetAt) ResetScene();
 
             if (Pressed(Keys.Space)) { if (_ready) { _ready = false; Paused = false; Telemetry.Event("start"); } else ResetScene(); }
             if (Pressed(Keys.P) && !_ready) Paused = !Paused;
             if (Pressed(Keys.F)) SetSpring(!_springOn);
+            if (Pressed(Keys.N)) { _bodyType = (_bodyType + 1) % BodyTypes.Length; Telemetry.Event("body", BodyTypes[_bodyType].name); }
+            if (Pressed(Keys.B) && !IsScripted && Pick(m, out int bx, out int by, out int bz)) DropBody(bx, by + 6, bz);
             if (Pressed(Keys.D)) { _outletOn = !_outletOn; AddOutlet(); Telemetry.Event("outlet", _outletOn ? "open" : "closed"); }
 
             if (!IsScripted && GraphicsDevice.Viewport.Bounds.Contains(m.Position) && Pick(m, out int hx, out int hy, out int hz))
@@ -160,13 +253,25 @@ namespace FluidsDemo
             }
             _prevKeys = k; _prevMouse = m;
 
+            if (!Paused) UpdateFloaters((float)gameTime.ElapsedGameTime.TotalSeconds);
             if (_frame % 2 == 0) _mesh.Update(_fluid);
             Telemetry.Gauge("water cells", _fluid.CellCount);
             Telemetry.Gauge("pending cells", _fluid.PendingCount);
         }
 
+        VertexPositionNormalColor[] _bodyVerts = new VertexPositionNormalColor[64 * 24];
+        short[] _bodyIdx = new short[64 * 36];
+
         protected override void DrawDemo(GameTime gameTime)
         {
+            if (_floaters.Count > 0)
+            {
+                int n = 0;
+                foreach (var f in _floaters) { if (n >= 64) break; ParticleCube.Create(ref _bodyVerts, ref _bodyIdx, f.Pos, n++, f.Radius, f.Colour); }
+                VoxelFx.SetTint(Vector3.One);
+                VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _bodyVerts, 0, n * 24, _bodyIdx, 0, n * 12);
+            }
             if (_mesh.BatchCount == 0) return;
             var old = GraphicsDevice.BlendState;
             GraphicsDevice.BlendState = BlendState.NonPremultiplied;
@@ -186,6 +291,7 @@ namespace FluidsDemo
             var h = SimHash.Create();
             h.Add(_fluid.StateHash());
             h.Add(_fluid.Volume);
+            foreach (var f in _floaters) { h.Add(f.Pos.X); h.Add(f.Pos.Y); h.Add(f.Pos.Z); }
             return h.Value;
         }
 
@@ -196,6 +302,8 @@ namespace FluidsDemo
             yield return "RMB (hold) = Dig";
             yield return "F = Spring on / off";
             yield return "D = Outlet open / shut";
+            yield return "B = Drop body";
+            yield return "N = Next body type";
             yield return "P = Pause";
         }
 
@@ -204,6 +312,7 @@ namespace FluidsDemo
             string state = _ready ? "READY: PRESS SPACE" : Paused ? "PAUSED" : "RUNNING";
             yield return $"FLUIDS  seed {Seed}  {state}";
             yield return $"spring {(_springOn ? "on" : "off")}  outlet {(_outletOn ? "open" : "shut")}  water {_fluid.Volume / (double)FluidSim.MaxLevel:0.0} cells  cells {_fluid.CellCount}  pending {_fluid.PendingCount}";
+            yield return $"body {BodyTypes[_bodyType].name}  bodies {_floaters.Count}  floating {_floaters.Count(f => f.Submerged > 0f && f.Vel.LengthSquared() < 0.5f && f.Submerged < 1f)}";
             yield return $"added {_fluid.TotalAdded / (double)FluidSim.MaxLevel:0.0}  lost {_fluid.LostVolume}  dried {_fluid.TotalEvaporated}  mesh quads {_mesh.QuadCount}  rebuilds pending {World.PendingRebuilds}";
         }
     }

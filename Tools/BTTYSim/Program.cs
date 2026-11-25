@@ -41,7 +41,7 @@ namespace BTTYSim
 
         static int Usage()
         {
-            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | water [--steps N] [--rate N] [--iterations N] [--film N] [--map]");
+            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
             return 2;
         }
 
@@ -141,6 +141,7 @@ namespace BTTYSim
             for (int x = 0; x < 32; x++) for (int z = 0; z < 32; z++) for (int y = 0; y < Height(x, z); y++) world.SetVoxel(x, y, z, true, 1, VoxelType.Ground, c, c);
             var sim = new FluidSim(world) { FilmEvaporation = film, SpreadIterations = iterations };
             var sp = BTTYDemoHost.RiverTerrain.Spring; var ou = BTTYDemoHost.RiverTerrain.Outlet;
+            if (o.ContainsKey("--prefill")) BTTYDemoHost.RiverTerrain.FillLake((x, y, z) => sim.AddWater(x, y, z, FluidSim.MaxLevel));
             sim.AddSource(sp.x, Height(sp.x, sp.z) + 1, sp.z, rate);
             sim.AddDrain(ou.x, Height(ou.x, ou.z), ou.z);
             var cells = new List<FluidCell>();
@@ -159,6 +160,12 @@ namespace BTTYSim
             Console.WriteLine($"cells {sim.CellCount} pending {sim.PendingCount} volume {sim.Volume / (double)FluidSim.MaxLevel:0.0} cells' worth");
             Console.WriteLine($"avg {sw.Elapsed.TotalMilliseconds / steps:0.000} ms/step, worst {worst:0.000} ms, allocated {alloc / steps} bytes/step");
             Console.WriteLine($"hash {sim.StateHash():x16}");
+            if (o.TryGetValue("--probe", out var probe))
+            {
+                var xz = probe.Split(',');
+                int px = int.Parse(xz[0]), pz = int.Parse(xz[1]);
+                Console.WriteLine($"column ({px},{pz}) terrain height {Height(px, pz)}: " + string.Join(" ", Enumerable.Range(0, 10).Select(y => $"y{y}={sim.Level(px, y, pz)}")));
+            }
             if (o.ContainsKey("--map"))
             {
                 // Top-down view: water depth per column (total level), '#' = terrain with no water, one row per z.
