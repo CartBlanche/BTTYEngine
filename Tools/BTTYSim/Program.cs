@@ -72,7 +72,7 @@ namespace BTTYSim
             foreach (var d in diags) Console.WriteLine(d);
             int errors = diags.Count(d => d.Severity == Severity.Error), warnings = diags.Count(d => d.Severity == Severity.Warning);
             if (r.Value != null)
-                Console.WriteLine($"{r.Value.Elements.Count} elements, {r.Value.Materials.Count} materials, {r.Value.Rules.Count} rules, {r.Value.Tags.Count} tags");
+                Console.WriteLine($"{r.Value.Elements.Count} elements, {r.Value.Materials.Count} materials, {r.Value.Rules.Count} rules, {r.Value.Fluids.Count} fluids, {r.Value.Tags.Count} tags");
             Console.WriteLine($"{errors} error(s), {warnings} warning(s)");
             return errors > 0 ? 1 : 0;
         }

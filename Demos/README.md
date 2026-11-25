@@ -24,7 +24,7 @@ FireDemo: Space impact fire, R reset. ChemistryDemo (Space starts the run, and p
 - `--telemetry PATH` write JSON lines (events plus a final snapshot)
 - `--hash` print the simulation state hash on exit
 
-Same seed and frame count give the same hash. Example: `dotnet run --project Demos/ChemistryDemo -- --seed 3 --auto --frames 200 --hash` prints `hash 356c7041075495ca tick 399`.
+Same seed and frame count give the same hash. Example: `dotnet run --project Demos/ChemistryDemo -- --seed 3 --auto --frames 200 --hash` prints `hash f829bc1ec138e523 tick 399`.
 
 ## Content
 

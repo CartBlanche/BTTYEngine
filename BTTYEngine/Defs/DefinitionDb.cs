@@ -19,6 +19,21 @@ namespace BTTYEngine.Defs
         /// <summary>0xRRGGBB, valid when HasColor.</summary>
         public uint ColorRgb { get; init; }
         public bool HasColor { get; init; }
+        public float Absorbency { get; init; }
+        public float Porosity { get; init; }
+        public float Density { get; init; }
+    }
+
+    public sealed class FluidDef
+    {
+        public string Name { get; init; }
+        /// <summary>0 when the fluid has no element.</summary>
+        public byte Element { get; init; }
+        public float Density { get; init; }
+        public int SpreadIterations { get; init; }
+        public int FilmEvaporation { get; init; }
+        public float LinearDrag { get; init; }
+        public float AngularDrag { get; init; }
     }
 
     public sealed class ElementDef
@@ -49,22 +64,25 @@ namespace BTTYEngine.Defs
         public const int MaxIds = 255;
         public const int MaxTags = 64;
 
-        public static readonly DefinitionDb Empty = new DefinitionDb(new MaterialDef[0], new ElementDef[0], new RuleDef[0], new string[0]);
+        public static readonly DefinitionDb Empty = new DefinitionDb(new MaterialDef[0], new ElementDef[0], new RuleDef[0], new string[0], new FluidDef[0]);
 
         readonly MaterialDef[] _materials;   // index = id - 1
         readonly ElementDef[] _elements;
         readonly string[] _tags;
         readonly Dictionary<string, MaterialDef> _materialByName;
         readonly Dictionary<string, ElementDef> _elementByName;
+        readonly Dictionary<string, FluidDef> _fluidByName;
 
         public IReadOnlyList<MaterialDef> Materials => _materials;
         public IReadOnlyList<ElementDef> Elements => _elements;
         public IReadOnlyList<RuleDef> Rules { get; }
         public IReadOnlyList<string> Tags => _tags;
+        public IReadOnlyList<FluidDef> Fluids { get; }
 
-        DefinitionDb(MaterialDef[] m, ElementDef[] e, RuleDef[] r, string[] tags)
+        DefinitionDb(MaterialDef[] m, ElementDef[] e, RuleDef[] r, string[] tags, FluidDef[] fluids)
         {
-            _materials = m; _elements = e; Rules = r; _tags = tags;
+            _materials = m; _elements = e; Rules = r; _tags = tags; Fluids = fluids;
+            _fluidByName = fluids.ToDictionary(x => x.Name, StringComparer.Ordinal);
             _materialByName = m.ToDictionary(x => x.Name, StringComparer.Ordinal);
             _elementByName = e.ToDictionary(x => x.Name, StringComparer.Ordinal);
         }
@@ -72,6 +90,7 @@ namespace BTTYEngine.Defs
         public MaterialDef Material(byte id) => id == 0 || id > _materials.Length ? null : _materials[id - 1];
         public ElementDef Element(byte id) => id == 0 || id > _elements.Length ? null : _elements[id - 1];
         public bool TryMaterial(string name, out MaterialDef def) => _materialByName.TryGetValue(name ?? "", out def);
+        public bool TryFluid(string name, out FluidDef def) => _fluidByName.TryGetValue(name ?? "", out def);
         public bool TryElement(string name, out ElementDef def) => _elementByName.TryGetValue(name ?? "", out def);
 
         public ulong TagMask(params string[] names)
@@ -93,6 +112,7 @@ namespace BTTYEngine.Defs
             var elements = new List<(ElementEntry e, string src)>();
             var materials = new List<(MaterialEntry m, string src)>();
             var rules = new List<(RuleEntry r, string src)>();
+            var fluids = new List<(FluidEntry f, string src)>();
 
             foreach (var (name, stream) in sources)
             {
@@ -114,6 +134,7 @@ namespace BTTYEngine.Defs
                 if (file.Elements != null) elements.AddRange(file.Elements.Select(x => (x, name)));
                 if (file.Materials != null) materials.AddRange(file.Materials.Select(x => (x, name)));
                 if (file.Rules != null) rules.AddRange(file.Rules.Select(x => (x, name)));
+                if (file.Fluids != null) fluids.AddRange(file.Fluids.Select(x => (x, name)));
             }
 
             // Identity checks.
@@ -165,6 +186,12 @@ namespace BTTYEngine.Defs
                     diags.Add(new Diagnostic(Severity.Error, "DEF010", "flammability must be within 0..1.", where));
                 if (m.BurnTicks < 0)
                     diags.Add(new Diagnostic(Severity.Error, "DEF011", "burnTicks must be 0 or more.", where));
+                if (m.Absorbency < 0f || m.Absorbency > 1f || float.IsNaN(m.Absorbency))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF015", "absorbency must be within 0..1.", where));
+                if (m.Porosity < 0f || m.Porosity > 1f || float.IsNaN(m.Porosity))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF016", "porosity must be within 0..1.", where));
+                if (!(m.Density > 0f) || float.IsInfinity(m.Density))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF017", "density must be greater than 0.", where));
                 if (m.Flammability > 0f && m.BurnTicks == 0)
                     diags.Add(new Diagnostic(Severity.Warning, "DEF012", "Flammable material with burnTicks 0 burns out instantly.", where));
                 byte into = 0;
@@ -187,8 +214,30 @@ namespace BTTYEngine.Defs
                 {
                     Id = MaterialId(name), Name = name, Tags = Mask(m.Tags),
                     Flammability = m.Flammability, BurnTicks = m.BurnTicks, BurnsInto = into,
-                    ColorRgb = rgb, HasColor = hasColor
+                    ColorRgb = rgb, HasColor = hasColor,
+                    Absorbency = m.Absorbency, Porosity = m.Porosity, Density = m.Density
                 });
+            }
+
+            // Fluids.
+            var fluidDefs = new List<FluidDef>();
+            var fluidNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (f, src) in fluids.OrderBy(x => x.f?.Id, StringComparer.Ordinal))
+            {
+                string where = $"{src}: fluid '{f?.Id}'";
+                if (f == null || string.IsNullOrWhiteSpace(f.Id)) { diags.Add(new Diagnostic(Severity.Error, "DEF030", "A fluid has no id.", src)); continue; }
+                if (!fluidNames.Add(f.Id)) { diags.Add(new Diagnostic(Severity.Error, "DEF031", "Duplicate fluid id.", where)); continue; }
+                if (!(f.Density > 0f) || float.IsInfinity(f.Density)) diags.Add(new Diagnostic(Severity.Error, "DEF032", "density must be greater than 0.", where));
+                if (f.SpreadIterations < 1 || f.SpreadIterations > 8) diags.Add(new Diagnostic(Severity.Error, "DEF033", "spreadIterations must be within 1..8.", where));
+                if (f.FilmEvaporation < 0) diags.Add(new Diagnostic(Severity.Error, "DEF034", "filmEvaporation must be 0 or more.", where));
+                if (f.LinearDrag < 0f || f.AngularDrag < 0f || float.IsNaN(f.LinearDrag) || float.IsNaN(f.AngularDrag)) diags.Add(new Diagnostic(Severity.Error, "DEF035", "drag values must be 0 or more.", where));
+                byte element = 0;
+                if (!string.IsNullOrEmpty(f.Element))
+                {
+                    if (!elementIds.Contains(f.Element)) diags.Add(new Diagnostic(Severity.Error, "DEF036", $"element '{f.Element}' is not defined.", where));
+                    else element = ElementId(f.Element);
+                }
+                fluidDefs.Add(new FluidDef { Name = f.Id, Element = element, Density = f.Density, SpreadIterations = f.SpreadIterations, FilmEvaporation = f.FilmEvaporation, LinearDrag = f.LinearDrag, AngularDrag = f.AngularDrag });
             }
 
             // Rules.
@@ -236,7 +285,7 @@ namespace BTTYEngine.Defs
             }
 
             bool failed = diags.Any(d => d.Severity == Severity.Error);
-            var db = failed ? null : new DefinitionDb(materialDefs.ToArray(), elementDefs.ToArray(), ruleDefs.ToArray(), tags);
+            var db = failed ? null : new DefinitionDb(materialDefs.ToArray(), elementDefs.ToArray(), ruleDefs.ToArray(), tags, fluidDefs.ToArray());
             return new LoadResult<DefinitionDb>(db, diags);
         }
 

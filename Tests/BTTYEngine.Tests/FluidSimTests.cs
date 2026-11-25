@@ -251,6 +251,21 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void ProfileSetsTheTuningValues()
+        {
+            var db = BTTYEngine.Defs.DefinitionDb.Load(("t", new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+                @"{""fluids"":[{""id"":""oil"",""density"":850,""spreadIterations"":2,""filmEvaporation"":7,""linearDrag"":4,""angularDrag"":3}]}")))).Value;
+            db.TryFluid("oil", out var oil);
+            var sim = new FluidSim(NewWorld());
+            sim.ApplyProfile(oil);
+            Assert.Equal(850f, sim.Density);
+            Assert.Equal(2, sim.SpreadIterations);
+            Assert.Equal(7, sim.FilmEvaporation);
+            Assert.Equal(4f, sim.LinearDrag);
+            Assert.Equal(3f, sim.AngularDrag);
+        }
+
+        [Fact]
         public void WaterNeverEntersSolidOrOutOfBoundsCells()
         {
             var w = NewWorld(); Floor(w);

@@ -121,6 +121,48 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void MaterialPropertiesHaveDocumentedDefaults()
+        {
+            var m = Load(@"{""materials"":[{""id"":""a""}]}").Value.Materials[0];
+            Assert.Equal(1f, m.Absorbency);
+            Assert.Equal(0f, m.Porosity);
+            Assert.Equal(1000f, m.Density);
+        }
+
+        [Fact]
+        public void FluidProfilesLoadWithDefaults()
+        {
+            var r = Load(@"{""elements"":[{""id"":""water""}],""fluids"":[{""id"":""water"",""element"":""water"",""density"":1000},{""id"":""oil"",""density"":850,""spreadIterations"":2,""filmEvaporation"":6,""linearDrag"":4}]}");
+            Assert.True(r.Ok, string.Join("\n", r.Diagnostics));
+            Assert.Equal(new[] { "oil", "water" }, r.Value.Fluids.Select(f => f.Name));
+            Assert.True(r.Value.TryFluid("oil", out var oil));
+            Assert.Equal(850f, oil.Density);
+            Assert.Equal(2, oil.SpreadIterations);
+            Assert.Equal(0, oil.Element);
+            r.Value.TryFluid("water", out var water);
+            Assert.Equal(3, water.SpreadIterations);   // default
+            Assert.Equal(r.Value.Element(water.Element).Name, "water");
+        }
+
+        [Theory]
+        [InlineData(@"{""materials"":[{""id"":""a"",""absorbency"":1.5}]}", "DEF015")]
+        [InlineData(@"{""materials"":[{""id"":""a"",""porosity"":-0.1}]}", "DEF016")]
+        [InlineData(@"{""materials"":[{""id"":""a"",""density"":0}]}", "DEF017")]
+        [InlineData(@"{""fluids"":[{""density"":1000}]}", "DEF030")]
+        [InlineData(@"{""fluids"":[{""id"":""w""},{""id"":""w""}]}", "DEF031")]
+        [InlineData(@"{""fluids"":[{""id"":""w"",""density"":-1}]}", "DEF032")]
+        [InlineData(@"{""fluids"":[{""id"":""w"",""spreadIterations"":9}]}", "DEF033")]
+        [InlineData(@"{""fluids"":[{""id"":""w"",""filmEvaporation"":-1}]}", "DEF034")]
+        [InlineData(@"{""fluids"":[{""id"":""w"",""linearDrag"":-1}]}", "DEF035")]
+        [InlineData(@"{""fluids"":[{""id"":""w"",""element"":""ghost""}]}", "DEF036")]
+        public void ReportsPropertyAndFluidErrors(string json, string code)
+        {
+            var r = Load(json);
+            Assert.False(r.Ok);
+            Assert.Contains(r.Diagnostics, d => d.Code == code);
+        }
+
+        [Fact]
         public void MissingFileIsADiagnosticNotAnException()
         {
             var r = DefinitionDb.LoadFromFiles("/no/such/defs.json");

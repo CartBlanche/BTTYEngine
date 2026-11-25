@@ -1,0 +1,6 @@
+{
+  // spreadIterations and filmEvaporation tune the cellular water; density and the drags tune how bodies float in it.
+  "fluids": [
+    { "id": "water", "element": "water", "density": 1000, "spreadIterations": 3, "filmEvaporation": 4, "linearDrag": 2.5, "angularDrag": 1.5 }
+  ]
+}

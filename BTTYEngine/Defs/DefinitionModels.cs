@@ -9,6 +9,7 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("elements")] public List<ElementEntry> Elements { get; set; }
         [JsonPropertyName("materials")] public List<MaterialEntry> Materials { get; set; }
         [JsonPropertyName("rules")] public List<RuleEntry> Rules { get; set; }
+        [JsonPropertyName("fluids")] public List<FluidEntry> Fluids { get; set; }
     }
 
     public sealed class ElementEntry
@@ -26,6 +27,12 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("burnTicks")] public int BurnTicks { get; set; }
         /// <summary>Material id left behind after burning (optional).</summary>
         [JsonPropertyName("burnsInto")] public string BurnsInto { get; set; }
+        /// <summary>0..1, how readily the material takes up liquids (wetness and accelerants). 1 = fully, 0 = not at all. Default 1.</summary>
+        [JsonPropertyName("absorbency")] public float Absorbency { get; set; } = 1f;
+        /// <summary>0..1, how easily liquid seeps through the material (used by Fluids). Default 0.</summary>
+        [JsonPropertyName("porosity")] public float Porosity { get; set; }
+        /// <summary>Kilograms per cubic metre. Decides whether a body made of it floats (below the fluid's density) or sinks. Default 1000.</summary>
+        [JsonPropertyName("density")] public float Density { get; set; } = 1000f;
         /// <summary>Optional "#RRGGBB" top colour used when painting this material.</summary>
         [JsonPropertyName("color")] public string Color { get; set; }
     }
@@ -34,6 +41,22 @@ namespace BTTYEngine.Defs
     /// "source acts on target". Source must be an element (rule 3: materials never act on materials).
     /// Target may be a material (rule 1) or an element (rule 2).
     /// </summary>
+    /// <summary>A kind of liquid and how its simulation and body coupling are tuned.</summary>
+    public sealed class FluidEntry
+    {
+        [JsonPropertyName("id")] public string Id { get; set; }
+        /// <summary>Element that acts on materials and fire when this liquid touches them (optional, for example "water").</summary>
+        [JsonPropertyName("element")] public string Element { get; set; }
+        [JsonPropertyName("density")] public float Density { get; set; } = 1000f;
+        /// <summary>Sideways passes per step; more spreads faster and costs more. 1 to 8.</summary>
+        [JsonPropertyName("spreadIterations")] public int SpreadIterations { get; set; } = 3;
+        /// <summary>Cells holding this level or less that cannot spread dry up (of 1024 per full cell). 0 keeps every drop.</summary>
+        [JsonPropertyName("filmEvaporation")] public int FilmEvaporation { get; set; }
+        /// <summary>Resistance to a body moving through it, per second. Higher settles floating bodies sooner.</summary>
+        [JsonPropertyName("linearDrag")] public float LinearDrag { get; set; } = 2.5f;
+        [JsonPropertyName("angularDrag")] public float AngularDrag { get; set; } = 1.5f;
+    }
+
     public sealed class RuleEntry
     {
         [JsonPropertyName("id")] public string Id { get; set; }

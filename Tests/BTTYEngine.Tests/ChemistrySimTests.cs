@@ -19,12 +19,17 @@ namespace BTTYEngine.Tests
             {""id"":""grass"",""flammability"":0.6,""burnTicks"":20,""burnsInto"":""ash"",""color"":""#4A9A3A""},
             {""id"":""straw"",""flammability"":0.9,""burnTicks"":10},
             {""id"":""stone""},
+            {""id"":""sponge"",""absorbency"":0.5},
+            {""id"":""slate"",""absorbency"":0},
             {""id"":""ash"",""color"":""#3A3A3E""}
           ],
           ""rules"":[
             {""id"":""fire-grass"",""source"":""fire"",""target"":""grass"",""effect"":""ignite"",""chance"":0.5},
             {""id"":""fire-straw"",""source"":""fire"",""target"":""straw"",""effect"":""ignite"",""chance"":0.5},
             {""id"":""water-grass"",""source"":""water"",""target"":""grass"",""effect"":""wet""},
+            {""id"":""water-sponge"",""source"":""water"",""target"":""sponge"",""effect"":""wet""},
+            {""id"":""water-slate"",""source"":""water"",""target"":""slate"",""effect"":""wet""},
+            {""id"":""petrol-sponge"",""source"":""petrol"",""target"":""sponge"",""effect"":""soak"",""factor"":4},
             {""id"":""petrol-grass"",""source"":""petrol"",""target"":""grass"",""effect"":""soak"",""factor"":6},
             {""id"":""water-fire"",""source"":""water"",""target"":""fire"",""effect"":""extinguish""}
           ]}";
@@ -456,6 +461,48 @@ namespace BTTYEngine.Tests
             Run(sim, 30, startTick: 1);
             Assert.Equal((false, false), log[^1]);     // burnt out: fuel consumed, so no stale entry on the ash voxel
             Assert.Equal(0, sim.FuelLevel(3, 3, 3));
+        }
+
+        [Fact]
+        public void AbsorbencyScalesHowMuchLiquidACellTakesUp()
+        {
+            var (w, db, sim, _) = Setup();
+            Put(w, db, "grass", 3, 3, 3);
+            Put(w, db, "sponge", 4, 3, 3);
+            Put(w, db, "slate", 5, 3, 3);
+            Assert.True(sim.Apply("water", 3, 3, 3));
+            Assert.True(sim.Apply("water", 4, 3, 3));
+            Assert.False(sim.Apply("water", 5, 3, 3));   // absorbency 0: not wetted at all
+            Assert.Equal(255, sim.WetLevel(3, 3, 3));
+            Assert.InRange(sim.WetLevel(4, 3, 3), 126, 129);
+            Assert.Equal(0, sim.WetLevel(5, 3, 3));
+        }
+
+        [Fact]
+        public void LessAbsorbentCellsDryOutSooner()
+        {
+            var (w, db, sim, _) = Setup();
+            sim.WetSteps = 100;
+            Put(w, db, "grass", 3, 3, 3);
+            Put(w, db, "sponge", 4, 3, 3);
+            sim.Apply("water", 3, 3, 3); sim.Apply("water", 4, 3, 3);
+            Run(sim, 60);
+            Assert.Equal(0, sim.WetLevel(4, 3, 3));      // half as wet, so dry after half the time
+            Assert.True(sim.WetLevel(3, 3, 3) > 0);
+        }
+
+        [Fact]
+        public void AbsorbencyAlsoLimitsAccelerantAndBodyWetness()
+        {
+            var (w, db, sim, _) = Setup();
+            Put(w, db, "sponge", 4, 3, 3);
+            Assert.True(sim.Apply("petrol", 4, 3, 3));
+            Assert.InRange(sim.FuelLevel(4, 3, 3), 126, 129);
+            db.TryMaterial("sponge", out var sp);
+            var b = new BTTYEngine.Chemistry.ChemistryBody(new Vector3(1, 1, 1), 0.3f, sp.Id);
+            sim.AddBody(b);
+            sim.ApplyToBody("water", b);
+            Assert.InRange((int)b.Wet, 126, 129);
         }
 
         [Fact]

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BTTYEngine.Defs;
 using BTTYEngine.Diagnostics;
 using BTTYEngine.Sim;
 
@@ -46,6 +47,21 @@ namespace BTTYEngine.Fluids
 
         /// <summary>How many sideways levelling passes run per step. More passes make water spread faster; 1 is the cheapest.</summary>
         public int SpreadIterations { get; set; } = 3;
+
+        /// <summary>Density of this liquid in kg/m3, used by body coupling.</summary>
+        public float Density { get; set; } = 1000f;
+        public float LinearDrag { get; set; } = 2.5f;
+        public float AngularDrag { get; set; } = 1.5f;
+
+        /// <summary>Takes the tuning values of a loaded fluid profile.</summary>
+        public void ApplyProfile(FluidDef profile)
+        {
+            SpreadIterations = profile.SpreadIterations;
+            FilmEvaporation = profile.FilmEvaporation;
+            Density = profile.Density;
+            LinearDrag = profile.LinearDrag;
+            AngularDrag = profile.AngularDrag;
+        }
 
         public long TotalAdded { get; private set; }
         public long TotalDrained { get; private set; }

@@ -184,10 +184,11 @@ namespace BTTYEngine.Chemistry
             if (v.Material != 0)
             {
                 float wet = _wetChance[element, v.Material];
-                if (wet > 0f) { if (cell.Wet != 255) { cell.Wet = 255; changed = true; } }
+                byte wetLevel = AbsorbedLevel(v.Material);
+                if (wet > 0f && wetLevel > 0 && cell.Wet != wetLevel) { cell.Wet = wetLevel; changed = true; }
 
                 float soak = _soakFactor[element, v.Material];
-                if (soak > 0f && (cell.Fuel != 255 || cell.Factor != soak)) { cell.Fuel = 255; cell.Factor = soak; changed = true; }
+                if (soak > 0f && wetLevel > 0 && (cell.Fuel != wetLevel || cell.Factor != soak)) { cell.Fuel = wetLevel; cell.Factor = soak; changed = true; }
 
                 float ig = _igniteChance[element, v.Material];
                 if (ig > 0f && cell.Fire == 0)
@@ -204,6 +205,15 @@ namespace BTTYEngine.Chemistry
             Store(key, cell);
             if ((cell.Wet > 0) != wetBefore || (cell.Fuel > 0) != fuelBefore) CoatingChanged?.Invoke(x, y, z, cell.Wet > 0, cell.Fuel > 0);
             return true;
+        }
+
+        // How much liquid a cell of this material holds when soaked: absorbency scales it, so a sponge-like material stays wet longer and
+        // resists fire more, and a non-absorbent one (stone) is not wetted at all.
+        byte AbsorbedLevel(byte material)
+        {
+            var m = _db.Material(material);
+            if (m == null || m.Absorbency <= 0f) return 0;
+            return (byte)Math.Clamp((int)MathF.Round(255f * m.Absorbency), 1, 255);
         }
 
         void Store(long key, Cell cell)
@@ -225,7 +235,8 @@ namespace BTTYEngine.Chemistry
             }
             if (body.Material != 0)
             {
-                if (_wetChance[el.Id, body.Material] > 0f && body.Wet != 255) { body.Wet = 255; changed = true; }
+                byte bodyWet = AbsorbedLevel(body.Material);
+                if (_wetChance[el.Id, body.Material] > 0f && bodyWet > 0 && body.Wet != bodyWet) { body.Wet = bodyWet; changed = true; }
                 if (_igniteChance[el.Id, body.Material] > 0f && body.Fire == 0)
                 {
                     SetBodyFire(body, el.Id, Math.Max(1, _db.Material(body.Material).BurnTicks)); changed = true;
