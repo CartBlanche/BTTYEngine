@@ -105,6 +105,20 @@ namespace BTTYEngine.Chemistry
                 }
         }
 
+        public readonly record struct BurningCell(int X, int Y, int Z, byte Element);
+
+        /// <summary>Copies the burning cells into a caller-owned list (cleared first). No allocation once the list has grown.</summary>
+        public void GetBurning(List<BurningCell> into)
+        {
+            into.Clear();
+            foreach (var k in _order)
+                if (_cells.TryGetValue(k, out var c) && c.Fire != 0)
+                {
+                    Unkey(k, out int x, out int y, out int z);
+                    into.Add(new BurningCell(x, y, z, c.Fire));
+                }
+        }
+
         /// <summary>
         /// An element acts on one cell from outside the simulation (a flaming arrow, rain, a hose). The rule chance is
         /// skipped: the caller decides how often to apply. Applies rule 1 to the voxel's material and rule 2 to any
