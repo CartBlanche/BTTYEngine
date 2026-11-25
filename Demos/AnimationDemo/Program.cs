@@ -110,12 +110,13 @@ namespace AnimationDemo
             pose.RootTranslation = new Vector3(0f, -0.06f * Math.Abs(c) * 0.5f - 0.02f, 0f);
         }
 
+        // Raise the right arm out to the side and up (positive turn about Z swings the hanging arm outwards), then wave the forearm back and
+        // forth above the head. The arm points up and out, never across the body, so the hand stays clear of the head.
         void Wave(Pose pose, float phase)
         {
             pose.Reset();
-            pose.Rotations[_rig.IndexOf("shoulderR")] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -2.5f);          // raise the right arm out and up
-            Rot(pose, "elbowR", 0f);
-            pose.Rotations[_rig.IndexOf("elbowR")] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.5f * MathF.Sin(phase * 2.5f));   // wave at the elbow
+            pose.Rotations[_rig.IndexOf("shoulderR")] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 2.45f);
+            pose.Rotations[_rig.IndexOf("elbowR")] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.69f + 0.45f * MathF.Sin(phase * 2.5f));
             pose.Rotations[_rig.IndexOf("neck")] = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.25f * MathF.Sin(phase * 0.5f));
         }
 

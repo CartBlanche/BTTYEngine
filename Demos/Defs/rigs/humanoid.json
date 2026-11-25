@@ -2,6 +2,8 @@
   // A humanoid built from 13 rigid voxel parts. Sizes, pivots and offsets are in voxel cells; Y is up and the figure faces +Z.
   // A pivot is where the part turns: "top face centre" pivots sit half a cell above the top cell's centre so a limb swings from its end.
   // The root joint (hips) is 13 cells above the floor: thigh 6 + shin 5 + foot 2.
+  // Forearms and shins are one cell taller than their length: the extra cell sits above the pivot, tucked inside the part above, so a bent
+  // elbow or knee does not open a wedge-shaped gap at the joint.
   "rigs": [
     {
       "id": "humanoid",
@@ -14,12 +16,12 @@
                      { "at": [0, 4, 0], "color": "#5A3A22" }, { "at": [1, 4, 0], "color": "#5A3A22" }, { "at": [2, 4, 0], "color": "#5A3A22" }, { "at": [3, 4, 0], "color": "#5A3A22" }, { "at": [4, 4, 0], "color": "#5A3A22" } ] },
         { "name": "upperArmL", "size": [2, 5, 2], "color": "#C84B3A", "pivot": [0.5, 4.5, 0.5] },
         { "name": "upperArmR", "size": [2, 5, 2], "color": "#C84B3A", "pivot": [0.5, 4.5, 0.5] },
-        { "name": "foreArmL",  "size": [2, 5, 2], "color": "#EBC59B", "pivot": [0.5, 4.5, 0.5] },
-        { "name": "foreArmR",  "size": [2, 5, 2], "color": "#EBC59B", "pivot": [0.5, 4.5, 0.5] },
+        { "name": "foreArmL",  "size": [2, 6, 2], "color": "#EBC59B", "pivot": [0.5, 4.5, 0.5] },
+        { "name": "foreArmR",  "size": [2, 6, 2], "color": "#EBC59B", "pivot": [0.5, 4.5, 0.5] },
         { "name": "thighL",    "size": [3, 6, 3], "color": "#2E3B55", "pivot": [1, 5.5, 1] },
         { "name": "thighR",    "size": [3, 6, 3], "color": "#2E3B55", "pivot": [1, 5.5, 1] },
-        { "name": "shinL",     "size": [3, 5, 3], "color": "#2E3B55", "pivot": [1, 4.5, 1] },
-        { "name": "shinR",     "size": [3, 5, 3], "color": "#2E3B55", "pivot": [1, 4.5, 1] },
+        { "name": "shinL",     "size": [3, 6, 3], "color": "#2E3B55", "pivot": [1, 4.5, 1] },
+        { "name": "shinR",     "size": [3, 6, 3], "color": "#2E3B55", "pivot": [1, 4.5, 1] },
         { "name": "footL",     "size": [3, 2, 5], "color": "#3A2A20", "pivot": [1, 1.5, 1] },
         { "name": "footR",     "size": [3, 2, 5], "color": "#3A2A20", "pivot": [1, 1.5, 1] }
       ],
