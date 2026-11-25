@@ -1,0 +1,67 @@
+{
+  // Additive condition presets for the humanoid. hertz = cycles per second, amplitude = radians at weight 1, irregularity 0 (a regular wave) to 1 (wandering).
+  // joints: which joints move, each with a weight and a pitch/yaw/roll mix. bias: a constant posture added on top (euler degrees, pitch X, yaw Y, roll Z).
+  // rootBob and rootSway move the whole body, in voxel cells. Layer one under the walk with weight 0 to 1 to fade it in.
+  "modifiers": [
+    {
+      "id": "shiver", "hertz": 5, "amplitude": 0.02, "irregularity": 0.15, "rootBob": 0.04,
+      "joints": {
+        "spine":     { "weight": 0.9, "axes": [0.6, 0.0, 0.8] },
+        "neck":      { "weight": 0.9, "axes": [0.5, 0.9, 0.0] },
+        "shoulderL": { "weight": 1.2, "axes": [0.0, 0.0, 1.0] },
+        "shoulderR": { "weight": 1.2, "axes": [0.0, 0.0, 1.0] },
+        "elbowL":    { "weight": 0.8, "axes": [1.0, 0.0, 0.0] },
+        "elbowR":    { "weight": 0.8, "axes": [1.0, 0.0, 0.0] }
+      }
+    },
+    {
+      "id": "drunk", "hertz": 0.7, "amplitude": 0.16, "irregularity": 0.65, "rootSway": 0.8, "rootBob": 0.15,
+      "joints": {
+        "hips":      { "weight": 0.7, "axes": [0.0, 0.4, 1.0] },
+        "spine":     { "weight": 1.2, "axes": [0.5, 0.6, 1.0] },
+        "neck":      { "weight": 1.0, "axes": [0.6, 1.0, 0.7] },
+        "shoulderL": { "weight": 0.8, "axes": [0.4, 0.0, 1.0] },
+        "shoulderR": { "weight": 0.8, "axes": [0.4, 0.0, 1.0] },
+        "hipL":      { "weight": 0.4, "axes": [0.8, 0.0, 0.3] },
+        "hipR":      { "weight": 0.4, "axes": [0.8, 0.0, 0.3] }
+      }
+    },
+    {
+      "id": "zombie", "hertz": 0.9, "amplitude": 0.05, "irregularity": 0.5, "rootBob": 0.12,
+      "joints": {
+        "neck":      { "weight": 1.5, "axes": [1.0, 1.0, 1.0] },
+        "spine":     { "weight": 0.8, "axes": [0.5, 0.3, 0.4] },
+        "shoulderL": { "weight": 0.7, "axes": [0.6, 0.0, 0.6] },
+        "shoulderR": { "weight": 0.7, "axes": [0.6, 0.0, 0.6] },
+        "elbowL":    { "weight": 0.9, "axes": [1.0, 0.0, 0.0] },
+        "elbowR":    { "weight": 0.9, "axes": [1.0, 0.0, 0.0] }
+      },
+      "bias": {
+        "spine":     [16, 0, 0],
+        "neck":      [-14, 6, 7],
+        "shoulderL": [-80, 0, -6],
+        "shoulderR": [-80, 0, 6],
+        "elbowL":    [-12, 0, 0],
+        "elbowR":    [-8, 0, 0]
+      }
+    },
+    {
+      "id": "palsy", "hertz": 5.5, "amplitude": 0.09, "irregularity": 0.55,
+      "joints": {
+        "elbowR":    { "weight": 1.6, "axes": [1.0, 0.0, 0.2] },
+        "shoulderR": { "weight": 1.2, "axes": [0.8, 0.4, 1.0] },
+        "neck":      { "weight": 0.9, "axes": [0.8, 1.0, 0.6] },
+        "elbowL":    { "weight": 0.6, "axes": [1.0, 0.0, 0.0] },
+        "shoulderL": { "weight": 0.6, "axes": [0.5, 0.0, 0.5] },
+        "hipR":      { "weight": 0.5, "axes": [0.6, 0.0, 0.4] }
+      },
+      "bias": {
+        "elbowR":    [-70, 0, 0],
+        "shoulderR": [-25, 0, 18],
+        "shoulderL": [-6, 0, -4],
+        "spine":     [4, 0, 3],
+        "neck":      [0, -8, -6]
+      }
+    }
+  ]
+}

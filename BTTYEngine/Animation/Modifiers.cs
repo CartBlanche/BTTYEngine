@@ -22,7 +22,7 @@ namespace BTTYEngine.Animation
     }
 
     /// <summary>Cold or fear: fast, small tremors in the torso, shoulders, neck and arms, each joint out of step with the others.</summary>
-    public sealed class ShiverModifier : ProceduralModifier
+    public class ShiverModifier : ProceduralModifier
     {
         public float Hertz { get; set; } = 5f;
         public float Amplitude { get; set; } = 0.02f;      // radians at full weight
@@ -42,7 +42,7 @@ namespace BTTYEngine.Animation
     }
 
     /// <summary>Slow breathing: the chest rises and the shoulders lift a little on each breath.</summary>
-    public sealed class BreathingModifier : ProceduralModifier
+    public class BreathingModifier : ProceduralModifier
     {
         public float BreathsPerSecond { get; set; } = 0.28f;
         public BreathingModifier(Skeleton rig) : base(rig) { }
@@ -62,7 +62,7 @@ namespace BTTYEngine.Animation
     /// A limp on one side, locked to the walk: that leg swings less, the hip drops towards it and the body tips as that foot takes weight. It reads
     /// the locomotion phase, so it lines up with whatever walk is underneath. Written against a walk whose hip swing is <see cref="ReferenceSwing"/> radians.
     /// </summary>
-    public sealed class LimpModifier : ProceduralModifier
+    public class LimpModifier : ProceduralModifier
     {
         public bool Left { get; set; } = true;
         public float ReferenceSwing { get; set; } = 0.65f;

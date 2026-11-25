@@ -35,9 +35,12 @@ namespace AnimationDemo
         Matrix[] _joints, _parts;
         Pose _pose;
         ClipDb _clips;
+        ModifierDb _modifiers;
+        static readonly string[] Conditions = { "none", "shiver", "drunk", "zombie", "palsy" };
+        int _condition;                          // index into Conditions: one condition preset at a time
         readonly List<Animator> _animators = new List<Animator>();
         bool _walking = true;                       // the base motion: walk or idle
-        bool _waving, _limp, _cold, _breathing = true, _stooped;
+        bool _waving, _limp, _breathing = true, _stooped;
         const float BlendSeconds = 0.35f;
         readonly RigBatcher _batcher = new RigBatcher();
         const float PuppetScale = 0.22f;
@@ -77,7 +80,7 @@ namespace AnimationDemo
             if (arg == "--no-hud") { HudVisible = false; return true; }
             if (arg == "--wave") { _waving = true; return true; }
             if (arg == "--limp") { _limp = true; return true; }
-            if (arg == "--cold") { _cold = true; return true; }
+            if (arg == "--condition") { _condition = Math.Max(0, Array.IndexOf(Conditions, next())); return true; }   // none, shiver, drunk, zombie or palsy
             if (arg == "--stoop") { _stooped = true; return true; }
             if (arg == "--count") { _count = int.Parse(next()); return true; }
             if (arg == "--per-part") { _batched = false; return true; }
@@ -92,6 +95,9 @@ namespace AnimationDemo
             var clipsLoaded = ClipDb.LoadFromFiles(_rig, Path.Combine(AppContext.BaseDirectory, "Defs", "clips", "humanoid.clips.json"));
             if (!clipsLoaded.Ok) throw new InvalidDataException("Clips are invalid:\n" + string.Join("\n", clipsLoaded.Diagnostics));
             _clips = clipsLoaded.Value;
+            var modsLoaded = ModifierDb.LoadFromFiles(_rig, Path.Combine(AppContext.BaseDirectory, "Defs", "clips", "humanoid.modifiers.json"));
+            if (!modsLoaded.Ok) throw new InvalidDataException("Modifier presets are invalid:\n" + string.Join("\n", modsLoaded.Diagnostics));
+            _modifiers = modsLoaded.Value;
             _joints = new Matrix[_rig.JointCount]; _parts = new Matrix[_rig.Parts.Count]; _pose = _rig.NewPose();
 
             for (int i = 0; i < 100; i++) _animators.Add(BuildAnimator(i));
@@ -118,7 +124,8 @@ namespace AnimationDemo
             a.Add(new AnimLayer("wave", new ClipSource(Clip("wave")), LayerMode.Override, BoneMask.Subtree(_rig, "shoulderR"), _waving) { BlendSeconds = BlendSeconds });
             a.Add(new AnimLayer("stoop", new ClipSource(Clip("hunch")), LayerMode.Additive, null, _stooped, 0.8f) { BlendSeconds = BlendSeconds });
             a.Add(new AnimLayer("limp", new LimpModifier(_rig) { Left = true, Severity = 0.85f }, LayerMode.Additive, null, _limp) { BlendSeconds = BlendSeconds });
-            a.Add(new AnimLayer("cold", new ShiverModifier(_rig), LayerMode.Additive, null, _cold) { BlendSeconds = BlendSeconds });
+            for (int c = 1; c < Conditions.Length; c++)
+                a.Add(new AnimLayer(Conditions[c], _modifiers.Create(_rig, Conditions[c]), LayerMode.Additive, null, _condition == c) { BlendSeconds = BlendSeconds });
             a.Add(new AnimLayer("breathing", new BreathingModifier(_rig), LayerMode.Additive, null, _breathing) { BlendSeconds = BlendSeconds });
             return a;
         }
@@ -129,7 +136,8 @@ namespace AnimationDemo
             {
                 a.Find("idle").Enabled = !_walking; a.Find("walk").Enabled = _walking;
                 a.Find("wave").Enabled = _waving; a.Find("stoop").Enabled = _stooped;
-                a.Find("limp").Enabled = _limp; a.Find("cold").Enabled = _cold; a.Find("breathing").Enabled = _breathing;
+                a.Find("limp").Enabled = _limp; a.Find("breathing").Enabled = _breathing;
+                for (int c = 1; c < Conditions.Length; c++) a.Find(Conditions[c]).Enabled = _condition == c;
             }
         }
 
@@ -147,7 +155,7 @@ namespace AnimationDemo
                 if (Pressed(Keys.N)) { _walking = !_walking; changed = true; }
                 if (Pressed(Keys.R)) { _waving = !_waving; changed = true; }
                 if (Pressed(Keys.L)) { _limp = !_limp; changed = true; }
-                if (Pressed(Keys.C)) { _cold = !_cold; changed = true; }
+                if (Pressed(Keys.K)) { _condition = (_condition + 1) % Conditions.Length; changed = true; }
                 if (Pressed(Keys.B)) { _breathing = !_breathing; changed = true; }
                 if (Pressed(Keys.T)) { _stooped = !_stooped; changed = true; }
                 if (changed) ApplyToggles();
@@ -254,7 +262,7 @@ namespace AnimationDemo
             yield return "N = Walk / idle";
             yield return "R = Raise hand (wave)";
             yield return "L = Limp";
-            yield return "C = Cold (shiver)";
+            yield return "K = Next condition";
             yield return "B = Breathing";
             yield return "T = Stoop";
             yield return "J = Joint markers (one puppet)";
@@ -271,6 +279,7 @@ namespace AnimationDemo
             yield return $"draw submit {_drawMs:0.00} ms";
             yield return $"draw calls {_drawCalls}";
             yield return "";
+            yield return $"condition: {Conditions[_condition]}";
             yield return "layers (first puppet):";
             foreach (var l in _animators[0].Layers) if (l.Weight > 0.005f) yield return $"  {l.Name,-10} {l.Weight:0.00}";
             if (_bench) yield return $"bench: step {Math.Min(_frame / (WarmFrames + MeasureFrames) + 1, _plan.Length)} of {_plan.Length}";

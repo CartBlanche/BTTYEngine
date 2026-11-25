@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using BTTYEngine.Animation;
+using BTTYEngine.Diagnostics;
 using BTTYEngine.Sim;
 using Microsoft.Xna.Framework;
 using Xunit;
@@ -231,6 +232,155 @@ namespace BTTYEngine.Tests
                 for (int i = 1; i < rig.JointCount; i++)
                     Assert.True(Math.Abs(rig.Joints[i].Offset.Length() - Vector3.Distance(j[i].Translation, j[rig.Joints[i].Parent].Translation)) < 1e-3f);
             }
+        }
+    }
+}
+
+namespace BTTYEngine.Tests
+{
+    public class ModifierPresetTests
+    {
+        static string Find(string rel)
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", rel))) dir = Path.GetDirectoryName(dir);
+            Assert.NotNull(dir);
+            return Path.Combine(dir, "Demos", "Defs", rel);
+        }
+
+        static Skeleton Rig() { var r = RigDb.LoadFromFiles(Find("rigs/humanoid.json")); r.Value.TryRig("humanoid", out var s); return s; }
+        static ModifierDb Presets(Skeleton s) { var r = ModifierDb.LoadFromFiles(s, Find("clips/humanoid.modifiers.json")); Assert.True(r.Ok, string.Join("\n", r.Diagnostics)); return r.Value; }
+        static Microsoft.Xna.Framework.Quaternion Q(float p, float y, float r) => Microsoft.Xna.Framework.Quaternion.CreateFromYawPitchRoll(y, p, r);
+
+        static float MaxAngle(Skeleton rig, TremorModifier m, float seconds, string joint)
+        {
+            var pose = rig.NewPose(); float max = 0f; int j = rig.IndexOf(joint);
+            for (float t = 0; t < seconds; t += 1f / 60f)
+            {
+                m.Evaluate(t, 0f, pose);
+                max = Math.Max(max, 2f * MathF.Acos(Math.Clamp(Math.Abs(pose.Rotations[j].W), 0f, 1f)));
+            }
+            return max;
+        }
+
+        [Fact]
+        public void ShippedPresetsLoadCleanAndBindToTheRig()
+        {
+            var rig = Rig(); var db = Presets(rig);
+            foreach (var id in new[] { "shiver", "drunk", "zombie", "palsy" }) Assert.True(db.TryProfile(id, out _), id);
+        }
+
+        [Theory]
+        [InlineData("{ nope", "ANM200")]
+        [InlineData("{\"modifiers\":[{\"hertz\":1}]}", "ANM201")]
+        [InlineData("{\"modifiers\":[{\"id\":\"a\",\"hertz\":0,\"joints\":{\"neck\":{}}}]}", "ANM203")]
+        [InlineData("{\"modifiers\":[{\"id\":\"a\",\"amplitude\":2,\"joints\":{\"neck\":{}}}]}", "ANM204")]
+        [InlineData("{\"modifiers\":[{\"id\":\"a\",\"irregularity\":-1,\"joints\":{\"neck\":{}}}]}", "ANM205")]
+        [InlineData("{\"modifiers\":[{\"id\":\"a\",\"joints\":{\"tail\":{}}}]}", "ANM206")]
+        [InlineData("{\"modifiers\":[{\"id\":\"a\",\"joints\":{\"neck\":{\"weight\":5}}}]}", "ANM207")]
+        [InlineData("{\"modifiers\":[{\"id\":\"a\",\"joints\":{\"neck\":{\"axes\":[1,1]}}}]}", "ANM208")]
+        [InlineData("{\"modifiers\":[{\"id\":\"a\",\"bias\":{\"neck\":[1,2]}}]}", "ANM209")]
+        public void ReportsErrors(string json, string code)
+        {
+            var r = ModifierDb.Load(Rig(), ("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json))));
+            Assert.False(r.Ok); Assert.Null(r.Value);
+            Assert.Contains(r.Diagnostics, d => d.Code == code);
+        }
+
+        [Fact]
+        public void DuplicateIdAndEmptyPresetAreReported()
+        {
+            var rig = Rig();
+            var dup = ModifierDb.Load(rig, ("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes("{\"modifiers\":[{\"id\":\"a\",\"rootBob\":1},{\"id\":\"a\",\"rootBob\":1}]}"))));
+            Assert.Contains(dup.Diagnostics, d => d.Code == "ANM202");
+            var empty = ModifierDb.Load(rig, ("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes("{\"modifiers\":[{\"id\":\"a\"}]}"))));
+            Assert.True(empty.Ok);
+            Assert.Contains(empty.Diagnostics, d => d.Code == "ANM210" && d.Severity == Severity.Warning);
+        }
+
+        [Fact]
+        public void TheKnobsChangeHowMuchAndHowFastAJointMoves()
+        {
+            var rig = Rig(); var db = Presets(rig);
+            var calm = db.Create(rig, "drunk"); calm.Amplitude = 0.04f;
+            var wild = db.Create(rig, "drunk"); wild.Amplitude = 0.20f;
+            Assert.True(MaxAngle(rig, wild, 8f, "spine") > MaxAngle(rig, calm, 8f, "spine") * 2.5f);
+
+            // A higher frequency crosses zero more often over the same time.
+            int Crossings(float hertz)
+            {
+                var m = db.Create(rig, "shiver"); m.Hertz = hertz; m.Irregularity = 0f;
+                var pose = rig.NewPose(); int n = 0; float last = 0; int j = rig.IndexOf("shoulderL");
+                for (float t = 0; t < 4f; t += 1f / 240f)
+                {
+                    m.Evaluate(t, 0f, pose);
+                    float v = pose.Rotations[j].Z;
+                    if (last != 0 && Math.Sign(v) != Math.Sign(last) && v != 0) n++;
+                    if (v != 0) last = v;
+                }
+                return n;
+            }
+            Assert.True(Crossings(10f) > Crossings(3f) * 2);
+        }
+
+        [Fact]
+        public void IrregularityMakesItWanderAndZeroIsAPureRegularWave()
+        {
+            var rig = Rig(); var db = Presets(rig);
+            float Peak(float irr, float from)
+            {
+                var m = db.Create(rig, "shiver"); m.Irregularity = irr; var pose = rig.NewPose(); int j = rig.IndexOf("shoulderL"); float peak = 0;
+                for (float t = from; t < from + 1f; t += 1f / 240f) { m.Evaluate(t, 0f, pose); peak = Math.Max(peak, Math.Abs(pose.Rotations[j].Z)); }
+                return peak;
+            }
+            Assert.True(Math.Abs(Peak(0f, 0f) - Peak(0f, 7f)) < 0.003f, "a regular wave has the same peak every second");
+            float a = Peak(1f, 0f), b = Peak(1f, 7f), c = Peak(1f, 15f);
+            Assert.True(Math.Max(a, Math.Max(b, c)) - Math.Min(a, Math.Min(b, c)) > 0.002f, "an irregular one does not");
+        }
+
+        [Fact]
+        public void ZombieBiasHoldsTheArmsForwardAndTheBodyStooped()
+        {
+            var rig = Rig(); var db = Presets(rig);
+            var anim = new Animator(rig);
+            anim.Add(new AnimLayer("zombie", db.Create(rig, "zombie"), LayerMode.Additive));
+            var pose = rig.NewPose();
+            anim.Update(0.5f); anim.Evaluate(pose);
+            // Arms forward: the hanging arm's tip should now point towards +Z (forward) in the shoulder's frame.
+            var armDir = Microsoft.Xna.Framework.Vector3.Transform(-Microsoft.Xna.Framework.Vector3.UnitY, pose.Rotations[rig.IndexOf("shoulderL")]);
+            Assert.True(armDir.Z > 0.8f, $"arm direction {armDir}");
+            Assert.True(MathHelper.ToDegrees(2f * MathF.Acos(Math.Clamp(Math.Abs(pose.Rotations[rig.IndexOf("spine")].W), 0f, 1f))) > 10f);
+        }
+
+        [Fact]
+        public void PalsyTremorIsStrongerInTheRightArmThanTheLeftLeg()
+        {
+            var rig = Rig(); var db = Presets(rig);
+            var m = db.Create(rig, "palsy");
+            // Compare movement about the held posture: the spread of the angle over time.
+            float Spread(string joint)
+            {
+                var pose = rig.NewPose(); int j = rig.IndexOf(joint); float lo = 9, hi = -9;
+                for (float t = 0; t < 6f; t += 1f / 120f) { m.Evaluate(t, 0f, pose); float v = pose.Rotations[j].X; lo = Math.Min(lo, v); hi = Math.Max(hi, v); }
+                return hi - lo;
+            }
+            Assert.True(Spread("elbowR") > 0.1f);
+            Assert.True(Spread("kneeL") < 0.0001f);
+        }
+
+        [Fact]
+        public void ADerivedModifierCanReuseTheKnobs()
+        {
+            var rig = Rig();
+            var custom = new SteadyShiver(rig) { Hertz = 2f, Amplitude = 0.1f };
+            var pose = rig.NewPose(); custom.Evaluate(0.2f, 0f, pose);
+            Assert.True(pose.Rotations[rig.IndexOf("neck")].Y != 0f);
+        }
+
+        sealed class SteadyShiver : ShiverModifier
+        {
+            public SteadyShiver(Skeleton rig) : base(rig) { }
+            public override void Evaluate(float time, float phase, Pose pose) { base.Evaluate(time, phase, pose); }
         }
     }
 }
