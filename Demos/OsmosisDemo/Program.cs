@@ -40,7 +40,12 @@ namespace OsmosisDemo
         string _message = "";
         int _messageTicks;
         int _shots, _denied;
-        bool _autoWalk;
+        bool _autoWalk, _noStairs;
+        float _feetY = 0.25f;          // height of the character's feet (top of the floor to start with)
+        float _hopT = 1f;              // 0..1 progress of the current hop up a step; 1 = not hopping
+        const float StepNoCapability = 0.3f;   // without movement.stairs.up the character cannot climb a ledge higher than this
+        const float StepWithCapability = 0.55f; // with it, one voxel (0.5) at a time
+        string _blockedNote = "";
         int _frame;
 
         // visuals
@@ -56,6 +61,7 @@ namespace OsmosisDemo
         protected override bool HandleArg(string arg, Func<string> next)
         {
             if (arg == "--auto") { _autoWalk = true; return true; }   // scripted walk past every source
+            if (arg == "--no-stairs") { _noStairs = true; return true; }   // scripted: the stairs source starts disabled, to show the blocked climb
             return false;
         }
 
@@ -91,6 +97,7 @@ namespace OsmosisDemo
             _osmosis.AddSource("chair1", "environment.chair.basic", 12f, 0.5f, 4f);
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
 
+            if (_noStairs) _osmosis.Sources.First(x => x.SourceId == "stairs1").Enabled = false;
             _target = _player;
             Camera.Target = new Vector3(8f, 0.5f, 7f);
             Camera.Distance = 26f; Camera.Yaw = 0.3f; Camera.Pitch = 0.95f;
@@ -100,7 +107,7 @@ namespace OsmosisDemo
 
         void ResetScene()
         {
-            _player = new Vector3(8f, 0.5f, 3f); _target = _player;
+            _player = new Vector3(8f, 0.5f, 3f); _target = _player; _feetY = 0.25f; _hopT = 1f; _blockedNote = "";
             _osmosis.Reset();
             foreach (var s in _osmosis.Sources) s.Enabled = true;
             _flags.Clear(); _flags.Add("grounded"); _flags.Add("handsFree");
@@ -131,7 +138,7 @@ namespace OsmosisDemo
             if (Pressed(Keys.P) && !_ready) Paused = !Paused;
             if (Pressed(Keys.D1)) Toggle("handsFree");
             if (Pressed(Keys.D2)) Toggle("grounded");
-            if (Pressed(Keys.D3)) Toggle("armed");
+            if (Pressed(Keys.D3)) { var st = _osmosis.Sources.First(x => x.SourceId == "stairs1"); st.Enabled = !st.Enabled; Telemetry.Event("stairs1", st.Enabled ? "enabled" : "disabled"); }
             if (Pressed(Keys.D4)) { var s = _osmosis.Sources.First(x => x.SourceId == "rifle1"); s.Enabled = !s.Enabled; Telemetry.Event("rifle1", s.Enabled ? "enabled" : "disabled"); }
 
             bool fire = false;
@@ -140,11 +147,10 @@ namespace OsmosisDemo
             {
                 // Scripted: walk a loop through the pistol, rifle, stairs and chair, firing along the way.
                 float t = _frame * dt;
-                Vector3[] route = { W(8, .5f, 3), W(5, .5f, 4), W(6.5f, .5f, 4.5f), W(9, .5f, 6), W(11.5f, .5f, 11), W(12, .5f, 4.5f), W(8, .5f, 3) };
-                int seg = Math.Min((int)(t / 2.5f), route.Length - 2);
-                float f = Math.Clamp((t - seg * 2.5f) / 2.5f, 0f, 1f);
+                Vector3[] route = { W(8, .5f, 3), W(5, .5f, 4), W(6.5f, .5f, 4.5f), W(9, .5f, 6), W(11.2f, .5f, 10.6f), W(11.2f, .5f, 12.3f), W(12, .5f, 4.5f), W(8, .5f, 3) };
+                int seg = Math.Min((int)(t / 3f), route.Length - 2);
+                float f = Math.Clamp((t - seg * 3f) / 3f, 0f, 1f);
                 _target = Vector3.Lerp(route[seg], route[seg + 1], f);
-                _player = _target;
                 fire = _frame % 15 == 0;
                 aim = _player + new Vector3(0f, 0f, 3f);
             }
@@ -154,17 +160,56 @@ namespace OsmosisDemo
                 if (m.RightButton == ButtonState.Pressed) _target = new Vector3(Math.Clamp(pt.X, 0.5f, 15f), 0.5f, Math.Clamp(pt.Z, 0.5f, 15f));
                 fire = m.LeftButton == ButtonState.Pressed;
             }
-            if (!Paused && !_autoWalk)
-            {
-                var d = _target - _player; float len = d.Length();
-                if (len > 0.01f) _player += d / len * Math.Min(len, 3.5f * dt);
-            }
+            if (!Paused) Move(dt);
             _osmosis.CharacterPosition = _player;
 
             if (fire && !Paused) TryFire(aim);
             if (_messageTicks > 0) _messageTicks--; else _message = "";
             _prevKeys = k; _prevMouse = m;
             BuildMarks();
+        }
+
+        // Height of the highest solid voxel top in the column under (x, z), in world units.
+        float GroundY(float x, float z)
+        {
+            int vx = (int)MathF.Round(x / Voxel.SIZE), vz = (int)MathF.Round(z / Voxel.SIZE);
+            for (int vy = World.Y_SIZE - 1; vy >= 0; vy--)
+                if (World.GetVoxel(vx, vy, vz).Active) return vy * Voxel.SIZE + Voxel.HALF_SIZE;
+            return 0f;
+        }
+
+        // Walking. Climbing a ledge is a capability: without movement.stairs.up the character is stopped by anything higher than a small
+        // bump; with it (granted while near stairs) it hops up one voxel at a time. Stepping down is always allowed.
+        void Move(float dt)
+        {
+            bool canClimb = _osmosis.Resolved.Has("movement.stairs.up");
+            float allowance = canClimb ? StepWithCapability : StepNoCapability;
+            var delta = _target - _player; delta.Y = 0f;
+            float len = delta.Length();
+            if (len > 0.01f)
+            {
+                var step = delta / len * Math.Min(len, 3.5f * dt);
+                var next = _player + step;
+                float nextGround = GroundY(next.X, next.Z);
+                if (nextGround - _feetY > allowance)
+                {
+                    _blockedNote = $"blocked: a {nextGround - _feetY:0.00} unit step needs movement.stairs.up";
+                    _target = _player;   // stop at the foot of the ledge
+                }
+                else
+                {
+                    _blockedNote = "";
+                    if (nextGround > _feetY + 0.05f && _hopT >= 1f) { _hopT = 0f; Telemetry.Count("steps up"); }
+                    _player.X = next.X; _player.Z = next.Z;
+                }
+            }
+            // Feet follow the ground; a hop adds a small arc over a quarter of a second.
+            float g = GroundY(_player.X, _player.Z);
+            _feetY += (g - _feetY) * Math.Min(1f, 16f * dt);
+            if (_hopT < 1f) _hopT = Math.Min(1f, _hopT + dt / 0.25f);
+            float hop = _hopT < 1f ? 0.18f * MathF.Sin(MathF.PI * _hopT) : 0f;
+            _player.Y = _feetY + 0.25f + hop;
+            Telemetry.Gauge("player feet y", _feetY);
         }
 
         void Toggle(string flag)
@@ -246,6 +291,7 @@ namespace OsmosisDemo
             yield return "LMB = Fire (needs weapon.fire)";
             yield return "1 = Toggle handsFree";
             yield return "2 = Toggle grounded";
+            yield return "3 = Enable/disable stairs";
             yield return "4 = Enable/disable rifle1";
             yield return "P = Pause";
         }
@@ -256,6 +302,8 @@ namespace OsmosisDemo
             yield return $"OSMOSIS  {state}   flags [{string.Join(", ", _flags.OrderBy(f => f, StringComparer.Ordinal))}]";
             yield return $"sources {_osmosis.SourceCount}  active {_osmosis.Candidates.Count}  grants {_osmosis.Resolved.Grants.Count}  shots {_shots}  denied {_denied}";
             if (_message.Length > 0) yield return "> " + _message;
+            if (_blockedNote.Length > 0) yield return "! " + _blockedNote;
+            else if (_feetY > 0.4f) yield return $"on the stairs: {(_feetY - 0.25f) / Voxel.SIZE:0} step(s) up";
             foreach (var g in _osmosis.Resolved.Grants)
                 yield return $"GRANT {g.CapabilityId}  from {g.SourceId}{(g.Additive ? " (additive)" : "")}{(g.Lingering ? " (lingering)" : "")}";
             int shown = 0;

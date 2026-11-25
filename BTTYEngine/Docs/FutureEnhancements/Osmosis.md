@@ -307,6 +307,7 @@ Status legend:
 | ✅ Done | Reference packages | `Demos/Defs/osmosis/packages.json` | Pistol and rifle (exclusive, same conflict group), stairs (additive), chair (reserves a slot). Clean under the validator. |
 | ✅ Done | `BTTYSim osmosis lint` and `trace` | `Tools/BTTYSim/Program.cs` | Lint exits 1 on errors. Trace places sources, puts a character (or walks one) and prints grants plus every loser with its reason. |
 | ✅ Done | Demo with on-screen explanation | `Demos/OsmosisDemo` | Walk to a pistol, rifle, stairs and chair; rings show the radii; the overlay lists grants and the loser table; fire is gated by the granted capability and its cooldown. A scripted walk was granted and revoked all four package types. |
+| ✅ Done | A capability that does something: stairs | `Demos/OsmosisDemo` | Climbing a ledge higher than 0.3 units needs `movement.stairs.up`; with it the character hops up one voxel step at a time. `interact.sit` (chair) is granted but not yet consumed by anything. |
 | ⏳ Not Started | Input bridge into `InputManager`, and use in VoxelShooter | _TBD_ | Section 18 step 6. The demo gates fire by checking the resolved set directly; wiring the engine's `InputManager` is next. |
 
 ---
