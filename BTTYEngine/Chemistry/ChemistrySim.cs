@@ -283,6 +283,14 @@ namespace BTTYEngine.Chemistry
             _world.QueueRebuild(x, y, z); // SetVoxel does not queue; the converted voxel must become visible
         }
 
+        /// <summary>Forgets every burning and wet cell and zeroes the totals. Does not touch the voxel world and raises no events.</summary>
+        public void Reset()
+        {
+            _cells.Clear(); _order.Clear(); _scratch.Clear(); _ignitions.Clear(); _burnouts.Clear(); _litNow.Clear();
+            BurningCount = WetCount = 0;
+            TotalIgnitions = TotalBurnouts = TotalExtinguished = 0;
+        }
+
         /// <summary>Fingerprint of the element layer (sorted, so it does not depend on insertion order). Voxel state is hashed by callers.</summary>
         public ulong StateHash()
         {

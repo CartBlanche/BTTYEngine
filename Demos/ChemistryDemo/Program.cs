@@ -54,6 +54,8 @@ namespace ChemistryDemo
         string _defsDir;
         bool _autoDemo;
         int _autoFrame;
+        int _resetAt = -1;
+        int _scriptFrame;
 
         protected override string Title => "BTTYEngine Chemistry Demo: Burn and Douse";
 
@@ -66,6 +68,7 @@ namespace ChemistryDemo
             switch (arg)
             {
                 case "--defs": _defsDir = next(); return true;
+                case "--reset-at": _resetAt = int.Parse(next()); return true; // scripted: press R at this frame (for verification)
                 case "--auto": _autoDemo = true; return true; // scripted: ignite at frame 5, hose from frame 90 to 130 (for screenshots and hash runs)
                 default: return false;
             }
@@ -210,6 +213,7 @@ namespace ChemistryDemo
             var k = Keyboard.GetState(); var m = Mouse.GetState();
             bool Pressed(Keys key) => k.IsKeyDown(key) && !_prevKeys.IsKeyDown(key);
 
+            if (_resetAt >= 0 && ++_scriptFrame == _resetAt) ResetScene();
             if (_autoDemo)
             {
                 _autoFrame++;
@@ -228,12 +232,33 @@ namespace ChemistryDemo
             }
             if (Pressed(Keys.V)) { _wind = (_wind + 1) % Winds.Length; ApplyWind(); }
             if (Pressed(Keys.P) || Pressed(Keys.Space)) Paused = !Paused;
+            if (Pressed(Keys.R)) ResetScene();
             _prevKeys = k; _prevMouse = m;
 
             // Visuals follow the simulation; they never feed back into it.
             _adapter.Update(_sim, _fire);
             Telemetry.Gauge("emitters", _adapter.ActiveEmitters);
             Telemetry.Gauge("pending rebuilds", World.PendingRebuilds);
+        }
+
+        /// <summary>Rebuilds the scene from the seed, clears all fire and water state, and waits for Space again.</summary>
+        void ResetScene()
+        {
+            // Remove everything first: burnt-away voxels (straw, wood) would otherwise stay missing.
+            for (int x = 0; x < World.X_SIZE; x++)
+                for (int y = 0; y < 16; y++)
+                    for (int z = 0; z < 32; z++)
+                        if (World.GetVoxel(x, y, z).Active) { World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0); }
+            _original.Clear();
+            _sim.Reset();
+            _adapter.Clear(_fire);
+            _fire.Reset();
+            _sceneRng = SimRng.ForStream(Seed, "scene");
+            BuildScene();
+            World.UpdateWorldMeshes();
+            _wind = 0; ApplyWind();
+            Paused = true;
+            Telemetry.Event("reset", "scene rebuilt");
         }
 
         void ApplyWind()
@@ -257,7 +282,7 @@ namespace ChemistryDemo
         protected override IEnumerable<string> OverlayLines()
         {
             yield return "BURN AND DOUSE  seed " + Seed + (Paused ? "  PAUSED: PRESS SPACE TO START" : "");
-            yield return "LMB ignite  RMB douse  V wind  SPACE start/pause  TAB details  ARROWS orbit  W S zoom";
+            yield return "LMB ignite  RMB douse  V wind  R reset  SPACE start/pause  TAB details  ARROWS orbit  W S zoom";
             yield return $"burning {_sim.BurningCount}  wet {_sim.WetCount}  wind {Winds[_wind].name}  lights {_lights}";
             yield return $"ignitions {_sim.TotalIgnitions}  burnouts {_sim.TotalBurnouts}  extinguished {_sim.TotalExtinguished}";
             yield return $"fire emitters {_adapter.ActiveEmitters}  mesh rebuilds pending {World.PendingRebuilds}  done {World.TotalRebuilds}  TAB details";

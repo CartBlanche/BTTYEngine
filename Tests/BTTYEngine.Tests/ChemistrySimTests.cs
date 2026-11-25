@@ -330,6 +330,23 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void ResetForgetsAllState()
+        {
+            var (w, db, sim, _) = Setup();
+            Put(w, db, "grass", 3, 3, 3); Put(w, db, "grass", 4, 3, 3);
+            sim.Apply("fire", 3, 3, 3); sim.Apply("water", 4, 3, 3);
+            Run(sim, 3);
+            sim.Reset();
+            Assert.Equal(0, sim.BurningCount);
+            Assert.Equal(0, sim.WetCount);
+            Assert.Equal(0, sim.TotalIgnitions);
+            Assert.False(sim.IsBurning(3, 3, 3));
+            Assert.Equal(0, sim.WetLevel(4, 3, 3));
+            Assert.Equal(new ChemistrySim(w, db).StateHash(), sim.StateHash());
+            Assert.True(sim.Apply("fire", 3, 3, 3)); // usable again
+        }
+
+        [Fact]
         public void BurningCellCountIsReportedAsGauge()
         {
             var (w, db, sim, tel) = Setup();

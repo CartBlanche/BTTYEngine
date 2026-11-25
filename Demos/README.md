@@ -11,7 +11,7 @@ Separate DesktopGL executables that prove each engine feature before VoxelShoote
 Run: `dotnet run --project Demos/ChemistryDemo` or `Demos/FireDemo`.
 
 Keys, all demos: arrows orbit, W/S zoom, Q/E raise or lower the target, Tab shows every counter and recent event, Esc quits.
-FireDemo: Space impact fire, R reset. ChemistryDemo: left click ignites the voxel under the mouse, hold right click to douse (radius 2), V cycles the wind (none, east, west, south, north), P pauses. Chemistry-only flags: `--defs DIR` (default: the copied `Defs/`), `--auto` (ignite at frame 5, hose from frame 90 to 130).
+FireDemo: Space impact fire, R reset. ChemistryDemo: left click ignites the voxel under the mouse, hold right click to douse (radius 2), V cycles the wind (none, east, west, south, north), Space starts and pauses (the demo waits for it), R rebuilds the scene and waits again. Chemistry-only flags: `--defs DIR` (default: the copied `Defs/`), `--auto` (ignite at frame 5, hose from frame 90 to 130).
 
 ## Command line (every demo)
 
