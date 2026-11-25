@@ -25,6 +25,8 @@ namespace BTTYEngine.Chemistry
             public byte Fire;      // element id, 0 = not burning
             public int BurnLeft;   // sim steps remaining
             public byte Wet;       // 0..255
+            public byte Fuel;      // 0..255, how much accelerant is left
+            public float Factor;   // ignition chance multiplier at full Fuel
         }
 
         static readonly int[] Dx = { 1, -1, 0, 0, 0, 0 };
@@ -44,6 +46,7 @@ namespace BTTYEngine.Chemistry
         // rule lookup: [element, material] -> rule chance for ignite / wet; [element, element] -> extinguish
         readonly float[,] _igniteChance;
         readonly float[,] _wetChance;
+        readonly float[,] _soakFactor;
         readonly bool[,] _extinguishes;
 
         public string Name => "chemistry";
@@ -58,6 +61,13 @@ namespace BTTYEngine.Chemistry
 
         /// <summary>Sim steps a fully wet cell takes to dry out.</summary>
         public int WetSteps { get; set; } = 150;
+        /// <summary>Game-wide multiplier on every spread chance. 1 = as authored in the definitions; lower is slower, higher is faster.
+        /// Per-cell acceleration (petrol and the like) is data: see the "soak" effect.</summary>
+        public float SpreadRate { get; set; } = 1f;
+
+        /// <summary>Sim steps a fully soaked cell takes to lose its accelerant (evaporation). 0 = never.</summary>
+        public int SoakSteps { get; set; } = 1200;
+
         /// <summary>How strongly wetness suppresses ignition: chance *= 1 - WetResistance * wet/255.</summary>
         public float WetResistance { get; set; } = 0.9f;
 
@@ -77,6 +87,7 @@ namespace BTTYEngine.Chemistry
             int e = db.Elements.Count + 1, m = db.Materials.Count + 1;
             _igniteChance = new float[e, m];
             _wetChance = new float[e, m];
+            _soakFactor = new float[e, m];
             _extinguishes = new bool[e, e];
             foreach (var r in db.Rules)
             {
@@ -84,6 +95,7 @@ namespace BTTYEngine.Chemistry
                 {
                     case ChemistryEffects.Ignite: _igniteChance[r.SourceElement, r.TargetMaterial] = r.Chance; break;
                     case ChemistryEffects.Wet: _wetChance[r.SourceElement, r.TargetMaterial] = r.Chance; break;
+                    case ChemistryEffects.Soak: _soakFactor[r.SourceElement, r.TargetMaterial] = r.Factor; break;
                     case ChemistryEffects.Extinguish: _extinguishes[r.SourceElement, r.TargetElement] = true; break;
                 }
             }
@@ -97,6 +109,7 @@ namespace BTTYEngine.Chemistry
 
         public bool IsBurning(int x, int y, int z) => _cells.TryGetValue(Key(x, y, z), out var c) && c.Fire != 0;
         public int WetLevel(int x, int y, int z) => _cells.TryGetValue(Key(x, y, z), out var c) ? c.Wet : 0;
+        public int FuelLevel(int x, int y, int z) => _cells.TryGetValue(Key(x, y, z), out var c) ? c.Fuel : 0;
 
         /// <summary>Burning cells in insertion order (for visual adapters).</summary>
         public IEnumerable<(int x, int y, int z, byte element)> BurningCells()
@@ -157,6 +170,9 @@ namespace BTTYEngine.Chemistry
                 float wet = _wetChance[element, v.Material];
                 if (wet > 0f) { if (cell.Wet != 255) { cell.Wet = 255; changed = true; } }
 
+                float soak = _soakFactor[element, v.Material];
+                if (soak > 0f && (cell.Fuel != 255 || cell.Factor != soak)) { cell.Fuel = 255; cell.Factor = soak; changed = true; }
+
                 float ig = _igniteChance[element, v.Material];
                 if (ig > 0f && cell.Fire == 0)
                 {
@@ -176,7 +192,7 @@ namespace BTTYEngine.Chemistry
         void Store(long key, Cell cell)
         {
             bool had = _cells.ContainsKey(key);
-            if (cell.Fire == 0 && cell.Wet == 0) { if (had) _cells.Remove(key); return; }
+            if (cell.Fire == 0 && cell.Wet == 0 && cell.Fuel == 0) { if (had) _cells.Remove(key); return; }
             _cells[key] = cell;
             if (!had) _order.Add(key);
         }
@@ -186,6 +202,7 @@ namespace BTTYEngine.Chemistry
             var rng = SimRng.ForStep(step, "chemistry");
             _ignitions.Clear(); _burnouts.Clear();
             float wetDrop = 255f / Math.Max(1, WetSteps);
+            float fuelDrop = SoakSteps > 0 ? 255f / SoakSteps : 0f;
 
             // Pass 1: decide (reads state as it was at the start of the step).
             foreach (long key in _order)
@@ -207,7 +224,8 @@ namespace BTTYEngine.Chemistry
 
                     var nmat = _db.Material(nv.Material);
                     float wind = 1f + WindStrength * (Dx[d] * WindDirection.X + Dy[d] * WindDirection.Y + Dz[d] * WindDirection.Z);
-                    float chance = rule * nmat.Flammability * DirectionBias[d] * Math.Max(0f, wind)
+                    float accel = ncell.Fuel == 0 ? 1f : 1f + (ncell.Factor - 1f) * ncell.Fuel / 255f;
+                    float chance = rule * nmat.Flammability * DirectionBias[d] * Math.Max(0f, wind) * SpreadRate * accel
                                    * (1f - WetResistance * ncell.Wet / 255f);
                     if (chance > 0f && rng.Chance(Math.Min(1f, chance))) _ignitions.Add((nk, cell.Fire));
                 }
@@ -239,11 +257,12 @@ namespace BTTYEngine.Chemistry
                     if (!_litNow.Contains(key)) cell.BurnLeft--;
                     if (cell.BurnLeft <= 0) { _burnouts.Add(key); cell.Fire = 0; cell.BurnLeft = 0; }
                 }
-                else if (cell.Wet > 0)
+                else
                 {
-                    cell.Wet = (byte)Math.Max(0f, cell.Wet - wetDrop);
+                    if (cell.Wet > 0) cell.Wet = (byte)Math.Max(0f, cell.Wet - wetDrop);
+                    if (cell.Fuel > 0 && fuelDrop > 0f) cell.Fuel = (byte)Math.Max(0f, cell.Fuel - fuelDrop);
                 }
-                if (cell.Fire == 0 && cell.Wet == 0) { _cells.Remove(key); continue; }
+                if (cell.Fire == 0 && cell.Wet == 0 && cell.Fuel == 0) { _cells.Remove(key); continue; }
                 _cells[key] = cell;
                 _scratch.Add(key);
                 if (cell.Fire != 0) burning++;
@@ -300,7 +319,7 @@ namespace BTTYEngine.Chemistry
             foreach (var k in keys)
             {
                 var c = _cells[k];
-                h.Add(k); h.Add(c.Fire); h.Add(c.BurnLeft); h.Add(c.Wet);
+                h.Add(k); h.Add(c.Fire); h.Add(c.BurnLeft); h.Add(c.Wet); h.Add(c.Fuel); h.Add(c.Factor);
             }
             return h.Value;
         }

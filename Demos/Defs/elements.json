@@ -1,6 +1,7 @@
 {
   "elements": [
     { "id": "fire",  "tags": ["hot"] },
-    { "id": "water", "tags": ["wet"] }
+    { "id": "water", "tags": ["wet"] },
+    { "id": "petrol", "tags": ["liquid", "accelerant"] }
   ]
 }

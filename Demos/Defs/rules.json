@@ -1,13 +1,18 @@
 {
   "rules": [
     // Rule 1: elements change materials.
-    { "id": "fire-grass",  "source": "fire",  "target": "grass", "effect": "ignite", "chance": 0.20 },
-    { "id": "fire-wood",   "source": "fire",  "target": "wood",  "effect": "ignite", "chance": 0.20 },
-    { "id": "fire-straw",  "source": "fire",  "target": "straw", "effect": "ignite", "chance": 0.20 },
+    { "id": "fire-grass",  "source": "fire",  "target": "grass", "effect": "ignite", "chance": 0.13 },
+    { "id": "fire-wood",   "source": "fire",  "target": "wood",  "effect": "ignite", "chance": 0.13 },
+    { "id": "fire-straw",  "source": "fire",  "target": "straw", "effect": "ignite", "chance": 0.13 },
     { "id": "water-grass", "source": "water", "target": "grass", "effect": "wet" },
     { "id": "water-wood",  "source": "water", "target": "wood",  "effect": "wet" },
     { "id": "water-straw", "source": "water", "target": "straw", "effect": "wet" },
     { "id": "water-dirt",  "source": "water", "target": "dirt",  "effect": "wet" },
+
+    // Accelerant: a soaked cell is easier to ignite by "factor" (fading as the petrol evaporates). Data, not code.
+    { "id": "petrol-grass", "source": "petrol", "target": "grass", "effect": "soak", "factor": 5 },
+    { "id": "petrol-wood",  "source": "petrol", "target": "wood",  "effect": "soak", "factor": 6 },
+    { "id": "petrol-straw", "source": "petrol", "target": "straw", "effect": "soak", "factor": 3 },
 
     // Rule 2: elements change elements.
     { "id": "water-fire",  "source": "water", "target": "fire",  "effect": "extinguish" }

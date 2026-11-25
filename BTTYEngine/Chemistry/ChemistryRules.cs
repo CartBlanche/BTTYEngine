@@ -11,6 +11,8 @@ namespace BTTYEngine.Chemistry
         public const string Ignite = "ignite";
         /// <summary>Rule 1: element wets a material. Target must be a material.</summary>
         public const string Wet = "wet";
+        /// <summary>Rule 1: element soaks a material in an accelerant (petrol, oil). The rule's factor multiplies the ignition chance of soaked cells. Target must be a material.</summary>
+        public const string Soak = "soak";
         /// <summary>Rule 2: element puts out another element. Target must be an element.</summary>
         public const string Extinguish = "extinguish";
     }
@@ -28,6 +30,7 @@ namespace BTTYEngine.Chemistry
                 {
                     case ChemistryEffects.Ignite:
                     case ChemistryEffects.Wet:
+                    case ChemistryEffects.Soak:
                         if (r.TargetMaterial == 0)
                             d.Add(new Diagnostic(Severity.Error, "CHEM001", $"'{r.Effect}' must target a material.", where));
                         break;
@@ -40,6 +43,10 @@ namespace BTTYEngine.Chemistry
                         break;
                 }
             }
+
+            foreach (var r in db.Rules)
+                if (r.Effect == ChemistryEffects.Soak && r.Factor <= 1f)
+                    d.Add(new Diagnostic(Severity.Warning, "CHEM006", "'soak' with factor 1 or less does not accelerate anything.", $"rule '{r.Name}'"));
 
             // A flammable material that no ignite rule can ever reach is probably a mistake.
             var ignitable = new HashSet<byte>();

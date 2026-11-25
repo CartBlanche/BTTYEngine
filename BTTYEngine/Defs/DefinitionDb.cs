@@ -37,6 +37,7 @@ namespace BTTYEngine.Defs
         public byte TargetElement { get; init; }
         public string Effect { get; init; }
         public float Chance { get; init; }
+        public float Factor { get; init; }
     }
 
     /// <summary>
@@ -208,6 +209,8 @@ namespace BTTYEngine.Defs
                     diags.Add(new Diagnostic(Severity.Error, "DEF022", "Rule needs an effect.", where));
                 if (r.Chance < 0f || r.Chance > 1f || float.IsNaN(r.Chance))
                     diags.Add(new Diagnostic(Severity.Error, "DEF023", "chance must be within 0..1.", where));
+                if (!(r.Factor > 0f) || float.IsInfinity(r.Factor))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF026", "factor must be greater than 0.", where));
 
                 bool srcIsElement = r.Source != null && elementIds.Contains(r.Source);
                 if (!srcIsElement)
@@ -228,7 +231,7 @@ namespace BTTYEngine.Defs
                 ruleDefs.Add(new RuleDef
                 {
                     Name = r.Id, SourceElement = ElementId(r.Source), TargetMaterial = tm, TargetElement = te,
-                    Effect = r.Effect, Chance = r.Chance
+                    Effect = r.Effect, Chance = r.Chance, Factor = r.Factor
                 });
             }
 

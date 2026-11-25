@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -13,7 +14,7 @@ namespace BTTYEngine.Tests
     public class ChemistrySimTests
     {
         const string DefsJson = @"{
-          ""elements"":[{""id"":""fire"",""tags"":[""hot""]},{""id"":""water""}],
+          ""elements"":[{""id"":""fire"",""tags"":[""hot""]},{""id"":""water""},{""id"":""petrol""}],
           ""materials"":[
             {""id"":""grass"",""flammability"":0.6,""burnTicks"":20,""burnsInto"":""ash"",""color"":""#4A9A3A""},
             {""id"":""straw"",""flammability"":0.9,""burnTicks"":10},
@@ -24,6 +25,7 @@ namespace BTTYEngine.Tests
             {""id"":""fire-grass"",""source"":""fire"",""target"":""grass"",""effect"":""ignite"",""chance"":0.5},
             {""id"":""fire-straw"",""source"":""fire"",""target"":""straw"",""effect"":""ignite"",""chance"":0.5},
             {""id"":""water-grass"",""source"":""water"",""target"":""grass"",""effect"":""wet""},
+            {""id"":""petrol-grass"",""source"":""petrol"",""target"":""grass"",""effect"":""soak"",""factor"":6},
             {""id"":""water-fire"",""source"":""water"",""target"":""fire"",""effect"":""extinguish""}
           ]}";
 
@@ -346,6 +348,73 @@ namespace BTTYEngine.Tests
             Assert.True(sim.Apply("fire", 3, 3, 3)); // usable again
         }
 
+        static int IgnitedWith(Action<ChemistrySim> setup, string soakTarget = null)
+        {
+            int n = 0;
+            for (ulong seed = 1; seed <= 300; seed++)
+            {
+                var (w, db, sim, _) = Setup();
+                Put(w, db, "grass", 3, 3, 3);
+                Put(w, db, "grass", 4, 3, 3);
+                setup(sim);
+                if (soakTarget == "neighbour") sim.Apply("petrol", 4, 3, 3);
+                sim.Apply("fire", 3, 3, 3);
+                Run(sim, 1, seed);
+                if (sim.IsBurning(4, 3, 3)) n++;
+            }
+            return n;
+        }
+
+        [Fact]
+        public void SoakedCellsIgniteMuchMoreOften()
+        {
+            int plain = IgnitedWith(_ => { });
+            int soaked = IgnitedWith(_ => { }, "neighbour");
+            Assert.True(soaked > plain * 3, $"soaked {soaked} plain {plain}");
+        }
+
+        [Fact]
+        public void SpreadRateScalesSpreadSpeed()
+        {
+            int slow = IgnitedWith(s => s.SpreadRate = 0.25f);
+            int normal = IgnitedWith(_ => { });
+            int fast = IgnitedWith(s => s.SpreadRate = 2f);
+            Assert.True(slow < normal && normal < fast, $"{slow} {normal} {fast}");
+        }
+
+        [Fact]
+        public void SoakEvaporatesOverTime()
+        {
+            var (w, db, sim, _) = Setup();
+            sim.SoakSteps = 40;
+            Put(w, db, "grass", 3, 3, 3);
+            Assert.True(sim.Apply("petrol", 3, 3, 3));
+            Assert.Equal(255, sim.FuelLevel(3, 3, 3));
+            Run(sim, 20);
+            Assert.InRange(sim.FuelLevel(3, 3, 3), 1, 254);
+            Run(sim, 30, startTick: 20);
+            Assert.Equal(0, sim.FuelLevel(3, 3, 3));
+        }
+
+        [Fact]
+        public void SoakNeverEvaporatesWhenSoakStepsIsZero()
+        {
+            var (w, db, sim, _) = Setup();
+            sim.SoakSteps = 0;
+            Put(w, db, "grass", 3, 3, 3);
+            sim.Apply("petrol", 3, 3, 3);
+            Run(sim, 500);
+            Assert.Equal(255, sim.FuelLevel(3, 3, 3));
+        }
+
+        [Fact]
+        public void SoakOnAMaterialWithNoRuleDoesNothing()
+        {
+            var (w, db, sim, _) = Setup();
+            Put(w, db, "stone", 3, 3, 3);
+            Assert.False(sim.Apply("petrol", 3, 3, 3));
+        }
+
         [Fact]
         public void BurningCellCountIsReportedAsGauge()
         {
@@ -406,6 +475,22 @@ namespace BTTYEngine.Tests
             var d = ChemistryRules.Validate(db);
             Assert.Contains(d, x => x.Code == "CHEM003" && x.Severity == Severity.Warning);
             Assert.Contains(d, x => x.Code == "CHEM004" && x.Severity == Severity.Warning);
+        }
+
+        [Fact]
+        public void SoakMustTargetAMaterialAndShouldAccelerate()
+        {
+            var bad = Load(@"{""elements"":[{""id"":""petrol""},{""id"":""fire""}],""rules"":[{""id"":""r"",""source"":""petrol"",""target"":""fire"",""effect"":""soak"",""factor"":3}]}").Value;
+            Assert.Contains(ChemistryRules.Validate(bad), d => d.Code == "CHEM001");
+            var weak = Load(@"{""elements"":[{""id"":""petrol""}],""materials"":[{""id"":""g""}],""rules"":[{""id"":""r"",""source"":""petrol"",""target"":""g"",""effect"":""soak""}]}").Value;
+            Assert.Contains(ChemistryRules.Validate(weak), d => d.Code == "CHEM006" && d.Severity == Severity.Warning);
+        }
+
+        [Fact]
+        public void FactorMustBePositive()
+        {
+            var r = Load(@"{""elements"":[{""id"":""e""}],""materials"":[{""id"":""m""}],""rules"":[{""id"":""r"",""source"":""e"",""target"":""m"",""effect"":""soak"",""factor"":0}]}");
+            Assert.Contains(r.Diagnostics, d => d.Code == "DEF026");
         }
 
         [Fact]

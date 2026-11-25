@@ -42,6 +42,8 @@ namespace BTTYEngine.Defs
         /// <summary>Free-form effect name interpreted by the system that owns the rule (for example "ignite", "extinguish").</summary>
         [JsonPropertyName("effect")] public string Effect { get; set; }
         [JsonPropertyName("chance")] public float Chance { get; set; } = 1f;
+        /// <summary>Effect strength for effects that have one (for example how much "soak" multiplies ignition chance). Default 1.</summary>
+        [JsonPropertyName("factor")] public float Factor { get; set; } = 1f;
     }
 
     [JsonSourceGenerationOptions(
