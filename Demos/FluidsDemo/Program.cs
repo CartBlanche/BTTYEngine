@@ -39,6 +39,7 @@ namespace FluidsDemo
         int _frame;
         float _pourBudget;
         int _resetAt = -1;
+        float _zoom;
 
         // Floating bodies: a toy integrator (gravity, voxel collision) driven by the FluidCoupler's forces, to show floating and sinking.
         sealed class Floater
@@ -53,6 +54,7 @@ namespace FluidsDemo
             public float Mass => Density * Volume;
             public float Volume => Sphere ? 4f / 3f * MathF.PI * Radius * Radius * Radius : 8f * Radius * Radius * Radius;
             public float Submerged;
+            public bool OnGround;
         }
         readonly List<Floater> _floaters = new List<Floater>();
         static readonly (string name, string material, Color colour)[] BodyTypes =
@@ -74,6 +76,7 @@ namespace FluidsDemo
         protected override bool HandleArg(string arg, Func<string> next)
         {
             if (arg == "--auto") { _autoSpring = true; return true; } // scripted: spring on from the start
+            if (arg == "--zoom") { _zoom = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; } // camera distance, for close-up screenshots
             if (arg == "--reset-at") { _resetAt = int.Parse(next()); return true; } // scripted: press Space-to-reset at this frame
             return false;
         }
@@ -113,8 +116,8 @@ namespace FluidsDemo
             FillLake();
             AddOutlet();
             _springX = RiverTerrain.Spring.x; _springZ = RiverTerrain.Spring.z; _springY = Height(6, 8) + 1;
-            Camera.Target = new Vector3(8f, 3f, 8f);
-            Camera.Distance = 34f; Camera.Yaw = 2.5f; Camera.Pitch = 0.75f; Camera.Target = new Vector3(8f, 3f, 8f);
+            Camera.Target = _zoom > 0f ? new Vector3(10.5f, 2f, 10f) : new Vector3(8f, 3f, 8f);
+            Camera.Distance = _zoom > 0f ? _zoom : 34f; Camera.Yaw = 2.5f; Camera.Pitch = 0.75f; Camera.Target = _zoom > 0f ? new Vector3(10.5f, 2f, 10f) : new Vector3(8f, 3f, 8f);
             World.MaxRebuildsPerBatch = 8; World.RebuildIntervalMs = 0;
             _ready = !_autoSpring && !IsScripted;
             Paused = _ready;
@@ -155,7 +158,9 @@ namespace FluidsDemo
                 var accel = new Vector3(0f, -FluidCoupler.Gravity, 0f) + (forces.Buoyancy + forces.Drag) / f.Mass;
                 f.Vel += accel * dt;
                 f.Pos += f.Vel * dt;
+                f.OnGround = false;
                 Collide(f);
+                if (f.OnGround) { float k = MathF.Exp(-2.5f * dt); f.Vel = new Vector3(f.Vel.X * k, f.Vel.Y, f.Vel.Z * k); }   // rolling and sliding friction on dry ground
                 if (f.Sphere) Roll(f, dt);
             }
         }
@@ -189,6 +194,7 @@ namespace FluidsDemo
                     if (pen <= 0f) continue;
                     float[] pos = { f.Pos.X, f.Pos.Y, f.Pos.Z }; float[] vel = { f.Vel.X, f.Vel.Y, f.Vel.Z };
                     pos[a] -= sign * pen;
+                    if (a == 1 && sign < 0) f.OnGround = true;
                     if (vel[a] * sign > 0f) vel[a] = 0f;
                     f.Pos = new Vector3(pos[0], pos[1], pos[2]); f.Vel = new Vector3(vel[0], vel[1], vel[2]);
                 }
@@ -276,37 +282,55 @@ namespace FluidsDemo
             Telemetry.Gauge("pending cells", _fluid.PendingCount);
         }
 
-        // A beach ball: a UV sphere in six coloured panels, turned by the ball's orientation so the stripes roll.
-        const int BallLon = 12, BallLat = 8;
+        // A beach ball built from cubes: a hollow lattice of small voxels shaped like a sphere. The cubes stay axis aligned, so it looks like voxel
+        // art; the six coloured panels are painted from the ball's orientation, so the stripes roll while the blob stays chunky.
+        const float BallVoxel = 0.15f;                      // edge of one ball voxel, world units (radius is four voxels)
         static readonly Color[] BallPanels = { new Color(225, 50, 50), Color.White, new Color(40, 100, 220), Color.White, new Color(250, 200, 40), Color.White };
-        readonly VertexPositionNormalColor[] _ballVerts = new VertexPositionNormalColor[(BallLon + 1) * (BallLat + 1)];
-        readonly short[] _ballIdx = new short[BallLon * BallLat * 6];
+        static readonly Color BallCap = new Color(250, 200, 40);
+        Vector3[] _ballLattice;                             // shell cell centres relative to the ball centre, for radius 0.6
+        VertexPositionNormalColor[] _ballVerts = new VertexPositionNormalColor[0];
+        short[] _ballIdx = new short[0];
 
-        void DrawBall(Floater f)
+        void BuildBallLattice(float radius)
         {
-            int v = 0;
-            for (int lat = 0; lat <= BallLat; lat++)
+            var cells = new List<Vector3>();
+            int n = (int)MathF.Ceiling(radius / BallVoxel);
+            for (int x = -n; x <= n; x++) for (int y = -n; y <= n; y++) for (int z = -n; z <= n; z++)
             {
-                float phi = MathF.PI * lat / BallLat;          // 0 at the top pole
-                for (int lon = 0; lon <= BallLon; lon++)
+                var c = new Vector3(x, y, z) * BallVoxel;
+                float d = c.Length();
+                if (d <= radius + BallVoxel * 0.25f && d > radius - BallVoxel * 1.6f) cells.Add(c);   // a shell two voxels thick: no holes, and the inside is never seen
+            }
+            _ballLattice = cells.ToArray();
+            _ballVerts = new VertexPositionNormalColor[_ballLattice.Length * 24 * 8];
+            _ballIdx = new short[_ballLattice.Length * 36 * 8];
+        }
+
+        void DrawBalls()
+        {
+            if (_ballLattice == null) BuildBallLattice(0.6f);
+            int n = 0;
+            foreach (var f in _floaters)
+            {
+                if (!f.Sphere) continue;
+                var inv = Quaternion.Inverse(f.Orient);
+                foreach (var c in _ballLattice)
                 {
-                    float theta = MathF.PI * 2f * lon / BallLon;
-                    var n = new Vector3(MathF.Sin(phi) * MathF.Cos(theta), MathF.Cos(phi), MathF.Sin(phi) * MathF.Sin(theta));
-                    var color = BallPanels[(lon % BallLon) / 2 % BallPanels.Length];
-                    if (lat == 0 || lat == BallLat) color = new Color(250, 200, 40);   // the poles are the cap
-                    var rn = Vector3.Transform(n, f.Orient);
-                    _ballVerts[v++] = new VertexPositionNormalColor(f.Pos + rn * f.Radius, rn, color);
+                    if ((n + 1) * 24 > _ballVerts.Length) break;
+                    // Colour from where this cell lies on the ball's own surface, so the pattern turns with the ball.
+                    var local = Vector3.Transform(c, inv);
+                    Color col;
+                    if (MathF.Abs(local.Y) > f.Radius * 0.82f) col = BallCap;
+                    else
+                    {
+                        float lon = MathF.Atan2(local.Z, local.X) + MathF.PI;                     // 0 to 2 pi
+                        col = BallPanels[(int)(lon / (MathF.PI * 2f) * BallPanels.Length) % BallPanels.Length];
+                    }
+                    ParticleCube.Create(ref _ballVerts, ref _ballIdx, f.Pos + c, n++, BallVoxel * 0.5f, col);
                 }
             }
-            int i = 0;
-            for (int lat = 0; lat < BallLat; lat++)
-                for (int lon = 0; lon < BallLon; lon++)
-                {
-                    short a = (short)(lat * (BallLon + 1) + lon), b = (short)(a + BallLon + 1);
-                    _ballIdx[i++] = a; _ballIdx[i++] = b; _ballIdx[i++] = (short)(a + 1);
-                    _ballIdx[i++] = (short)(a + 1); _ballIdx[i++] = b; _ballIdx[i++] = (short)(b + 1);
-                }
-            GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _ballVerts, 0, _ballVerts.Length, _ballIdx, 0, _ballIdx.Length / 3);
+            if (n == 0) return;
+            GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _ballVerts, 0, n * 24, _ballIdx, 0, n * 12);
         }
 
         VertexPositionNormalColor[] _bodyVerts = new VertexPositionNormalColor[64 * 24];
@@ -321,7 +345,7 @@ namespace FluidsDemo
                 VoxelFx.SetTint(Vector3.One);
                 VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
                 if (n > 0) GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _bodyVerts, 0, n * 24, _bodyIdx, 0, n * 12);
-                foreach (var f in _floaters) if (f.Sphere) DrawBall(f);
+                DrawBalls();
             }
             if (_mesh.BatchCount == 0) return;
             var old = GraphicsDevice.BlendState;
