@@ -36,6 +36,8 @@ namespace FluidsDemo
         int _frame;
         float _pourBudget;
 
+        protected override Color ClearColor => new Color(150, 195, 235);   // daylight sky
+
         protected override string Title => "BTTYEngine Fluids Demo: cellular water";
 
         public FluidsDemoGame(string[] args) : base(args) { }
@@ -67,9 +69,12 @@ namespace FluidsDemo
 
         protected override void InitializeDemo()
         {
+            // Daylight: brighter than the host default (which suits fire at night), so water and terrain are easy to read.
+            World.AmbientColor = new Color(185, 185, 200);
+            World.SunColor = new Color(215, 210, 195);
             BuildTerrain();
             _fluid = new FluidSim(World, Telemetry) { FilmEvaporation = 4 };
-            _mesh = new FluidMesh();
+            _mesh = new FluidMesh { ShallowColor = new Color(70, 170, 255, 190), DeepColor = new Color(10, 90, 230, 230) };
             Clock.Add(_fluid);
             AddOutlet();
             _springX = RiverTerrain.Spring.x; _springZ = RiverTerrain.Spring.z; _springY = Height(6, 8) + 1;

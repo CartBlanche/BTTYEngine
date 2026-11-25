@@ -41,6 +41,9 @@ namespace BTTYDemoHost
         protected readonly Telemetry Telemetry = new Telemetry(512);
         protected abstract string Title { get; }
 
+        /// <summary>Background colour. Dark by default (night scenes); daylight demos override it.</summary>
+        protected virtual Color ClearColor => new Color(14, 16, 28);
+
         protected DemoGame(string[] args)
         {
             Args = args;
@@ -183,7 +186,7 @@ namespace BTTYDemoHost
 
         void DrawScene(GameTime gameTime)
         {
-            GraphicsDevice.Clear(new Color(14, 16, 28));
+            GraphicsDevice.Clear(ClearColor);
             GraphicsDevice.DepthStencilState = DepthStencilState.Default;
             GraphicsDevice.BlendState = BlendState.Opaque;
             GraphicsDevice.RasterizerState = RasterizerState.CullNone;
