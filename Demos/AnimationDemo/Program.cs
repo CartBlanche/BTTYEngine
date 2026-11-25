@@ -40,7 +40,7 @@ namespace AnimationDemo
         int _condition;                          // index into Conditions: one condition preset at a time
         readonly List<Animator> _animators = new List<Animator>();
         bool _walking = true;                       // the base motion: walk or idle
-        bool _waving, _limp, _breathing = true, _stooped, _feetIk, _holding;
+        bool _waving, _limp, _breathing = true, _stooped, _feetIk, _holding, _inertia;
         TwoBoneIk _legL, _legR, _armR;
         Matrix[] _ikScratch;
         VoxelPart _sword, _step;
@@ -88,6 +88,7 @@ namespace AnimationDemo
             if (arg == "--condition") { _condition = Math.Max(0, Array.IndexOf(Conditions, next())); return true; }   // none, shiver, drunk, zombie or palsy
             if (arg == "--stoop") { _stooped = true; return true; }
             if (arg == "--feet") { _feetIk = true; return true; }
+            if (arg == "--inertia") { _inertia = true; return true; }
             if (arg == "--hold") { _holding = true; return true; }
             if (arg == "--count") { _count = int.Parse(next()); return true; }
             if (arg == "--per-part") { _batched = false; return true; }
@@ -138,6 +139,7 @@ namespace AnimationDemo
             for (int c = 1; c < Conditions.Length; c++)
                 a.Add(new AnimLayer(Conditions[c], _modifiers.Create(_rig, Conditions[c]), LayerMode.Additive, null, _condition == c) { BlendSeconds = BlendSeconds });
             a.Add(new AnimLayer("breathing", new BreathingModifier(_rig), LayerMode.Additive, null, _breathing) { BlendSeconds = BlendSeconds });
+            if (_inertia) { a.Smoother = new Inertializer(_rig.JointCount); foreach (var l in a.Layers) l.BlendSeconds = 0f; }
             return a;
         }
 
@@ -145,6 +147,10 @@ namespace AnimationDemo
         {
             foreach (var a in _animators)
             {
+                // Inertialization mode: layers switch instantly (no cross-fade) and the smoother hides the jump. Off: the usual eased cross-fade.
+                a.Smoother = _inertia ? (a.Smoother ?? new Inertializer(_rig.JointCount)) : null;
+                foreach (var l in a.Layers) l.BlendSeconds = _inertia ? 0f : BlendSeconds;
+                a.Cut();
                 a.Find("idle").Enabled = !_walking; a.Find("walk").Enabled = _walking;
                 a.Find("wave").Enabled = _waving; a.Find("stoop").Enabled = _stooped;
                 a.Find("limp").Enabled = _limp; a.Find("breathing").Enabled = _breathing;
@@ -169,6 +175,7 @@ namespace AnimationDemo
                 if (Pressed(Keys.K)) { _condition = (_condition + 1) % Conditions.Length; changed = true; }
                 if (Pressed(Keys.B)) { _breathing = !_breathing; changed = true; }
                 if (Pressed(Keys.T)) { _stooped = !_stooped; changed = true; }
+                if (Pressed(Keys.I)) { _inertia = !_inertia; changed = true; }
                 if (Pressed(Keys.F)) _feetIk = !_feetIk;
                 if (Pressed(Keys.G)) _holding = !_holding;
                 if (changed) ApplyToggles();
@@ -330,6 +337,7 @@ namespace AnimationDemo
             yield return "K = Next condition";
             yield return "B = Breathing";
             yield return "T = Stoop";
+            yield return "I = Hard cuts + inertialization";
             yield return "F = Feet plant (step)";
             yield return "G = Grip sword";
             yield return "J = Joint markers (one puppet)";
@@ -346,6 +354,7 @@ namespace AnimationDemo
             yield return $"draw submit {_drawMs:0.00} ms";
             yield return $"draw calls {_drawCalls}";
             yield return "";
+            yield return $"switching: {(_inertia ? "hard cut + inertialization" : "cross-fade")}";
             yield return $"condition: {Conditions[_condition]}";
             yield return "layers (first puppet):";
             foreach (var l in _animators[0].Layers) if (l.Weight > 0.005f) yield return $"  {l.Name,-10} {l.Weight:0.00}";

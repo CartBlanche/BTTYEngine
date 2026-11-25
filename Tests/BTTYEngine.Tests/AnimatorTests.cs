@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using BTTYEngine.Animation;
@@ -676,6 +677,154 @@ namespace BTTYEngine.Tests
             Assert.Throws<ArgumentException>(() => new FabrikChain(rig, "hips", "spine"));
             Assert.Throws<ArgumentException>(() => new FabrikChain(rig, "hips", "neck", "spine"));
             Assert.Throws<ArgumentException>(() => new FabrikChain(rig, "hips", "spine", "tail"));
+        }
+    }
+}
+
+namespace BTTYEngine.Tests
+{
+    public class InertializationAndRetargetTests
+    {
+        static Skeleton Rig()
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json"))) dir = Path.GetDirectoryName(dir);
+            var r = RigDb.LoadFromFiles(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json")); Assert.True(r.Ok);
+            r.Value.TryRig("humanoid", out var s); return s;
+        }
+        static ClipDb Clips(Skeleton rig)
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "clips", "humanoid.clips.json"))) dir = Path.GetDirectoryName(dir);
+            return ClipDb.LoadFromFiles(rig, Path.Combine(dir, "Demos", "Defs", "clips", "humanoid.clips.json")).Value;
+        }
+        static float Angle(Quaternion a, Quaternion b) { var d = Quaternion.Concatenate(Quaternion.Inverse(a), b); return 2f * MathF.Atan2(new Vector3(d.X, d.Y, d.Z).Length(), Math.Abs(d.W)); }
+        static float MaxDiff(Skeleton rig, Pose a, Pose b) { float m = 0; for (int i = 0; i < rig.JointCount; i++) m = Math.Max(m, Angle(a.Rotations[i], b.Rotations[i])); return m; }
+
+        static (Animator anim, AnimLayer walk, AnimLayer idle) Make(Skeleton rig, bool smooth)
+        {
+            var clips = Clips(rig); clips.TryClip("walk", out var w); clips.TryClip("idle", out var i);
+            var a = new Animator(rig) { EnforceLimits = false };
+            if (smooth) a.Smoother = new Inertializer(rig.JointCount) { HalfLife = 0.1f };
+            var walk = a.Add(new AnimLayer("walk", new ClipSource(w), LayerMode.Override, null, true) { BlendSeconds = 0f, DrivesPhase = true });
+            var idle = a.Add(new AnimLayer("idle", new ClipSource(i), LayerMode.Override, null, false) { BlendSeconds = 0f });
+            return (a, walk, idle);
+        }
+
+        [Fact]
+        public void AHardCutWithoutInertializationPops()
+        {
+            var rig = Rig(); var (a, walk, idle) = Make(rig, false);
+            var before = rig.NewPose(); var after = rig.NewPose();
+            for (int i = 0; i < 40; i++) { a.Update(1f / 60f); a.Evaluate(before); }
+            walk.Enabled = false; idle.Enabled = true; a.Update(1f / 60f); a.Evaluate(after);
+            Assert.True(MaxDiff(rig, before, after) > 0.2f);
+        }
+
+        [Fact]
+        public void InertializationKeepsTheFirstFrameContinuousThenConvergesToTheNewAnimation()
+        {
+            var rig = Rig(); var (a, walk, idle) = Make(rig, true); var (raw, rwalk, ridle) = Make(rig, false);
+            var before = rig.NewPose(); var after = rig.NewPose(); var rawPose = rig.NewPose();
+            for (int i = 0; i < 40; i++) { a.Update(1f / 60f); a.Evaluate(before); raw.Update(1f / 60f); raw.Evaluate(rawPose); }
+            a.Cut(); walk.Enabled = false; idle.Enabled = true; rwalk.Enabled = false; ridle.Enabled = true;
+            a.Update(1f / 60f); a.Evaluate(after); raw.Update(1f / 60f); raw.Evaluate(rawPose);
+            float jumpRaw = MaxDiff(rig, before, rawPose), jumpSmooth = MaxDiff(rig, before, after);
+            Assert.True(jumpRaw > 0.2f);
+            Assert.True(jumpSmooth < jumpRaw * 0.35f, $"smooth {jumpSmooth} raw {jumpRaw}");
+            for (int i = 0; i < 90; i++) { a.Update(1f / 60f); a.Evaluate(after); raw.Update(1f / 60f); raw.Evaluate(rawPose); }
+            Assert.True(MaxDiff(rig, after, rawPose) < 0.01f, "after 1.5 s the offset is gone");
+            Assert.False(a.Smoother.IsActive);
+        }
+
+        [Fact]
+        public void WithNoCutTheSmootherChangesNothing()
+        {
+            var rig = Rig(); var (a, _, _) = Make(rig, true); var (b, _, _) = Make(rig, false);
+            var p = rig.NewPose(); var q = rig.NewPose();
+            for (int i = 0; i < 100; i++) { a.Update(1f / 60f); a.Evaluate(p); b.Update(1f / 60f); b.Evaluate(q); Assert.True(MaxDiff(rig, p, q) < 1e-5f); }
+        }
+
+        [Fact]
+        public void TheOffsetNeverGrowsPastItsStartAndTheRunIsRepeatable()
+        {
+            var rig = Rig();
+            List<float> Run()
+            {
+                var (a, walk, idle) = Make(rig, true); var p = rig.NewPose(); var raw = Make(rig, false); var rp = rig.NewPose();
+                var gaps = new List<float>();
+                for (int i = 0; i < 40; i++) { a.Update(1f / 60f); a.Evaluate(p); raw.anim.Update(1f / 60f); raw.anim.Evaluate(rp); }
+                a.Cut(); walk.Enabled = false; idle.Enabled = true; raw.walk.Enabled = false; raw.idle.Enabled = true;
+                for (int i = 0; i < 60; i++) { a.Update(1f / 60f); a.Evaluate(p); raw.anim.Update(1f / 60f); raw.anim.Evaluate(rp); gaps.Add(MaxDiff(rig, p, rp)); }
+                return gaps;
+            }
+            var one = Run(); var two = Run();
+            Assert.Equal(one, two);
+            Assert.True(one.Max() < 1.2f * one[0] + 0.05f);
+            Assert.True(one[^1] < one[0] * 0.2f);
+        }
+
+        [Fact]
+        public void ResetForgetsHistoryAndRootMovementIsSmoothedToo()
+        {
+            var rig = Rig(); var inert = new Inertializer(rig.JointCount) { HalfLife = 0.1f };
+            var p = rig.NewPose(); p.RootTranslation = new Vector3(0, 0.5f, 0); inert.Apply(p);
+            var q = rig.NewPose(); inert.Cut(); inert.Apply(q);
+            Assert.True(q.RootTranslation.Y > 0.4f, "the cut starts from where the root was");
+            for (int i = 0; i < 120; i++) { inert.Advance(1f / 60f); var r = rig.NewPose(); inert.Apply(r); }
+            var z = rig.NewPose(); inert.Apply(z);
+            Assert.True(Math.Abs(z.RootTranslation.Y) < 0.01f);
+            inert.Reset(); var y = rig.NewPose(); inert.Cut(); inert.Apply(y);
+            Assert.False(inert.IsActive);
+        }
+
+        // ---- retargeting ----
+
+        static Skeleton TinyRig(string id, float hipHeight, string spineName = "spine")
+        {
+            string json = "{\"rigs\":[{\"id\":\"" + id + "\",\"parts\":[],\"joints\":[" +
+                "{\"name\":\"hips\",\"parent\":\"\",\"offset\":[0," + hipHeight.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",0]}," +
+                "{\"name\":\"" + spineName + "\",\"parent\":\"hips\",\"offset\":[0,2,0]}," +
+                "{\"name\":\"head\",\"parent\":\"" + spineName + "\",\"offset\":[0,3,0]}]}]}";
+            var r = RigDb.Load(("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)))); Assert.True(r.Ok, string.Join("\n", r.Diagnostics));
+            r.Value.TryRig(id, out var s); return s;
+        }
+
+        [Fact]
+        public void RotationsCarryOverAndTheBodyMovementScalesWithTheRootHeight()
+        {
+            var tall = TinyRig("tall", 12f); var small = TinyRig("small", 6f);
+            var rt = new Retargeter(tall, small);
+            Assert.Equal(0.5f, rt.RootScale, 3);
+            Assert.Equal(2f, rt.StrideSpeedScale, 3);
+            Assert.Equal(3, rt.MappedCount); Assert.Empty(rt.Unmapped);
+            var src = tall.NewPose(); src.Rotations[1] = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.7f); src.RootTranslation = new Vector3(0.2f, 0.4f, 0f);
+            var dst = small.NewPose(); rt.Retarget(src, dst);
+            Assert.Equal(src.Rotations[1], dst.Rotations[1]);
+            Assert.Equal(new Vector3(0.1f, 0.2f, 0f), dst.RootTranslation);
+        }
+
+        [Fact]
+        public void ANameMapHandlesRenamedJointsAndUnmappedJointsAreListed()
+        {
+            var a = TinyRig("a", 10f, "spine"); var b = TinyRig("b", 10f, "torso");
+            var plain = new Retargeter(a, b);
+            Assert.Equal(2, plain.MappedCount); Assert.Equal(new[] { "torso" }, plain.Unmapped);
+            var mapped = new Retargeter(a, b, new Dictionary<string, string> { ["spine"] = "torso" });
+            Assert.Equal(3, mapped.MappedCount); Assert.Empty(mapped.Unmapped);
+            var src = a.NewPose(); src.Rotations[1] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f);
+            var dst = b.NewPose(); mapped.Retarget(src, dst);
+            Assert.Equal(src.Rotations[1], dst.Rotations[1]);
+        }
+
+        [Fact]
+        public void RetargetingTheRealWalkOntoAnotherRigKeepsItsJointsInLimits()
+        {
+            var rig = Rig(); var clips = Clips(rig); clips.TryClip("walk", out var walk);
+            var rt = new Retargeter(rig, rig);
+            Assert.Equal(1f, rt.RootScale, 3);
+            var src = rig.NewPose(); var dst = rig.NewPose();
+            for (float t = 0; t < walk.Duration; t += 0.05f) { walk.Sample(t, src); rt.Retarget(src, dst); Assert.True(rig.WithinLimits(dst, 0.01f)); Assert.True(MaxDiff(rig, src, dst) < 1e-5f); }
         }
     }
 }

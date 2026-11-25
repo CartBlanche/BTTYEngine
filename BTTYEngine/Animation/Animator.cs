@@ -74,6 +74,9 @@ namespace BTTYEngine.Animation
         /// <summary>When true (the default), the final pose is held inside the rig's joint limits, whatever the layers did.</summary>
         public bool EnforceLimits { get; set; } = true;
 
+        /// <summary>Optional: hides hard cuts. Call <see cref="Cut"/> just before an abrupt change and the jump is smoothed away.</summary>
+        public Inertializer Smoother { get; set; }
+
         readonly Pose _scratch;
 
         public Animator(Skeleton skeleton) { Skeleton = skeleton; _scratch = skeleton.NewPose(); }
@@ -81,8 +84,12 @@ namespace BTTYEngine.Animation
         public AnimLayer Add(AnimLayer layer) { Layers.Add(layer); return layer; }
         public AnimLayer Find(string name) => Layers.Find(l => l.Name == name);
 
+        /// <summary>Marks an abrupt change (call it just before switching layers with a zero blend time). No effect without a <see cref="Smoother"/>.</summary>
+        public void Cut() => Smoother?.Cut();
+
         public void Update(float dt)
         {
+            Smoother?.Advance(dt);
             foreach (var l in Layers)
             {
                 l.Advance(dt);
@@ -105,6 +112,7 @@ namespace BTTYEngine.Animation
                 if (l.Mode == LayerMode.Override) PoseOps.Override(result, _scratch, l.Weight, l.Mask);
                 else PoseOps.AddAdditive(result, _scratch, l.Weight, l.Mask);
             }
+            Smoother?.Apply(result);
             if (EnforceLimits) Skeleton.ApplyLimits(result);
         }
     }
