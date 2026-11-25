@@ -1,0 +1,14 @@
+/outputDir:bin/$(Platform)
+/intermediateDir:obj/$(Platform)
+/platform:DesktopGL
+/config:
+/profile:Reach
+/compress:False
+
+#-------------------------------- Content --------------------------------#
+
+#begin VoxelEffect.fx
+/importer:EffectImporter
+/processor:EffectProcessor
+/processorParam:DebugMode=Auto
+/build:../../VoxelShooter/Core/Content/VoxelEffect.fx;VoxelEffect.fx
