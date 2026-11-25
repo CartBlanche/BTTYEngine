@@ -5,6 +5,7 @@
     <Project Path="FireDemo/FireDemo.csproj" />
     <Project Path="FluidsDemo/FluidsDemo.csproj" />
     <Project Path="OsmosisDemo/OsmosisDemo.csproj" />
+    <Project Path="WildfireDemo/WildfireDemo.csproj" />
   </Folder>
   <Project Path="../BTTYEngine/BTTYEngine.csproj" />
 </Solution>

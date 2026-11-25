@@ -221,7 +221,7 @@ Agents will not install packages or change CI without your explicit approval.
 | Done | O3.5 | Reference packages in `Demos/Defs/osmosis/packages.json`; `BTTYSim osmosis lint` and `trace`; `Demos/OsmosisDemo`. |
 | Not started | O3.6 input bridge | `InputManager` takes capabilities as context; and adoption in VoxelShooter (D9: after the demos). |
 
-## 14. Scheduled: the bridging demo (not started)
+## 14. The bridging demo: WildfireDemo (done, see below)
 
 **WildfireDemo, a separate project** (`Demos/WildfireDemo`, added to `Demos.slnx`), built **after Osmosis**, so the demos show how the engine and its systems evolved over time: `FireDemo`, then `ChemistryDemo`, then `FluidsDemo`, then this one joining them. Each demo stays as it was; none is folded into another.
 
@@ -230,3 +230,5 @@ Scope, agreed in outline and to be confirmed when we get there:
 - **Scene:** the river-and-lake terrain with grass, trees, a fence, a straw hut and crates; the spring and channel from the Fluids demo; the rain cloud, petrol, meteor, wind and dig tools; fire visuals and tints from the Chemistry demo.
 - **Success:** a grass fire burns up to the river and stops, rain or a dug channel can put it out, steam shows where fire meets water, and the scene resets with Space.
 - The owner asked for the coupling to wait until it makes sense in the plan; this is that point (after Osmosis). Shared pieces (rain cloud, voxel tint layer) go into `BTTYDemoHost` as reusable classes rather than copying code.
+
+**Done (2026-11-25).** Engine: `IFluidSource` (in `Sim/`, implemented by `FluidSim`); `ChemistrySim.Fluid`, `WaterElement`, `WaterContactLevel`, `EvaporationPerStep` and a `Steam` event. A burning cell next to enough water goes out instead of spreading, is left wet, and boils a little water away; a cell beside water is much harder to ignite; a voxel that is dug away takes its fire with it. With no fluid attached nothing changes, and a test proves the random stream is untouched when no water is near. 9 bridge tests (271 in the suite). Host: reusable `RainCloud` and `VoxelTint`. Demo: `Demos/WildfireDemo`, with crates that burn and also float and drift. A scripted run (`--auto`) burned the western grove and field, stopped at the lake, put out 29 fires at the water, raised steam, and gave the identical state hash on two runs (`1c9a62cf2ec8b1e3` for `--auto --frames 1500`). Not yet checked by a human at 60 fps with the mouse.

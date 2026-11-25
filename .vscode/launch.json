@@ -37,6 +37,16 @@
             "console": "internalConsole"
         },
         {
+            "name": "Demo: Wildfire (fire, water and bodies together)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "Build Wildfire Demo",
+            "program": "${workspaceFolder}/Demos/WildfireDemo/bin/Debug/net10.0/WildfireDemo",
+            "args": ["--seed", "1"],
+            "cwd": "${workspaceFolder}/Demos/WildfireDemo/bin/Debug/net10.0",
+            "console": "internalConsole"
+        },
+        {
             "name": "Demo: Osmosis (capabilities from the world)",
             "type": "coreclr",
             "request": "launch",
