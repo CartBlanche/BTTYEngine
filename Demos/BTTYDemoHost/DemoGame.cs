@@ -82,6 +82,9 @@ namespace BTTYDemoHost
 
         /// <summary>Show every counter, gauge and recent event in the overlay (Tab toggles).</summary>
         protected bool ShowTelemetry;
+
+        /// <summary>H hides the whole HUD (status and controls) for clean video capture.</summary>
+        protected bool HudVisible = true;
         KeyboardState _prevKeys;
 
         /// <summary>Build the world, register ISimSystems on the clock and set the camera target.</summary>
@@ -89,6 +92,9 @@ namespace BTTYDemoHost
         protected virtual void UpdateDemo(GameTime gameTime) { }
         protected virtual void DrawDemo(GameTime gameTime) { }
         protected virtual IEnumerable<string> OverlayLines() { yield break; }
+
+        /// <summary>Demo-specific keyboard help, one "KEY = Action" per line. Common keys are added by the host.</summary>
+        protected virtual IEnumerable<string> ControlLines() { yield break; }
         protected virtual ulong StateHash() => 0;
 
         protected override void LoadContent()
@@ -119,6 +125,7 @@ namespace BTTYDemoHost
             var k = Keyboard.GetState();
             if (k.IsKeyDown(Keys.Escape)) Exit();
             if (k.IsKeyDown(Keys.Tab) && !_prevKeys.IsKeyDown(Keys.Tab)) ShowTelemetry = !ShowTelemetry;
+            if (k.IsKeyDown(Keys.H) && !_prevKeys.IsKeyDown(Keys.H)) HudVisible = !HudVisible;
             _prevKeys = k;
 
             // A fixed frame time under --frames keeps runs reproducible.
@@ -197,9 +204,15 @@ namespace BTTYDemoHost
             VoxelFx.SetFullbright();
             Particles.Draw();
 
-            _sprites.Begin();
-            _overlay.Draw(_sprites, OverlayLines(), ShowTelemetry ? Telemetry : null);
-            _sprites.End();
+            if (HudVisible)
+            {
+                _sprites.Begin();
+                _overlay.Draw(_sprites, OverlayLines(), ShowTelemetry ? Telemetry : null);
+                var controls = new List<string>(ControlLines());
+                controls.AddRange(new[] { "ARROWS = Orbit", "W / S = Zoom", "Q / E = Height", "TAB = Details", "H = Hide HUD", "ESC = Quit" });
+                _overlay.DrawPanel(_sprites, controls, GraphicsDevice.Viewport.Width);
+                _sprites.End();
+            }
         }
 
         /// <summary>Add point lights for this frame (fire, etc).</summary>

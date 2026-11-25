@@ -55,6 +55,7 @@ namespace ChemistryDemo
         bool _autoDemo;
         int _autoFrame;
         int _resetAt = -1;
+        bool _ready = true;   // waiting for Space; the simulation has not started
         bool _autoPetrol;
 
         // Rain cloud: follows the mouse and drops water or petrol onto the first voxel below each drop.
@@ -129,7 +130,8 @@ namespace ChemistryDemo
             Clock.Add(new FireVisualSystem(this));
 
             // Interactive runs wait for Space so nothing is missed; scripted runs (--auto, --frames) start immediately.
-            Paused = !_autoDemo && !IsScripted;
+            _ready = !_autoDemo && !IsScripted;
+            Paused = _ready;
             Camera.Target = new Vector3(8f, 2f, 8f);
             Camera.Distance = 38f;
             Camera.Yaw = 0.8f; Camera.Pitch = 0.75f;
@@ -322,8 +324,9 @@ namespace ChemistryDemo
             if (Pressed(Keys.OemPlus)) { _sim.SpreadRate = Math.Min(8f, _sim.SpreadRate * 1.25f); Telemetry.Event("spread", _sim.SpreadRate.ToString("0.00")); }
             if (!Paused) UpdateRain((float)gameTime.ElapsedGameTime.TotalSeconds, raining);
             if (Pressed(Keys.V)) { _wind = (_wind + 1) % Winds.Length; ApplyWind(); }
-            if (Pressed(Keys.P) || Pressed(Keys.Space)) Paused = !Paused;
-            if (Pressed(Keys.R)) ResetScene();
+            // Space: Ready -> Running, then Running -> back to the initial state, ready again. P pauses a running sim.
+            if (Pressed(Keys.Space)) { if (_ready) { _ready = false; Paused = false; Telemetry.Event("start"); } else ResetScene(); }
+            if (Pressed(Keys.P) && !_ready) Paused = !Paused;
             _prevKeys = k; _prevMouse = m;
 
             // Visuals follow the simulation; they never feed back into it.
@@ -348,7 +351,7 @@ namespace ChemistryDemo
             BuildScene();
             World.UpdateWorldMeshes();
             _wind = 0; ApplyWind();
-            Paused = true;
+            _ready = true; Paused = true;
             Telemetry.Event("reset", "scene rebuilt");
         }
 
@@ -389,13 +392,25 @@ namespace ChemistryDemo
             return h.Value;
         }
 
+        protected override IEnumerable<string> ControlLines()
+        {
+            yield return "SPACE = Start / Reset";
+            yield return "LMB = Ignite";
+            yield return "RMB (hold) = Rain";
+            yield return "1 = Water";
+            yield return "2 = Petrol";
+            yield return "- / + = Spread rate";
+            yield return "V = Wind";
+            yield return "P = Pause";
+        }
+
         protected override IEnumerable<string> OverlayLines()
         {
-            yield return "BURN AND DOUSE  seed " + Seed + (Paused ? "  PAUSED: PRESS SPACE TO START" : "");
-            yield return "LMB ignite  RMB rain  1 water 2 petrol  - + spread  V wind  R reset  SPACE start  TAB details  ARROWS orbit  W S zoom";
-            yield return $"tool {ToolNames[_tool]}  spread x{_sim.SpreadRate:0.00}  wind {Winds[_wind].name}  burning {_sim.BurningCount}  wet {_sim.WetCount}  lights {_lights}";
-            yield return $"ignitions {_sim.TotalIgnitions}  burnouts {_sim.TotalBurnouts}  extinguished {_sim.TotalExtinguished}";
-            yield return $"fire emitters {_adapter.ActiveEmitters}  mesh rebuilds pending {World.PendingRebuilds}  done {World.TotalRebuilds}  TAB details";
+            string state = _ready ? "READY: PRESS SPACE" : Paused ? "PAUSED" : "RUNNING";
+            yield return $"BURN AND DOUSE  seed {Seed}  {state}";
+            yield return $"tool {ToolNames[_tool]}  spread x{_sim.SpreadRate:0.00}  wind {Winds[_wind].name}  lights {_lights}";
+            yield return $"burning {_sim.BurningCount}  wet {_sim.WetCount}  ignitions {_sim.TotalIgnitions}  burnouts {_sim.TotalBurnouts}  out {_sim.TotalExtinguished}";
+            yield return $"emitters {_adapter.ActiveEmitters}  rebuilds pending {World.PendingRebuilds}";
         }
     }
 }

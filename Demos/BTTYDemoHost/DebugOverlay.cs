@@ -43,6 +43,19 @@ namespace BTTYDemoHost
             foreach (var l in all) { DrawText(sb, l, 8, y, Color.White); y += lineH; }
         }
 
+        /// <summary>Draws a right-aligned panel, one line each, for keyboard help ("KEY = Action").</summary>
+        public void DrawPanel(SpriteBatch sb, IEnumerable<string> lines, int viewportWidth)
+        {
+            if (!Visible) return;
+            var all = new List<string>(lines);
+            int lineH = 9 * Scale, maxChars = 0;
+            foreach (var l in all) maxChars = System.Math.Max(maxChars, l.Length);
+            int w = maxChars * 6 * Scale + 16, x = viewportWidth - w - 4;
+            sb.Draw(_pixel, new Rectangle(x, 4, w, all.Count * lineH + 8), Color.Black * 0.6f);
+            int y = 8;
+            foreach (var l in all) { DrawText(sb, l, x + 8, y, Color.White); y += lineH; }
+        }
+
         public void DrawText(SpriteBatch sb, string text, int x, int y, Color color)
         {
             foreach (char ch in text)

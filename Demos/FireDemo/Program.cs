@@ -83,10 +83,15 @@ namespace FireDemo
             return h.Value;
         }
 
+        protected override IEnumerable<string> ControlLines()
+        {
+            yield return "SPACE = Impact fire";
+            yield return "R = Reset";
+        }
+
         protected override IEnumerable<string> OverlayLines()
         {
             yield return "FIRE DEMO  seed " + Seed;
-            yield return "SPACE impact fire   R reset   ARROWS orbit   W S zoom   ESC quit";
             yield return $"tick {Clock.Tick}  emitters {_fire.Emitters.Count}  pooled {_fire.PooledEmitters}";
         }
     }
