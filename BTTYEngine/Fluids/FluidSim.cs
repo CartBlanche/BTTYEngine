@@ -73,6 +73,12 @@ namespace BTTYEngine.Fluids
             x = (int)(k & 0x1FFFFF); z = (int)((k >> 21) & 0x1FFFFF); y = (int)((k >> 42) & 0x1FFFFF);
         }
 
+        /// <summary>True for any active voxel and for cells outside the world (water treats both as walls).</summary>
+        public bool IsSolid(int x, int y, int z) => Solid(x, y, z);
+
+        /// <summary>Increases whenever any cell's level changes. Renderers use it to know when to rebuild.</summary>
+        public long Version { get; private set; }
+
         bool Solid(int x, int y, int z)
         {
             if (x < 0 || y < 0 || z < 0 || x >= _world.X_SIZE || y >= _world.Y_SIZE || z >= _world.Z_SIZE) return true;
@@ -93,6 +99,7 @@ namespace BTTYEngine.Fluids
             _levels.TryGetValue(key, out int old);
             if (level == old) return;
             Volume += level - old;
+            Version++;
             if (level <= 0) _levels.Remove(key); else _levels[key] = level;
             Wake(key);
         }
