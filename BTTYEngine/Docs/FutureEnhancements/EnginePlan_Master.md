@@ -70,8 +70,8 @@ L2.1 profile schema (S), L2.2 spatial hash and SoA store (M), L2.3 PBF/XPBD solv
 **Phase 3 Osmosis (6 items)**
 O3.1 contracts and package schema (M), O3.2 runtime with hysteresis and linger (M), O3.3 deterministic resolver with permutation-invariance tests (M), O3.4 winner/loser telemetry (S), O3.5 reference packages (pistol, stairs) and demo (M), O3.6 `InputManager` bridge (S-M). First fix the spec gaps listed in section 8.
 
-**Phase 4 Animation (8 items)**
-A4.0 rig spike with pivots (S-M, go/no-go gate), A4.1 rig, pose, clip (M), A4.2 layers, masks, additive modifiers (M), A4.3 baked model format v1 plus VoxSplit, see the authoring roadmap below (M), A4.4 two-bone IK, FABRIK, foot plant, grip sockets (L), A4.5 inertialization and proportional retargeting (M), A4.6 Osmosis bridge (M), A4.7 ragdoll blend (L, optional).
+**Phase 4 Animation (9 items)**
+A4.0 rig spike with pivots (S-M, go/no-go gate), A4.1 rig, pose, clip (M), A4.2 layers, masks, additive modifiers (M), A4.3 baked model format v1 plus VoxSplit, see the authoring roadmap below (M), A4.4 two-bone IK, FABRIK, foot plant, grip sockets (L), A4.5 inertialization and proportional retargeting (M), A4.6 Osmosis bridge (M), A4.7 ragdoll blend (L, optional), A4.8 damage and dismemberment (L, see below).
 
 **Cross-cutting: lighting (backlog, not scheduled)**
 Today's `VoxelEffect.fx` is direct lighting only: one directional Lambert sun, a flat ambient colour, up to 8 unoccluded point lights, and AO baked into vertex colours per chunk from adjacent voxels (`Chunk.CalcAO`). There are no shadows, no bounce light and no point-light occlusion (a fire lights through walls). Verified by reading the shader. The default sun has a negative Y, so top faces light only if a demo sets a positive Y component. Options, in rising cost:
@@ -272,4 +272,19 @@ Scope, agreed in outline and to be confirmed when we get there:
 **References:** WebGL pull request https://github.com/MonoGame/MonoGame/pull/9559 and the running 3D example https://monogame.itch.io/3d-platform-starter (neither read in this session).
 
 **A4.4 finished.** `TwoBoneIk.Solve` now holds both solved joints inside their limits by default (`respectLimits`), so a pole behind the body can no longer bend a knee backwards; the foot may then fall slightly short, which is the intended trade. `TwoBoneIk.DropNeeded` gives how far the body must lower for the foot to reach a target (zero within reach; legs are kept a hair short of fully straight), and the demo's foot planting applies the deepest drop to the root translation before solving both legs. `FabrikChain` (three or more parented joints, for spine, tail or tentacle) keeps bone lengths, pins the base, straightens towards an out-of-reach target, turns each bone from its old direction to its new one so twist is kept, and holds joints in their limits (`RespectLimits`). Found while testing: FABRIK on a chain whose target is much closer than its length folds the chain back on itself (valid, but a near-180 degree turn that overshot by 0.6 units in a quick test), so it is for targets the chain can mostly stretch towards, not for tucking a spine in. 5 tests (358 in the suite). Not wired into the demo: FABRIK has no visible use on the humanoid yet.
+
+## A4.8 Damage and dismemberment (added at owner request, after A4.7)
+
+**Today:** nothing supports breakage. Joint limits are hard clamps (a limb pushed past its range stops), nothing tracks force, strain or damage, and a part cannot detach. What helps already: bone masks, data-driven poses, and layers whose weights ease in and out.
+
+**Scope**
+- **Per-instance joint state:** `Intact`, `Broken` (floppy: widened limits, a relaxed or drag contribution instead of the clip) and `Severed` (the part and everything below it is hidden by the batcher). Kept on the animator or instance, never in the shared rig data. States and their effects are defined in JSON.
+- **Triggers:** an explicit gameplay call (damage, an explosion) and an optional strain model with a threshold per joint measured against its limit and an applied force.
+- **Severing spawns a loose part:** a voxel chunk with its own physics body. Needs the BEPU adapter, which is not built yet (see the Fluids follow-ups), so a first version can drop the part as a simple falling visual.
+- **Locomotion replacement for a lost or broken leg:** the walk clip assumes two working legs. A missing leg needs a replacement layer (drag, hop or crawl), supplied as clips or presets so a one-legged zombie is data, not code. This is more than a mask: the replacement has its own phase.
+- **IK:** skip severed limbs, and let a Broken leg relax its limits instead of planting. Hand grips on a severed arm drop the held item.
+- **Blending stays valid:** the blend system does not care which joints are active. Inertialization (A4.5) is the right tool to smooth the moment a limb breaks mid-stride, so build A4.5 first.
+- **Osmosis link:** a limb-damage condition can be a character flag, so a damaged zombie gains or loses capabilities through the existing package system (pairs with A4.6).
+
+**Order:** after A4.5 (smooth transitions) and ideally after A4.7 (ragdoll shares the physics-body work). Estimate L.
 
