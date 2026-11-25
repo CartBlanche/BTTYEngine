@@ -1,0 +1,257 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using BTTYEngine.Diagnostics;
+
+namespace BTTYEngine.Defs
+{
+    public sealed class MaterialDef
+    {
+        public byte Id { get; init; }
+        public string Name { get; init; }
+        public ulong Tags { get; init; }
+        public float Flammability { get; init; }
+        public int BurnTicks { get; init; }
+        /// <summary>0 when nothing is left behind.</summary>
+        public byte BurnsInto { get; init; }
+    }
+
+    public sealed class ElementDef
+    {
+        public byte Id { get; init; }
+        public string Name { get; init; }
+        public ulong Tags { get; init; }
+    }
+
+    public sealed class RuleDef
+    {
+        public string Name { get; init; }
+        public byte SourceElement { get; init; }
+        /// <summary>Exactly one of TargetMaterial / TargetElement is non-zero.</summary>
+        public byte TargetMaterial { get; init; }
+        public byte TargetElement { get; init; }
+        public string Effect { get; init; }
+        public float Chance { get; init; }
+    }
+
+    /// <summary>
+    /// Immutable, validated definitions. String ids map to stable byte ids (ordinal sort, 0 = none), so ids do not
+    /// depend on file order or on how many files were merged. Tags are a ulong bitset (bit order = ordinal tag order).
+    /// </summary>
+    public sealed class DefinitionDb
+    {
+        public const int MaxIds = 255;
+        public const int MaxTags = 64;
+
+        public static readonly DefinitionDb Empty = new DefinitionDb(new MaterialDef[0], new ElementDef[0], new RuleDef[0], new string[0]);
+
+        readonly MaterialDef[] _materials;   // index = id - 1
+        readonly ElementDef[] _elements;
+        readonly string[] _tags;
+        readonly Dictionary<string, MaterialDef> _materialByName;
+        readonly Dictionary<string, ElementDef> _elementByName;
+
+        public IReadOnlyList<MaterialDef> Materials => _materials;
+        public IReadOnlyList<ElementDef> Elements => _elements;
+        public IReadOnlyList<RuleDef> Rules { get; }
+        public IReadOnlyList<string> Tags => _tags;
+
+        DefinitionDb(MaterialDef[] m, ElementDef[] e, RuleDef[] r, string[] tags)
+        {
+            _materials = m; _elements = e; Rules = r; _tags = tags;
+            _materialByName = m.ToDictionary(x => x.Name, StringComparer.Ordinal);
+            _elementByName = e.ToDictionary(x => x.Name, StringComparer.Ordinal);
+        }
+
+        public MaterialDef Material(byte id) => id == 0 || id > _materials.Length ? null : _materials[id - 1];
+        public ElementDef Element(byte id) => id == 0 || id > _elements.Length ? null : _elements[id - 1];
+        public bool TryMaterial(string name, out MaterialDef def) => _materialByName.TryGetValue(name ?? "", out def);
+        public bool TryElement(string name, out ElementDef def) => _elementByName.TryGetValue(name ?? "", out def);
+
+        public ulong TagMask(params string[] names)
+        {
+            ulong mask = 0;
+            foreach (var n in names)
+            {
+                int i = Array.BinarySearch(_tags, n, StringComparer.Ordinal);
+                if (i < 0) throw new ArgumentException($"Unknown tag '{n}'");
+                mask |= 1UL << i;
+            }
+            return mask;
+        }
+
+        /// <summary>Loads and merges definition streams. Never throws for bad data; check <see cref="LoadResult{T}.Ok"/>.</summary>
+        public static LoadResult<DefinitionDb> Load(params (string name, Stream stream)[] sources)
+        {
+            var diags = new List<Diagnostic>();
+            var elements = new List<(ElementEntry e, string src)>();
+            var materials = new List<(MaterialEntry m, string src)>();
+            var rules = new List<(RuleEntry r, string src)>();
+
+            foreach (var (name, stream) in sources)
+            {
+                DefinitionFile file;
+                try
+                {
+                    file = JsonSerializer.Deserialize(stream, DefinitionJsonContext.Default.DefinitionFile);
+                }
+                catch (JsonException ex)
+                {
+                    diags.Add(new Diagnostic(Severity.Error, "DEF001", "Invalid JSON: " + ex.Message, $"{name} line {ex.LineNumber + 1}"));
+                    continue;
+                }
+                if (file == null)
+                {
+                    diags.Add(new Diagnostic(Severity.Error, "DEF001", "File is empty or null.", name));
+                    continue;
+                }
+                if (file.Elements != null) elements.AddRange(file.Elements.Select(x => (x, name)));
+                if (file.Materials != null) materials.AddRange(file.Materials.Select(x => (x, name)));
+                if (file.Rules != null) rules.AddRange(file.Rules.Select(x => (x, name)));
+            }
+
+            // Identity checks.
+            var elementIds = CheckIds(elements.Select(x => (x.e?.Id, x.src)), "element", diags);
+            var materialIds = CheckIds(materials.Select(x => (x.m?.Id, x.src)), "material", diags);
+            foreach (var clash in elementIds.Intersect(materialIds, StringComparer.Ordinal))
+                diags.Add(new Diagnostic(Severity.Error, "DEF004", $"'{clash}' is defined as both an element and a material."));
+
+            if (elementIds.Count > MaxIds) diags.Add(new Diagnostic(Severity.Error, "DEF005", $"More than {MaxIds} elements."));
+            if (materialIds.Count > MaxIds) diags.Add(new Diagnostic(Severity.Error, "DEF005", $"More than {MaxIds} materials."));
+
+            // Tags.
+            var tagSet = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var t in elements.SelectMany(x => x.e?.Tags ?? new List<string>())) if (!string.IsNullOrWhiteSpace(t)) tagSet.Add(t);
+            foreach (var t in materials.SelectMany(x => x.m?.Tags ?? new List<string>())) if (!string.IsNullOrWhiteSpace(t)) tagSet.Add(t);
+            if (tagSet.Count > MaxTags) diags.Add(new Diagnostic(Severity.Error, "DEF006", $"{tagSet.Count} distinct tags, the limit is {MaxTags}."));
+            var tags = tagSet.ToArray();
+            ulong Mask(List<string> list)
+            {
+                ulong m = 0;
+                if (list == null) return m;
+                foreach (var t in list)
+                {
+                    int i = Array.BinarySearch(tags, t, StringComparer.Ordinal);
+                    if (i >= 0 && i < MaxTags) m |= 1UL << i;
+                }
+                return m;
+            }
+
+            // Ordinal id assignment (first definition wins for duplicates; the duplicate is already an error).
+            var elementNames = elementIds.OrderBy(x => x, StringComparer.Ordinal).ToList();
+            var materialNames = materialIds.OrderBy(x => x, StringComparer.Ordinal).ToList();
+            byte ElementId(string n) { int i = elementNames.IndexOf(n); return i < 0 || i >= MaxIds ? (byte)0 : (byte)(i + 1); }
+            byte MaterialId(string n) { int i = materialNames.IndexOf(n); return i < 0 || i >= MaxIds ? (byte)0 : (byte)(i + 1); }
+
+            var elementDefs = new List<ElementDef>();
+            foreach (var name in elementNames.Take(MaxIds))
+            {
+                var e = elements.First(x => x.e?.Id == name).e;
+                elementDefs.Add(new ElementDef { Id = ElementId(name), Name = name, Tags = Mask(e.Tags) });
+            }
+
+            var materialDefs = new List<MaterialDef>();
+            foreach (var name in materialNames.Take(MaxIds))
+            {
+                var (m, src) = materials.First(x => x.m?.Id == name);
+                string where = $"{src}: material '{name}'";
+                if (m.Flammability < 0f || m.Flammability > 1f || float.IsNaN(m.Flammability))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF010", "flammability must be within 0..1.", where));
+                if (m.BurnTicks < 0)
+                    diags.Add(new Diagnostic(Severity.Error, "DEF011", "burnTicks must be 0 or more.", where));
+                if (m.Flammability > 0f && m.BurnTicks == 0)
+                    diags.Add(new Diagnostic(Severity.Warning, "DEF012", "Flammable material with burnTicks 0 burns out instantly.", where));
+                byte into = 0;
+                if (!string.IsNullOrEmpty(m.BurnsInto))
+                {
+                    if (!materialIds.Contains(m.BurnsInto))
+                        diags.Add(new Diagnostic(Severity.Error, "DEF013", $"burnsInto '{m.BurnsInto}' is not a material.", where));
+                    else into = MaterialId(m.BurnsInto);
+                }
+                materialDefs.Add(new MaterialDef
+                {
+                    Id = MaterialId(name), Name = name, Tags = Mask(m.Tags),
+                    Flammability = m.Flammability, BurnTicks = m.BurnTicks, BurnsInto = into
+                });
+            }
+
+            // Rules.
+            var ruleDefs = new List<RuleDef>();
+            var ruleNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (r, src) in rules)
+            {
+                string label = string.IsNullOrEmpty(r?.Id) ? "(unnamed)" : r.Id;
+                string where = $"{src}: rule '{label}'";
+                if (r == null || string.IsNullOrWhiteSpace(r.Id))
+                {
+                    diags.Add(new Diagnostic(Severity.Error, "DEF020", "Rule needs an id.", src));
+                    continue;
+                }
+                if (!ruleNames.Add(r.Id))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF021", "Duplicate rule id.", where));
+                if (string.IsNullOrWhiteSpace(r.Effect))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF022", "Rule needs an effect.", where));
+                if (r.Chance < 0f || r.Chance > 1f || float.IsNaN(r.Chance))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF023", "chance must be within 0..1.", where));
+
+                bool srcIsElement = r.Source != null && elementIds.Contains(r.Source);
+                if (!srcIsElement)
+                {
+                    if (r.Source != null && materialIds.Contains(r.Source))
+                        diags.Add(new Diagnostic(Severity.Error, "RULE3",
+                            $"'{r.Source}' is a material. Materials cannot change other materials; only elements act.", where));
+                    else
+                        diags.Add(new Diagnostic(Severity.Error, "DEF024", $"Unknown source '{r.Source}'.", where));
+                    continue;
+                }
+
+                byte tm = 0, te = 0;
+                if (r.Target != null && materialIds.Contains(r.Target)) tm = MaterialId(r.Target);
+                else if (r.Target != null && elementIds.Contains(r.Target)) te = ElementId(r.Target);
+                else { diags.Add(new Diagnostic(Severity.Error, "DEF025", $"Unknown target '{r.Target}'.", where)); continue; }
+
+                ruleDefs.Add(new RuleDef
+                {
+                    Name = r.Id, SourceElement = ElementId(r.Source), TargetMaterial = tm, TargetElement = te,
+                    Effect = r.Effect, Chance = r.Chance
+                });
+            }
+
+            bool failed = diags.Any(d => d.Severity == Severity.Error);
+            var db = failed ? null : new DefinitionDb(materialDefs.ToArray(), elementDefs.ToArray(), ruleDefs.ToArray(), tags);
+            return new LoadResult<DefinitionDb>(db, diags);
+        }
+
+        public static LoadResult<DefinitionDb> LoadFromFiles(params string[] paths)
+        {
+            var streams = new List<(string, Stream)>();
+            var diags = new List<Diagnostic>();
+            try
+            {
+                foreach (var p in paths)
+                {
+                    try { streams.Add((p, File.OpenRead(p))); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    { diags.Add(new Diagnostic(Severity.Error, "DEF000", ex.Message, p)); }
+                }
+                var result = Load(streams.ToArray());
+                diags.AddRange(result.Diagnostics);
+                return new LoadResult<DefinitionDb>(diags.Any(d => d.Severity == Severity.Error) ? null : result.Value, diags);
+            }
+            finally { foreach (var (_, s) in streams) s.Dispose(); }
+        }
+
+        static HashSet<string> CheckIds(IEnumerable<(string id, string src)> ids, string kind, List<Diagnostic> diags)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (id, src) in ids)
+            {
+                if (string.IsNullOrWhiteSpace(id)) { diags.Add(new Diagnostic(Severity.Error, "DEF002", $"A {kind} has no id.", src)); continue; }
+                if (!seen.Add(id)) diags.Add(new Diagnostic(Severity.Error, "DEF003", $"Duplicate {kind} id '{id}'.", src));
+            }
+            return seen;
+        }
+    }
+}
