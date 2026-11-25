@@ -24,8 +24,8 @@ namespace BTTYEngine.Animation
     /// <summary>Cold or fear: fast, small tremors in the torso, shoulders, neck and arms, each joint out of step with the others.</summary>
     public sealed class ShiverModifier : ProceduralModifier
     {
-        public float Hertz { get; set; } = 13f;
-        public float Amplitude { get; set; } = 0.05f;      // radians at full weight
+        public float Hertz { get; set; } = 5f;
+        public float Amplitude { get; set; } = 0.02f;      // radians at full weight
         public ShiverModifier(Skeleton rig) : base(rig) { }
         public override void Evaluate(float time, float phase, Pose pose)
         {
