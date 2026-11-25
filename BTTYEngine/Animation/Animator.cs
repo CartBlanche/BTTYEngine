@@ -71,6 +71,8 @@ namespace BTTYEngine.Animation
         /// <summary>Locomotion phase 0 to 1, taken from the layer that drives it (or 0).</summary>
         public float Phase { get; private set; }
         public float PhaseOffset { get; set; }
+        /// <summary>When true (the default), the final pose is held inside the rig's joint limits, whatever the layers did.</summary>
+        public bool EnforceLimits { get; set; } = true;
 
         readonly Pose _scratch;
 
@@ -103,6 +105,7 @@ namespace BTTYEngine.Animation
                 if (l.Mode == LayerMode.Override) PoseOps.Override(result, _scratch, l.Weight, l.Mask);
                 else PoseOps.AddAdditive(result, _scratch, l.Weight, l.Mask);
             }
+            if (EnforceLimits) Skeleton.ApplyLimits(result);
         }
     }
 }

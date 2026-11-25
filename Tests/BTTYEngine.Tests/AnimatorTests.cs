@@ -384,3 +384,133 @@ namespace BTTYEngine.Tests
         }
     }
 }
+
+namespace BTTYEngine.Tests
+{
+    public class JointLimitTests
+    {
+        static string Find(string rel)
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", rel))) dir = Path.GetDirectoryName(dir);
+            Assert.NotNull(dir);
+            return Path.Combine(dir, "Demos", "Defs", rel);
+        }
+        static Skeleton Rig() { var r = RigDb.LoadFromFiles(Find("rigs/humanoid.json")); Assert.True(r.Ok, string.Join("\n", r.Diagnostics)); r.Value.TryRig("humanoid", out var s); return s; }
+        static float Deg(float r) => MathHelper.ToDegrees(r);
+
+        [Fact]
+        public void EulerRoundTripsAcrossTheWholeRangeOfXAndZ()
+        {
+            var rng = new SimRng(5);
+            for (int i = 0; i < 2000; i++)
+            {
+                float x = rng.NextFloat(-3.1f, 3.1f), y = rng.NextFloat(-1.4f, 1.4f), z = rng.NextFloat(-3.1f, 3.1f);
+                var q = Euler.XyzToQuaternion(x, y, z);
+                Euler.XyzFromQuaternion(q, out float rx, out float ry, out float rz);
+                Assert.True(Math.Abs(Quaternion.Dot(q, Euler.XyzToQuaternion(rx, ry, rz))) > 0.99999f, $"{x} {y} {z}");
+                Assert.Equal(x, rx, 3); Assert.Equal(y, ry, 3); Assert.Equal(z, rz, 3);
+            }
+        }
+
+        [Fact]
+        public void LimitsLoadAndAreValidated()
+        {
+            var rig = Rig();
+            var knee = rig.Joints[rig.IndexOf("kneeL")].Limits;
+            Assert.NotNull(knee);
+            Assert.Equal(0f, knee.Min.X); Assert.Equal(MathHelper.ToRadians(150f), knee.Max.X, 4);
+            Assert.Null(rig.Joints[rig.IndexOf("hips")].Limits);          // the root turns freely
+
+            RigDb.Load(("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes("{}"))));
+            LoadResult<RigDb> Bad(string limits) => RigDb.Load(("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+                "{\"rigs\":[{\"id\":\"r\",\"parts\":[],\"joints\":[{\"name\":\"a\",\"parent\":\"\",\"offset\":[0,0,0],\"limits\":" + limits + "}]}]}"))));
+            Assert.Contains(Bad("{\"x\":[10,5]}").Diagnostics, d => d.Code == "ANM031");
+            Assert.Contains(Bad("{\"x\":[0]}").Diagnostics, d => d.Code == "ANM031");
+            Assert.Contains(Bad("{\"z\":[-200,0]}").Diagnostics, d => d.Code == "ANM031");
+            Assert.Contains(Bad("{\"y\":[-120,0]}").Diagnostics, d => d.Code == "ANM032");
+            Assert.True(Bad("{\"x\":[-150,150],\"z\":[-170,170],\"y\":[-90,90]}").Ok);
+        }
+
+        [Fact]
+        public void AKneeCannotBendBackwardsOrPastItsRange()
+        {
+            var rig = Rig(); var pose = rig.NewPose(); int knee = rig.IndexOf("kneeL");
+            pose.Rotations[knee] = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathHelper.ToRadians(-40f));     // hyperextended
+            Assert.False(rig.WithinLimits(pose));
+            rig.ApplyLimits(pose);
+            Euler.XyzFromQuaternion(pose.Rotations[knee], out float x, out _, out _);
+            Assert.Equal(0f, Deg(x), 2);
+            pose.Rotations[knee] = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathHelper.ToRadians(170f));      // folded too far
+            rig.ApplyLimits(pose);
+            Euler.XyzFromQuaternion(pose.Rotations[knee], out x, out _, out _);
+            Assert.Equal(150f, Deg(x), 2);
+            Assert.True(rig.WithinLimits(pose));
+        }
+
+        [Fact]
+        public void PosesInsideTheLimitsAreReturnedUntouchedAndClampingIsIdempotent()
+        {
+            var rig = Rig(); var rng = new SimRng(9);
+            for (int trial = 0; trial < 300; trial++)
+            {
+                var pose = rig.NewPose();
+                for (int i = 0; i < rig.JointCount; i++)
+                    pose.Rotations[i] = Quaternion.CreateFromYawPitchRoll(rng.NextFloat(-1f, 1f), rng.NextFloat(-1.5f, 1.5f), rng.NextFloat(-1f, 1f));
+                var once = rig.NewPose(); once.CopyFrom(pose); rig.ApplyLimits(once);
+                Assert.True(rig.WithinLimits(once));
+                var twice = rig.NewPose(); twice.CopyFrom(once); rig.ApplyLimits(twice);
+                for (int i = 0; i < rig.JointCount; i++) Assert.True(Math.Abs(Quaternion.Dot(once.Rotations[i], twice.Rotations[i])) > 0.99999f);
+                // a pose that was already inside comes back bit for bit
+                var inside = rig.NewPose(); inside.CopyFrom(once);
+                var again = rig.NewPose(); again.CopyFrom(once); rig.ApplyLimits(again);
+                for (int i = 0; i < rig.JointCount; i++) Assert.Equal(once.Rotations[i], again.Rotations[i]);
+            }
+        }
+
+        [Fact]
+        public void EveryShippedMotionStaysInsideTheLimitsAndIsNotShavedByThem()
+        {
+            var rig = Rig();
+            var clips = ClipDb.LoadFromFiles(rig, Find("clips/humanoid.clips.json")).Value;
+            var mods = ModifierDb.LoadFromFiles(rig, Find("clips/humanoid.modifiers.json")).Value;
+            var raw = rig.NewPose();
+            foreach (var id in new[] { "walk", "idle", "wave", "hunch" })
+            {
+                clips.TryClip(id, out var clip);
+                for (float t = 0; t < clip.Duration * 2; t += 0.02f)
+                {
+                    clip.Sample(t, raw);
+                    Assert.True(rig.WithinLimits(raw), $"clip {id} at {t:0.00}s leaves the limits");
+                }
+            }
+            foreach (var id in new[] { "shiver", "drunk", "zombie", "palsy" })
+            {
+                var m = mods.Create(rig, id);
+                var anim = new Animator(rig) { EnforceLimits = false };
+                clips.TryClip("walk", out var walk);
+                anim.Add(new AnimLayer("walk", new ClipSource(walk), LayerMode.Override));
+                anim.Add(new AnimLayer(id, m, LayerMode.Additive));
+                for (int i = 0; i < 600; i++) { anim.Update(1f / 60f); anim.Evaluate(raw); Assert.True(rig.WithinLimits(raw, 0.02f), $"{id} walks out of the limits at step {i}"); }
+            }
+        }
+
+        [Fact]
+        public void TheAnimatorEnforcesLimitsOnAnythingALayerDoes()
+        {
+            var rig = Rig();
+            var anim = new Animator(rig);
+            anim.Add(new AnimLayer("bad", new HyperKnee(rig), LayerMode.Additive));
+            var pose = rig.NewPose(); anim.Update(0.1f); anim.Evaluate(pose);
+            Assert.True(rig.WithinLimits(pose));
+            anim.EnforceLimits = false; anim.Evaluate(pose);
+            Assert.False(rig.WithinLimits(pose));
+        }
+
+        sealed class HyperKnee : ProceduralModifier
+        {
+            public HyperKnee(Skeleton rig) : base(rig) { }
+            public override void Evaluate(float time, float phase, Pose pose) { pose.Reset(); Rotate(pose, "kneeR", -0.9f); }
+        }
+    }
+}

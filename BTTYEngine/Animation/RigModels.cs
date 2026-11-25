@@ -46,6 +46,15 @@ namespace BTTYEngine.Animation
         [JsonPropertyName("offset")] public float[] Offset { get; set; }
         /// <summary>Name of the part drawn at this joint (optional: a joint may be a pure pivot).</summary>
         [JsonPropertyName("part")] public string Part { get; set; }
+        /// <summary>Optional allowed range of the joint's local rotation, in degrees per axis: pitch about X, yaw about Y, roll about Z. An axis left out is unlimited.</summary>
+        [JsonPropertyName("limits")] public LimitsEntry Limits { get; set; }
+    }
+
+    public sealed class LimitsEntry
+    {
+        [JsonPropertyName("x")] public float[] X { get; set; }
+        [JsonPropertyName("y")] public float[] Y { get; set; }
+        [JsonPropertyName("z")] public float[] Z { get; set; }
     }
 
     [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true)]

@@ -14,6 +14,52 @@ namespace BTTYEngine.Animation
         public Vector3 Offset { get; init; }
         /// <summary>Index into <see cref="Skeleton.Parts"/>, or -1 for a joint with nothing drawn.</summary>
         public int Part { get; init; }
+        /// <summary>Allowed range of the local rotation, or null for a joint that may turn freely.</summary>
+        public JointLimits Limits { get; init; }
+    }
+
+    /// <summary>
+    /// Per-axis angle range in radians for a joint's local rotation, measured as X then Y then Z turns (pitch about X first, then yaw about Y, then
+    /// roll about Z; the rotation is Rx x Ry x Rz for row vectors). X and Z can use their whole range, which suits swinging limbs (a knee bends 150
+    /// degrees about X, an arm lifts 170 degrees about Z). Y, the middle axis, is held to -90 to 90 by the angle form itself, and suits twist.
+    /// An unlimited axis is -infinity to +infinity.
+    /// </summary>
+    public sealed class JointLimits
+    {
+        public Vector3 Min { get; init; } = new Vector3(float.NegativeInfinity);
+        public Vector3 Max { get; init; } = new Vector3(float.PositiveInfinity);
+
+        /// <summary>Returns the rotation held inside the limits (the input itself when it is already inside).</summary>
+        public Quaternion Clamp(Quaternion q)
+        {
+            Euler.XyzFromQuaternion(q, out float x, out float y, out float z);
+            float cx = Math.Clamp(x, Min.X, Max.X), cy = Math.Clamp(y, Min.Y, Max.Y), cz = Math.Clamp(z, Min.Z, Max.Z);
+            // Already inside, or within rounding of the edge (rebuilding a rotation sitting exactly on a limit lands a hair beyond it): leave it alone.
+            if (MathF.Abs(cx - x) < 1e-5f && MathF.Abs(cy - y) < 1e-5f && MathF.Abs(cz - z) < 1e-5f) return q;
+            return Euler.XyzToQuaternion(cx, cy, cz);
+        }
+
+        public bool Contains(Quaternion q, float tolerance = 1e-3f)
+        {
+            Euler.XyzFromQuaternion(q, out float x, out float y, out float z);
+            return x >= Min.X - tolerance && x <= Max.X + tolerance && y >= Min.Y - tolerance && y <= Max.Y + tolerance && z >= Min.Z - tolerance && z <= Max.Z + tolerance;
+        }
+    }
+
+    /// <summary>Euler angles in X, Y, Z order (rotation = Rx x Ry x Rz for row vectors), used for joint limits.</summary>
+    public static class Euler
+    {
+        public static Quaternion XyzToQuaternion(float x, float y, float z) =>
+            Quaternion.CreateFromRotationMatrix(Matrix.CreateRotationX(x) * Matrix.CreateRotationY(y) * Matrix.CreateRotationZ(z));
+
+        public static void XyzFromQuaternion(Quaternion q, out float x, out float y, out float z)
+        {
+            var m = Matrix.CreateFromQuaternion(Quaternion.Normalize(q));
+            // From M = Rx Ry Rz: M13 = -sin(y), M23 = sin(x) cos(y), M33 = cos(x) cos(y), M12 = cos(y) sin(z), M11 = cos(y) cos(z).
+            y = MathF.Asin(Math.Clamp(-m.M13, -1f, 1f));
+            if (MathF.Abs(m.M13) < 0.99999f) { x = MathF.Atan2(m.M23, m.M33); z = MathF.Atan2(m.M12, m.M11); }
+            else { x = MathF.Atan2(-m.M32, m.M22); z = 0f; }      // Y at +-90 degrees: X and Z are the same turn, give it all to X
+        }
     }
 
     /// <summary>A pose: one local rotation per joint plus a movement of the root. Everything else comes from the skeleton's rest offsets.</summary>
@@ -61,6 +107,23 @@ namespace BTTYEngine.Animation
         public int IndexOf(string jointName) => _jointIndex.TryGetValue(jointName, out int i) ? i : -1;
 
         public Pose NewPose() => new Pose(JointCount);
+
+        /// <summary>Holds every limited joint's rotation inside its range, in place. Joints without limits are untouched; a pose already inside is unchanged.</summary>
+        public void ApplyLimits(Pose pose)
+        {
+            for (int i = 0; i < Joints.Count; i++)
+            {
+                var lim = Joints[i].Limits;
+                if (lim != null) pose.Rotations[i] = lim.Clamp(pose.Rotations[i]);
+            }
+        }
+
+        /// <summary>True when every limited joint is inside its range.</summary>
+        public bool WithinLimits(Pose pose, float toleranceRadians = 1e-3f)
+        {
+            for (int i = 0; i < Joints.Count; i++) { var lim = Joints[i].Limits; if (lim != null && !lim.Contains(pose.Rotations[i], toleranceRadians)) return false; }
+            return true;
+        }
 
         /// <summary>
         /// Computes each joint's world transform for a pose, then the matrix that places each part: the part's pivot is moved to the joint,

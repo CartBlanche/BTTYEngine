@@ -1,6 +1,8 @@
 {
   // A humanoid built from 13 rigid voxel parts. Sizes, pivots and offsets are in voxel cells; Y is up and the figure faces +Z.
   // A pivot is where the part turns: "top face centre" pivots sit half a cell above the top cell's centre so a limb swings from its end.
+  // limits: allowed range of a joint, degrees, as pitch X, then yaw Y (twist, within +-90), then roll Z. Knees only bend one way, elbows only fold forward,
+  // and so on; the animator holds every pose inside them. The hips (the root) turn freely.
   // The root joint (hips) is 13 cells above the floor: thigh 6 + shin 5 + foot 2.
   // Forearms and shins are one cell taller than their length: the extra cell sits above the pivot, tucked inside the part above, so a bent
   // elbow or knee does not open a wedge-shaped gap at the joint. Those parts are also inset 4 percent sideways so the overlapping cell
@@ -28,18 +30,18 @@
       ],
       "joints": [
         { "name": "hips",       "parent": "",          "offset": [0, 13, 0],    "part": "pelvis" },
-        { "name": "spine",      "parent": "hips",      "offset": [0, 1.5, 0],   "part": "torso" },
-        { "name": "neck",       "parent": "spine",     "offset": [0, 7, 0],     "part": "head" },
-        { "name": "shoulderL",  "parent": "spine",     "offset": [-4, 6, 0],    "part": "upperArmL" },
-        { "name": "shoulderR",  "parent": "spine",     "offset": [4, 6, 0],     "part": "upperArmR" },
-        { "name": "elbowL",     "parent": "shoulderL", "offset": [0, -5, 0],    "part": "foreArmL" },
-        { "name": "elbowR",     "parent": "shoulderR", "offset": [0, -5, 0],    "part": "foreArmR" },
-        { "name": "hipL",       "parent": "hips",      "offset": [-1.5, 0, 0],  "part": "thighL" },
-        { "name": "hipR",       "parent": "hips",      "offset": [1.5, 0, 0],   "part": "thighR" },
-        { "name": "kneeL",      "parent": "hipL",      "offset": [0, -6, 0],    "part": "shinL" },
-        { "name": "kneeR",      "parent": "hipR",      "offset": [0, -6, 0],    "part": "shinR" },
-        { "name": "ankleL",     "parent": "kneeL",     "offset": [0, -5, 0],    "part": "footL" },
-        { "name": "ankleR",     "parent": "kneeR",     "offset": [0, -5, 0],    "part": "footR" }
+        { "name": "spine",      "parent": "hips",      "offset": [0, 1.5, 0],   "part": "torso", "limits": { "x": [-30, 45], "y": [-45, 45], "z": [-25, 25] } },
+        { "name": "neck",       "parent": "spine",     "offset": [0, 7, 0],     "part": "head", "limits": { "x": [-45, 60], "y": [-80, 80], "z": [-35, 35] } },
+        { "name": "shoulderL",  "parent": "spine",     "offset": [-4, 6, 0],    "part": "upperArmL", "limits": { "x": [-170, 60], "y": [-90, 90], "z": [-170, 25] } },
+        { "name": "shoulderR",  "parent": "spine",     "offset": [4, 6, 0],     "part": "upperArmR", "limits": { "x": [-170, 60], "y": [-90, 90], "z": [-25, 170] } },
+        { "name": "elbowL",     "parent": "shoulderL", "offset": [0, -5, 0],    "part": "foreArmL", "limits": { "x": [-150, 5], "y": [-60, 60], "z": [-6, 6] } },
+        { "name": "elbowR",     "parent": "shoulderR", "offset": [0, -5, 0],    "part": "foreArmR", "limits": { "x": [-150, 5], "y": [-60, 60], "z": [-6, 6] } },
+        { "name": "hipL",       "parent": "hips",      "offset": [-1.5, 0, 0],  "part": "thighL", "limits": { "x": [-125, 45], "y": [-45, 45], "z": [-50, 15] } },
+        { "name": "hipR",       "parent": "hips",      "offset": [1.5, 0, 0],   "part": "thighR", "limits": { "x": [-125, 45], "y": [-45, 45], "z": [-15, 50] } },
+        { "name": "kneeL",      "parent": "hipL",      "offset": [0, -6, 0],    "part": "shinL", "limits": { "x": [0, 150], "y": [-5, 5], "z": [-5, 5] } },
+        { "name": "kneeR",      "parent": "hipR",      "offset": [0, -6, 0],    "part": "shinR", "limits": { "x": [0, 150], "y": [-5, 5], "z": [-5, 5] } },
+        { "name": "ankleL",     "parent": "kneeL",     "offset": [0, -5, 0],    "part": "footL", "limits": { "x": [-45, 45], "y": [-15, 15], "z": [-12, 12] } },
+        { "name": "ankleR",     "parent": "kneeR",     "offset": [0, -5, 0],    "part": "footR", "limits": { "x": [-45, 45], "y": [-15, 15], "z": [-12, 12] } }
       ]
     }
   ]

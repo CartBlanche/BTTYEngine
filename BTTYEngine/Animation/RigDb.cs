@@ -120,8 +120,26 @@ namespace BTTYEngine.Animation
                     if (!partIndex.TryGetValue(j.Part, out part)) { diags.Add(new Diagnostic(Severity.Error, "ANM025", $"part '{j.Part}' is not defined.", jw)); continue; }
                     if (!used.Add(j.Part)) { diags.Add(new Diagnostic(Severity.Error, "ANM026", $"part '{j.Part}' is already used by another joint.", jw)); continue; }
                 }
+                JointLimits limits = null;
+                if (j.Limits != null)
+                {
+                    var min = new Vector3(float.NegativeInfinity); var max = new Vector3(float.PositiveInfinity); bool bad = false;
+                    void Axis(float[] a, string axis, int idx)
+                    {
+                        if (a == null) return;
+                        if (a.Length != 2 || a[0] > a[1] || a[0] < -180f || a[1] > 180f) { diags.Add(new Diagnostic(Severity.Error, "ANM031", $"limit {axis} must be [min, max] in degrees within -180 to 180, min not above max.", jw)); bad = true; return; }
+                        float lo = MathHelper.ToRadians(a[0]), hi = MathHelper.ToRadians(a[1]);
+                        if (idx == 0) { min.X = lo; max.X = hi; } else if (idx == 1) { min.Y = lo; max.Y = hi; } else { min.Z = lo; max.Z = hi; }
+                    }
+                    Axis(j.Limits.X, "x", 0); Axis(j.Limits.Y, "y", 1); Axis(j.Limits.Z, "z", 2);
+                    if (bad) continue;
+                    // The middle axis (Y, twist) is held to -90 to 90 degrees by the angle form itself; asking for more cannot be honoured.
+                    if (min.Y < -MathHelper.PiOver2 - 1e-4f && !float.IsInfinity(min.Y) || max.Y > MathHelper.PiOver2 + 1e-4f && !float.IsInfinity(max.Y))
+                    { diags.Add(new Diagnostic(Severity.Error, "ANM032", "limit y (twist) cannot go beyond -90 to 90 degrees: past that the angles fold over. Limit it more tightly or leave it free.", jw)); continue; }
+                    limits = new JointLimits { Min = min, Max = max };
+                }
                 jointIndex[j.Name] = joints.Count;
-                joints.Add(new Joint { Name = j.Name, Parent = parent, Offset = new Vector3(j.Offset[0], j.Offset[1], j.Offset[2]) * Voxel.SIZE, Part = part });
+                joints.Add(new Joint { Name = j.Name, Parent = parent, Offset = new Vector3(j.Offset[0], j.Offset[1], j.Offset[2]) * Voxel.SIZE, Part = part, Limits = limits });
             }
             if (joints.Count == 0) diags.Add(new Diagnostic(Severity.Error, "ANM027", "A rig needs at least one joint.", where));
             foreach (var p in parts) if (!used.Contains(p.Name)) diags.Add(new Diagnostic(Severity.Warning, "ANM030", $"part '{p.Name}' is not used by any joint.", where));
