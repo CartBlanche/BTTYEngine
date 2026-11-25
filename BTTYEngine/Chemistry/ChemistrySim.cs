@@ -42,6 +42,7 @@ namespace BTTYEngine.Chemistry
         readonly List<(long key, byte element)> _ignitions = new List<(long, byte)>();
         readonly List<long> _burnouts = new List<long>();
         readonly HashSet<long> _litNow = new HashSet<long>();
+        readonly List<(long key, byte element)> _bodyIgnitions = new List<(long, byte)>();
 
         // rule lookup: [element, material] -> rule chance for ignite / wet; [element, element] -> extinguish
         readonly float[,] _igniteChance;
@@ -74,6 +75,16 @@ namespace BTTYEngine.Chemistry
         /// <summary>Raised with (x, y, z, true) when a cell catches fire and (x, y, z, false) when it stops burning, either extinguished
         /// or just before burn-out conversion. For visuals only: handlers must not call back into the simulation.</summary>
         public event Action<int, int, int, bool> BurningChanged;
+
+        /// <summary>Raised when a body catches fire (true) or stops burning because it was put out or burnt out (false).</summary>
+        public event Action<ChemistryBody, bool> BodyBurningChanged;
+        /// <summary>Raised once when a body has burnt out, after its material was replaced.</summary>
+        public event Action<ChemistryBody> BodyBurntOut;
+
+        readonly List<ChemistryBody> _bodies = new List<ChemistryBody>();
+        public IReadOnlyList<ChemistryBody> Bodies => _bodies;
+        public void AddBody(ChemistryBody body) { if (!_bodies.Contains(body)) _bodies.Add(body); }
+        public bool RemoveBody(ChemistryBody body) => _bodies.Remove(body);
 
         public int BurningCount { get; private set; }
         public int WetCount { get; private set; }
@@ -197,6 +208,113 @@ namespace BTTYEngine.Chemistry
             if (!had) _order.Add(key);
         }
 
+        /// <summary>An element acts on a body from outside: fire ignites it (rule 1), water wets it or puts it out (rules 1 and 2). Chance is skipped.</summary>
+        public bool ApplyToBody(string element, ChemistryBody body)
+        {
+            if (!_db.TryElement(element, out var el) || body.Burnt) return false;
+            bool changed = false;
+            if (body.Fire != 0 && _extinguishes[el.Id, body.Fire])
+            {
+                SetBodyFire(body, 0, 0); TotalExtinguished++; _tel?.Count("chem.extinguished"); changed = true;
+            }
+            if (body.Material != 0)
+            {
+                if (_wetChance[el.Id, body.Material] > 0f && body.Wet != 255) { body.Wet = 255; changed = true; }
+                if (_igniteChance[el.Id, body.Material] > 0f && body.Fire == 0)
+                {
+                    SetBodyFire(body, el.Id, Math.Max(1, _db.Material(body.Material).BurnTicks)); changed = true;
+                }
+            }
+            return changed;
+        }
+
+        void SetBodyFire(ChemistryBody body, byte element, int burnLeft)
+        {
+            bool was = body.Fire != 0;
+            body.Fire = element; body.BurnLeft = burnLeft;
+            if (element != 0) { body.Wet = 0; TotalIgnitions++; _tel?.Count("chem.body.ignitions"); }
+            if (was != (element != 0)) BodyBurningChanged?.Invoke(body, element != 0);
+        }
+
+        readonly List<long> _overlap = new List<long>();
+
+        // Voxel cells a body overlaps: voxel centres within radius + half a voxel of the body centre. Fills _overlap (no allocation).
+        void GatherOverlap(ChemistryBody b)
+        {
+            _overlap.Clear();
+            float S = Voxel.SIZE;
+            int x0 = (int)MathF.Floor((b.Position.X - b.Radius) / S), x1 = (int)MathF.Floor((b.Position.X + b.Radius) / S);
+            int y0 = (int)MathF.Floor((b.Position.Y - b.Radius) / S), y1 = (int)MathF.Floor((b.Position.Y + b.Radius) / S);
+            int z0 = (int)MathF.Floor((b.Position.Z - b.Radius) / S), z1 = (int)MathF.Floor((b.Position.Z + b.Radius) / S);
+            float reach = b.Radius + S * 0.5f, reach2 = reach * reach;
+            for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++)
+            {
+                if (x < 0 || y < 0 || z < 0) continue;
+                var c = new Vector3((x + 0.5f) * S, (y + 0.5f) * S, (z + 0.5f) * S);
+                if (Vector3.DistanceSquared(c, b.Position) <= reach2) _overlap.Add(Key(x, y, z));
+            }
+        }
+
+        void StepBodies(ref SimRng rng, float wetDrop)
+        {
+            for (int bi = 0; bi < _bodies.Count; bi++)
+            {
+                var b = _bodies[bi];
+                if (b.Burnt) continue;
+                var mat = b.Material != 0 ? _db.Material(b.Material) : null;
+                GatherOverlap(b);
+                if (b.Fire != 0)
+                {
+                    // A burning body acts on every flammable voxel it touches, exactly like a burning cell on its neighbours.
+                    byte el = b.Fire;
+                    foreach (long k in _overlap)
+                    {
+                        Unkey(k, out int x, out int y, out int z);
+                        var v = _world.GetVoxel(x, y, z);
+                        if (!v.Active || v.Material == 0) continue;
+                        float rule = _igniteChance[el, v.Material];
+                        if (rule <= 0f) continue;
+                        _cells.TryGetValue(k, out var cell);
+                        if (cell.Fire != 0) continue;
+                        float accel = cell.Fuel == 0 ? 1f : 1f + (cell.Factor - 1f) * cell.Fuel / 255f;
+                        float chance = rule * _db.Material(v.Material).Flammability * SpreadRate * accel * (1f - WetResistance * cell.Wet / 255f);
+                        if (chance > 0f && rng.Chance(Math.Min(1f, chance))) _bodyIgnitions.Add((k, el));
+                    }
+                    if (--b.BurnLeft <= 0)
+                    {
+                        byte into = mat?.BurnsInto ?? 0;
+                        SetBodyFire(b, 0, 0);
+                        b.Burnt = true; b.Material = into;
+                        TotalBurnouts++; _tel?.Count("chem.body.burnouts");
+                        BodyBurntOut?.Invoke(b);
+                    }
+                }
+                else
+                {
+                    if (b.Wet > 0) b.Wet = (byte)Math.Max(0f, b.Wet - wetDrop);
+                    // Catch fire from burning cells it touches: one roll, stronger with more burning cells (capped at 3).
+                    if (mat != null && mat.Flammability > 0f)
+                    {
+                        byte source = 0; float rule = 0f; int n = 0;
+                        foreach (long k in _overlap)
+                        {
+                            if (n >= 3 || !_cells.TryGetValue(k, out var c) || c.Fire == 0) continue;
+                            float r = _igniteChance[c.Fire, b.Material];
+                            if (r <= 0f) continue;
+                            if (source == 0) { source = c.Fire; rule = r; }
+                            n++;
+                        }
+                        if (n > 0)
+                        {
+                            float p = rule * mat.Flammability * SpreadRate * (1f - WetResistance * b.Wet / 255f);
+                            float chance = 1f - MathF.Pow(1f - Math.Min(1f, Math.Max(0f, p)), n);
+                            if (rng.Chance(chance)) SetBodyFire(b, source, Math.Max(1, mat.BurnTicks));
+                        }
+                    }
+                }
+            }
+        }
+
         public void Step(in SimStep step)
         {
             var rng = SimRng.ForStep(step, "chemistry");
@@ -230,6 +348,11 @@ namespace BTTYEngine.Chemistry
                     if (chance > 0f && rng.Chance(Math.Min(1f, chance))) _ignitions.Add((nk, cell.Fire));
                 }
             }
+
+            // Bodies act on the same snapshot as cells: their voxel ignitions join the pending list.
+            _bodyIgnitions.Clear();
+            StepBodies(ref rng, wetDrop);
+            _ignitions.AddRange(_bodyIgnitions);
 
             // Pass 2: apply. Cells lit this step keep a full timer until the next step.
             _litNow.Clear();
@@ -305,6 +428,7 @@ namespace BTTYEngine.Chemistry
         /// <summary>Forgets every burning and wet cell and zeroes the totals. Does not touch the voxel world and raises no events.</summary>
         public void Reset()
         {
+            foreach (var b in _bodies) { b.Fire = 0; b.BurnLeft = 0; b.Wet = 0; }
             _cells.Clear(); _order.Clear(); _scratch.Clear(); _ignitions.Clear(); _burnouts.Clear(); _litNow.Clear();
             BurningCount = WetCount = 0;
             TotalIgnitions = TotalBurnouts = TotalExtinguished = 0;
