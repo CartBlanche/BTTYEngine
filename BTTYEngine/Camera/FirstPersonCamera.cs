@@ -21,6 +21,11 @@ namespace BTTYEngine
 
         public float MoveSpeed = 0.08f;
 
+        /// <summary>
+        /// Optional yaw offset for swiveled camera moments (e.g. sound-focus transitions).
+        /// </summary>
+        public float YawOffsetRadians { get; set; }
+
         public FirstPersonCamera(GraphicsDevice graphicsDevice, Viewport viewport)
             : base(graphicsDevice, viewport)
         {
@@ -45,8 +50,9 @@ namespace BTTYEngine
 
         void RebuildView()
         {
-            Vector3 eye    = Position + EyeOffset + ShakeOffset;
-            Vector3 lookAt = Position + new Vector3(LookAheadDistance, 0f, 0f);
+            Vector3 eye = Position + EyeOffset + ShakeOffset;
+            Vector3 forward = Vector3.Transform(Vector3.UnitX, Matrix.CreateRotationY(YawOffsetRadians));
+            Vector3 lookAt = Position + (forward * LookAheadDistance);
             ViewMatrix = Matrix.CreateLookAt(eye, lookAt, Vector3.Up);
             BoundingFrustum.Matrix = ViewMatrix * ProjectionMatrix;
         }
