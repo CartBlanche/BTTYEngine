@@ -18,6 +18,38 @@ namespace BTTYEngine
         InputState last    = new InputState();
 
         readonly Dictionary<int, ActionBinding> bindings = new Dictionary<int, ActionBinding>();
+        readonly Dictionary<int, string[]> requirements = new Dictionary<int, string[]>();
+
+        // Capability gating
+
+        /// <summary>Who decides which capabilities are available. With none set, actions that have requirements are never available.</summary>
+        public ICapabilityContext Capabilities { get; set; }
+
+        /// <summary>
+        /// Makes an action need a capability: while none of <paramref name="anyOf"/> is available, <see cref="IsHeld"/>, <see cref="IsPressed"/> and
+        /// <see cref="GetValue"/> report it as inactive, whatever keys are down. Calling it again replaces the earlier requirement. An action nobody
+        /// has called this for is never gated (movement, camera, menus).
+        /// A press made while the capability was missing does not fire when it arrives: <see cref="IsPressed"/> is a rising edge of the gated action, so the
+        /// player has to press again (<see cref="IsHeld"/> is true at once if the key is still down).
+        /// </summary>
+        public void Require(TAction action, params string[] anyOf)
+        {
+            if (anyOf == null || anyOf.Length == 0) requirements.Remove(ToInt(action));
+            else requirements[ToInt(action)] = (string[])anyOf.Clone();
+        }
+
+        /// <summary>The capabilities an action needs (any one of them), or an empty list when it is not gated.</summary>
+        public IReadOnlyList<string> RequirementsOf(TAction action) => requirements.TryGetValue(ToInt(action), out var r) ? r : System.Array.Empty<string>();
+
+        /// <summary>True when the action is not gated, or one of the capabilities it needs is currently available. Does not look at the keys.</summary>
+        public bool IsAvailable(TAction action)
+        {
+            if (!requirements.TryGetValue(ToInt(action), out var needed)) return true;
+            var ctx = Capabilities;
+            if (ctx == null) return false;
+            foreach (var id in needed) if (ctx.Has(id)) return true;
+            return false;
+        }
 
         // Binding setup
 
@@ -87,6 +119,7 @@ namespace BTTYEngine
         /// <summary>True while any of the action's bindings are held.</summary>
         public bool IsHeld(TAction action)
         {
+            if (!IsAvailable(action)) return false;
             if (!bindings.TryGetValue(ToInt(action), out var b)) return false;
             return IsActiveInFull(b, current, last);
         }
@@ -94,6 +127,7 @@ namespace BTTYEngine
         /// <summary>True only on the frame the action's binding first becomes active (rising edge).</summary>
         public bool IsPressed(TAction action)
         {
+            if (!IsAvailable(action)) return false;
             if (!bindings.TryGetValue(ToInt(action), out var b)) return false;
             return IsActiveIn(b, current) && !IsActiveIn(b, last);
         }
@@ -107,6 +141,7 @@ namespace BTTYEngine
         /// </summary>
         public float GetValue(TAction action)
         {
+            if (!IsAvailable(action)) return 0f;
             if (!bindings.TryGetValue(ToInt(action), out var b)) return 0f;
             if (b.AxisSign != 0f)
             {
