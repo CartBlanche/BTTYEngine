@@ -55,6 +55,26 @@ namespace ChemistryDemo
         bool _autoDemo;
         int _autoFrame;
         int _resetAt = -1;
+        bool _autoPetrol;
+
+        // Rain cloud: follows the mouse and drops water or petrol onto the first voxel below each drop.
+        const int MaxDrops = 400, PuffCount = 14;
+        const float CloudHeight = 8f;      // world units
+        const float CloudRadiusVoxels = 4f;
+        const float DropGravity = 30f;
+        const float DropsPerSecond = 140f;
+        readonly Vector3[] _drops = new Vector3[MaxDrops];
+        readonly float[] _dropSpeed = new float[MaxDrops];
+        int _dropCount;
+        float _dropBudget;
+        Vector2 _cloudXZ = new Vector2(8f, 8f);         // world units
+        Vector3[] _puffs;                                // offsets in world units
+        SimRng _rainRng;
+        int _tool;                                       // 0 water, 1 petrol
+        static readonly string[] ToolNames = { "water", "petrol" };
+        VertexPositionNormalColor[] _cloudVerts = new VertexPositionNormalColor[(PuffCount + MaxDrops) * 24];
+        short[] _cloudIdx = new short[(PuffCount + MaxDrops) * 36];
+        int _cloudCubes;
         int _scriptFrame;
 
         protected override string Title => "BTTYEngine Chemistry Demo: Burn and Douse";
@@ -69,6 +89,7 @@ namespace ChemistryDemo
             {
                 case "--defs": _defsDir = next(); return true;
                 case "--reset-at": _resetAt = int.Parse(next()); return true; // scripted: press R at this frame (for verification)
+                case "--auto-petrol": _autoDemo = true; _autoPetrol = true; return true; // scripted: petrol rain on a strip, then ignite one end
                 case "--auto": _autoDemo = true; return true; // scripted: ignite at frame 5, hose from frame 90 to 130 (for screenshots and hash runs)
                 default: return false;
             }
@@ -90,6 +111,14 @@ namespace ChemistryDemo
             World.RebuildIntervalMs = 0;
 
             _sceneRng = SimRng.ForStream(Seed, "scene");
+            _rainRng = SimRng.ForStream(Seed, "rain");
+            var cloudRng = SimRng.ForStream(Seed, "cloud");
+            _puffs = new Vector3[PuffCount];
+            for (int i = 0; i < PuffCount; i++)
+            {
+                float a = cloudRng.NextFloat(0f, MathHelper.TwoPi), r = cloudRng.NextFloat(0f, CloudRadiusVoxels * Voxel.SIZE * 0.8f);
+                _puffs[i] = new Vector3(MathF.Cos(a) * r, cloudRng.NextFloat(-0.15f, 0.25f), MathF.Sin(a) * r);
+            }
             BuildScene();
 
             _fire = new FireManager(Seed, setAsInstance: false);
@@ -190,23 +219,72 @@ namespace ChemistryDemo
             if (_sim.Apply("fire", p.X, p.Y, p.Z)) Telemetry.Event("ignite", $"{p.X},{p.Y},{p.Z}");
         }
 
-        void Douse(Point3 p, int radius)
+        // One drop has landed on a voxel: apply the selected element to that single cell.
+        void Land(Vector3 pos, int x, int y, int z)
         {
-            for (int x = p.X - radius; x <= p.X + radius; x++)
-                for (int y = p.Y - radius; y <= p.Y + radius; y++)
-                    for (int z = p.Z - radius; z <= p.Z + radius; z++)
-                    {
-                        int dx = x - p.X, dy = y - p.Y, dz = z - p.Z;
-                        if (dx * dx + dy * dy + dz * dz > radius * radius) continue;
-                        bool wasBurning = _sim.IsBurning(x, y, z);
-                        if (_sim.Apply("water", x, y, z) && wasBurning)
-                        {
-                            Telemetry.Event("steam", $"{x},{y},{z}");
-                            Particles.Spawn(new Vector3(x + 0.5f, y + 1.2f, z + 0.5f) * Voxel.SIZE, new Vector3(0f, 0.03f, 0f), 0.35f, new Color(210, 215, 225), 900, false);
-                        }
-                    }
-            Particles.Spawn(new Vector3(p.X + 0.5f, p.Y + 4f, p.Z + 0.5f) * Voxel.SIZE, new Vector3(0f, -0.1f, 0f), 0.15f, new Color(80, 140, 255), 500, true);
+            Telemetry.Count("rain.drops");
+            if (_tool == 0)
+            {
+                bool wasBurning = _sim.IsBurning(x, y, z);
+                if (_sim.Apply("water", x, y, z) && wasBurning)
+                {
+                    Telemetry.Event("steam", $"{x},{y},{z}");
+                    Particles.Spawn(new Vector3(x + 0.5f, y + 1.2f, z + 0.5f) * Voxel.SIZE, new Vector3(0f, 0.03f, 0f), 0.35f, new Color(210, 215, 225), 900, false);
+                }
+            }
+            else if (_sim.Apply("petrol", x, y, z))
+            {
+                // Soaked cells darken so the player can see where the accelerant went. Skip cells already tinted or burning.
+                var v = World.GetVoxel(x, y, z);
+                if (!_soaked.Contains(CKey(x, y, z)) && !_sim.IsBurning(x, y, z))
+                {
+                    _soaked.Add(CKey(x, y, z));
+                    var tint = new Color(70, 45, 95);
+                    World.SetVoxel(x, y, z, true, v.Destructable, v.Type, Color.Lerp(new Color(v.TR, v.TG, v.TB), tint, 0.55f), Color.Lerp(new Color(v.SR, v.SG, v.SB), tint, 0.55f), v.Material);
+                    World.QueueRebuild(x, y, z);
+                }
+            }
         }
+
+        readonly HashSet<long> _soaked = new HashSet<long>();
+
+        void UpdateRain(float dt, bool raining)
+        {
+            // Cloud drifts toward the target point under the mouse.
+            // (target is set by the caller into _cloudTarget)
+            _cloudXZ += (_cloudTarget - _cloudXZ) * (1f - MathF.Exp(-10f * dt));
+
+            if (raining)
+            {
+                _dropBudget += DropsPerSecond * dt;
+                while (_dropBudget >= 1f && _dropCount < MaxDrops)
+                {
+                    _dropBudget -= 1f;
+                    float a = _rainRng.NextFloat(0f, MathHelper.TwoPi), r = CloudRadiusVoxels * Voxel.SIZE * MathF.Sqrt(_rainRng.NextFloat());
+                    _drops[_dropCount] = new Vector3(_cloudXZ.X + MathF.Cos(a) * r, CloudHeight - 0.2f, _cloudXZ.Y + MathF.Sin(a) * r);
+                    _dropSpeed[_dropCount] = 0f;
+                    _dropCount++;
+                }
+            }
+            else _dropBudget = 0f;
+
+            for (int i = 0; i < _dropCount; i++)
+            {
+                _dropSpeed[i] += DropGravity * dt;
+                var p = _drops[i];
+                float newY = p.Y - _dropSpeed[i] * dt;
+                int vx = (int)MathF.Floor(p.X / Voxel.SIZE), vz = (int)MathF.Floor(p.Z / Voxel.SIZE);
+                // Walk the drop's vertical path voxel by voxel so a fast drop cannot tunnel through a thin layer.
+                int yFrom = (int)MathF.Floor(p.Y / Voxel.SIZE), yTo = (int)MathF.Floor(newY / Voxel.SIZE);
+                bool landed = false;
+                for (int vy = yFrom; vy >= yTo && vy >= 0; vy--)
+                    if (World.GetVoxel(vx, vy, vz).Active) { Land(p, vx, vy, vz); landed = true; break; }
+                if (landed || newY < 0f) { _drops[i] = _drops[--_dropCount]; _dropSpeed[i] = _dropSpeed[_dropCount]; i--; continue; }
+                _drops[i] = new Vector3(p.X, newY, p.Z);
+            }
+        }
+
+        Vector2 _cloudTarget = new Vector2(8f, 8f);
 
         protected override void UpdateDemo(GameTime gameTime)
         {
@@ -214,22 +292,35 @@ namespace ChemistryDemo
             bool Pressed(Keys key) => k.IsKeyDown(key) && !_prevKeys.IsKeyDown(key);
 
             if (_resetAt >= 0 && ++_scriptFrame == _resetAt) ResetScene();
-            if (_autoDemo)
+            bool raining = false;
+            if (_autoDemo && _autoPetrol)
+            {
+                _autoFrame++;
+                _tool = 1;
+                if (_autoFrame >= 10 && _autoFrame < 70) { _cloudTarget = new Vector2(3f + (_autoFrame - 10) * 0.05f, 7f); raining = true; }
+                if (_autoFrame == 5) Ignite(new Point3(8, 2, 8));    // a plain grass fire in the middle for comparison
+                if (_autoFrame == 80) Ignite(new Point3(6, 2, 14));  // west end of the soaked strip
+            }
+            else if (_autoDemo)
             {
                 _autoFrame++;
                 if (_autoFrame == 5) Ignite(new Point3(8, 2, 8));
-                // A hose sweeps across the west side of the fire for 40 frames, then stops.
-                if (_autoFrame >= 90 && _autoFrame < 130) Douse(new Point3(8 + (_autoFrame - 90) / 4, 2, 11), 3);
+                // The cloud sweeps across the west side of the fire for 40 frames, raining water.
+                if (_autoFrame >= 60) _cloudTarget = new Vector2(4f + Math.Min(_autoFrame - 60, 60) * 0.06f, 5.5f);
+                raining = _autoFrame >= 90 && _autoFrame < 130;
             }
             else if (GraphicsDevice.Viewport.Bounds.Contains(m.Position))
             {
-                bool left = m.LeftButton == ButtonState.Pressed && _prevMouse.LeftButton == ButtonState.Released;
-                if ((left || m.RightButton == ButtonState.Pressed) && Pick(m, out var hit))
-                {
-                    if (left) Ignite(hit);
-                    if (m.RightButton == ButtonState.Pressed) Douse(hit, 2);
-                }
+                bool over = Pick(m, out var hit);
+                if (over) _cloudTarget = new Vector2((hit.X + 0.5f) * Voxel.SIZE, (hit.Z + 0.5f) * Voxel.SIZE);
+                if (over && m.LeftButton == ButtonState.Pressed && _prevMouse.LeftButton == ButtonState.Released) Ignite(hit);
+                raining = m.RightButton == ButtonState.Pressed;
             }
+            if (Pressed(Keys.D1)) { _tool = 0; Telemetry.Event("tool", ToolNames[0]); }
+            if (Pressed(Keys.D2)) { _tool = 1; Telemetry.Event("tool", ToolNames[1]); }
+            if (Pressed(Keys.OemMinus)) { _sim.SpreadRate = Math.Max(0.1f, _sim.SpreadRate / 1.25f); Telemetry.Event("spread", _sim.SpreadRate.ToString("0.00")); }
+            if (Pressed(Keys.OemPlus)) { _sim.SpreadRate = Math.Min(8f, _sim.SpreadRate * 1.25f); Telemetry.Event("spread", _sim.SpreadRate.ToString("0.00")); }
+            if (!Paused) UpdateRain((float)gameTime.ElapsedGameTime.TotalSeconds, raining);
             if (Pressed(Keys.V)) { _wind = (_wind + 1) % Winds.Length; ApplyWind(); }
             if (Pressed(Keys.P) || Pressed(Keys.Space)) Paused = !Paused;
             if (Pressed(Keys.R)) ResetScene();
@@ -249,7 +340,7 @@ namespace ChemistryDemo
                 for (int y = 0; y < 16; y++)
                     for (int z = 0; z < 32; z++)
                         if (World.GetVoxel(x, y, z).Active) { World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0); }
-            _original.Clear();
+            _original.Clear(); _soaked.Clear(); _dropCount = 0; _sim.SpreadRate = 1f;
             _sim.Reset();
             _adapter.Clear(_fire);
             _fire.Reset();
@@ -268,6 +359,25 @@ namespace ChemistryDemo
             Telemetry.Event("wind", Winds[_wind].name);
         }
 
+        protected override void DrawDemo(GameTime gameTime)
+        {
+            // Cloud puffs and drops, drawn fullbright with the host's own vertex buffer (not the 300 particle cap).
+            Color puff = _tool == 0 ? new Color(235, 238, 245) : new Color(150, 110, 190);
+            Color drop = _tool == 0 ? new Color(90, 150, 255) : new Color(170, 90, 230);
+            float bob = MathF.Sin(Clock.Tick * 0.02f) * 0.06f;
+            int n = 0;
+            var center = new Vector3(_cloudXZ.X, CloudHeight + bob, _cloudXZ.Y);
+            for (int i = 0; i < PuffCount; i++)
+                ParticleCube.Create(ref _cloudVerts, ref _cloudIdx, center + _puffs[i], n++, i == 0 ? 0.5f : 0.38f, puff);
+            for (int i = 0; i < _dropCount; i++)
+                ParticleCube.Create(ref _cloudVerts, ref _cloudIdx, _drops[i], n++, 0.05f, drop);
+            _cloudCubes = n;
+            VoxelFx.SetFullbright();
+            VoxelFx.SetTint(Vector3.One);
+            VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
+            GraphicsDevice.DrawUserIndexedPrimitives(Microsoft.Xna.Framework.Graphics.PrimitiveType.TriangleList, _cloudVerts, 0, n * 24, _cloudIdx, 0, n * 12);
+        }
+
         protected override void RegisterLights(VoxelWorld world) => _lights = _adapter.RegisterPointLights(world);
 
         protected override ulong StateHash()
@@ -282,8 +392,8 @@ namespace ChemistryDemo
         protected override IEnumerable<string> OverlayLines()
         {
             yield return "BURN AND DOUSE  seed " + Seed + (Paused ? "  PAUSED: PRESS SPACE TO START" : "");
-            yield return "LMB ignite  RMB douse  V wind  R reset  SPACE start/pause  TAB details  ARROWS orbit  W S zoom";
-            yield return $"burning {_sim.BurningCount}  wet {_sim.WetCount}  wind {Winds[_wind].name}  lights {_lights}";
+            yield return "LMB ignite  RMB rain  1 water 2 petrol  - + spread  V wind  R reset  SPACE start  TAB details  ARROWS orbit  W S zoom";
+            yield return $"tool {ToolNames[_tool]}  spread x{_sim.SpreadRate:0.00}  wind {Winds[_wind].name}  burning {_sim.BurningCount}  wet {_sim.WetCount}  lights {_lights}";
             yield return $"ignitions {_sim.TotalIgnitions}  burnouts {_sim.TotalBurnouts}  extinguished {_sim.TotalExtinguished}";
             yield return $"fire emitters {_adapter.ActiveEmitters}  mesh rebuilds pending {World.PendingRebuilds}  done {World.TotalRebuilds}  TAB details";
         }

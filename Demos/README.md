@@ -11,7 +11,7 @@ Separate DesktopGL executables that prove each engine feature before VoxelShoote
 Run: `dotnet run --project Demos/ChemistryDemo` or `Demos/FireDemo`.
 
 Keys, all demos: arrows orbit, W/S zoom, Q/E raise or lower the target, Tab shows every counter and recent event, Esc quits.
-FireDemo: Space impact fire, R reset. ChemistryDemo: left click ignites the voxel under the mouse, hold right click to douse (radius 2), V cycles the wind (none, east, west, south, north), Space starts and pauses (the demo waits for it), R rebuilds the scene and waits again. Chemistry-only flags: `--defs DIR` (default: the copied `Defs/`), `--auto` (ignite at frame 5, hose from frame 90 to 130).
+FireDemo: Space impact fire, R reset. ChemistryDemo: left click ignites the voxel under the mouse, a rain cloud follows the mouse and hold right click makes it rain onto the first voxel below each drop (1 water, 2 petrol; petrol soaks cells so they ignite far more easily), - and + change the game-wide spread rate, V cycles the wind (none, east, west, south, north), Space starts and pauses (the demo waits for it), R rebuilds the scene and waits again. Chemistry-only flags: `--defs DIR` (default: the copied `Defs/`), `--auto` (ignite at frame 5, water cloud from frame 90 to 130), `--auto-petrol` (petrol on a strip, then ignite), `--reset-at N`.
 
 ## Command line (every demo)
 
@@ -21,7 +21,7 @@ FireDemo: Space impact fire, R reset. ChemistryDemo: left click ignites the voxe
 - `--telemetry PATH` write JSON lines (events plus a final snapshot)
 - `--hash` print the simulation state hash on exit
 
-Same seed and frame count give the same hash. Example: `dotnet run --project Demos/ChemistryDemo -- --seed 3 --auto --frames 200 --hash` prints `hash d5ac8988dedb9e8e tick 399`.
+Same seed and frame count give the same hash. Example: `dotnet run --project Demos/ChemistryDemo -- --seed 3 --auto --frames 200 --hash` prints `hash ac833d36beccceed tick 399`.
 
 ## Content
 
