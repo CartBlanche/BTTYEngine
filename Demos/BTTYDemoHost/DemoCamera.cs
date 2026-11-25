@@ -8,6 +8,8 @@ namespace BTTYDemoHost
     public sealed class DemoCamera : ICamera
     {
         readonly float _aspect;
+        /// <summary>Keys that zoom in and out. A demo that needs W and S for something else (walking) can change them.</summary>
+        public Keys ZoomInKey = Keys.W, ZoomOutKey = Keys.S;
         public float Yaw = 0.6f, Pitch = 0.45f, Distance = 40f;
 
         public Matrix WorldMatrix { get; private set; } = Matrix.Identity;
@@ -46,8 +48,8 @@ namespace BTTYDemoHost
             if (k.IsKeyDown(Keys.Right)) Yaw += 1.5f * dt;
             if (k.IsKeyDown(Keys.Up)) Pitch += 1.0f * dt;
             if (k.IsKeyDown(Keys.Down)) Pitch -= 1.0f * dt;
-            if (k.IsKeyDown(Keys.W)) Distance -= 30f * dt;
-            if (k.IsKeyDown(Keys.S)) Distance += 30f * dt;
+            if (k.IsKeyDown(ZoomInKey)) Distance -= 30f * dt;
+            if (k.IsKeyDown(ZoomOutKey)) Distance += 30f * dt;
             if (k.IsKeyDown(Keys.Q)) Target += Vector3.Up * 10f * dt;
             if (k.IsKeyDown(Keys.E)) Target -= Vector3.Up * 10f * dt;
             Rebuild();

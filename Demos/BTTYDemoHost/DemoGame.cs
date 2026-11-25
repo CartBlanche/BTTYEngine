@@ -219,7 +219,7 @@ namespace BTTYDemoHost
                 _sprites.Begin();
                 // The help panel sits on the right; the status column on the left wraps its lines so it never runs underneath.
                 var controls = new List<string>(ControlLines());
-                controls.AddRange(new[] { "ARROWS = Orbit", "W / S = Zoom", "Q / E = Height", "TAB = Details", "H = Hide HUD", "ESC = Quit" });
+                controls.AddRange(new[] { "ARROWS = Orbit", $"{Camera.ZoomInKey} / {Camera.ZoomOutKey} = Zoom", "Q / E = Height", "TAB = Details", "H = Hide HUD", "ESC = Quit" });
                 int panelChars = 0;
                 foreach (var c in controls) panelChars = System.Math.Max(panelChars, c.Length);
                 int panelPixels = panelChars * 6 * _overlay.Scale + 16 + 4;

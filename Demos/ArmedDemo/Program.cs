@@ -103,6 +103,7 @@ namespace ArmedDemo
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
 
             if (_startWith != null) { var w = _weapons.FirstOrDefault(x => x.Id == _startWith); if (w != null) Take(w); }
+            Camera.ZoomInKey = Keys.Z; Camera.ZoomOutKey = Keys.X;       // W and S walk in this demo
             Camera.Target = new Vector3(8f, 1.3f, 7f); Camera.Distance = _startWith != null ? 6f : 12f; Camera.Yaw = 1.15f; Camera.Pitch = 0.3f;
         }
 
