@@ -248,6 +248,7 @@ namespace VoxelShooter
             inputManager.BindAxis(VoxelAction.MoveLeft,  GamePadAxis.LeftStickX, -1f);
             inputManager.BindAxis(VoxelAction.MoveUp,    GamePadAxis.LeftStickY,  1f);
             inputManager.BindAxis(VoxelAction.MoveDown,  GamePadAxis.LeftStickY, -1f);
+            gameHero.BindInput(inputManager);   // the Fire action needs a weapon.fire.* capability from the hero's weapon packages
         }
 
         /// <summary>

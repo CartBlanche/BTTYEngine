@@ -10,6 +10,7 @@ using System.Linq;
 using System.Text;
 
 using BTTYEngine;
+using BTTYEngine.Osmosis;
 
 namespace VoxelShooter
 {
@@ -58,8 +59,7 @@ namespace VoxelShooter
         // Visual banking angle, smoothly follows vertical speed for a natural tilt
         float bankAngle = 0f;
 
-        double fireCooldown = 0;
-        double rocketCooldown = 0;
+        readonly HeroWeapons weapons = new HeroWeapons();     // fire patterns, cooldowns and unlocks come from Content/weapons.json
         double hitImmunityMs = 0;
         Vector3 knockback;
 
@@ -91,6 +91,9 @@ namespace VoxelShooter
             BvxLoader.LoadSprite(Path.Combine(content.RootDirectory, "ship.bvx"), ref shipSprite);
 
             _voxelEffect = voxelEffect;
+
+            using (var json = TitleContainer.OpenStream(Path.Combine(content.RootDirectory, "weapons.json"))) weapons.Load(json, "weapons.json");
+            weapons.Equip(0);
 
             collisionBoxSize = new Vector3(10, 4f, 2f);
             CollisionBox = new BoundingBox();
@@ -136,8 +139,8 @@ namespace VoxelShooter
                                               1000,
                                               false);
 
-            fireCooldown -= gameTime.ElapsedGameTime.TotalMilliseconds;
-            rocketCooldown -= gameTime.ElapsedGameTime.TotalMilliseconds;
+            weapons.Update(gameTime.ElapsedGameTime.TotalSeconds, Position);
+            orbActive = weapons.Has(HeroWeapons.Orb);
             hitImmunityMs -= gameTime.ElapsedGameTime.TotalMilliseconds;
 
             if (hitAlpha > 0f) hitAlpha -= 0.1f;
@@ -224,74 +227,61 @@ namespace VoxelShooter
         }
 
         int fireswitch = 0;
+
+        /// <summary>Gates the game's input on the weapon packages (see HeroWeapons.BindInput).</summary>
+        public void BindInput(InputManager<VoxelAction> input) => weapons.BindInput(input);
+
         public void Fire()
         {
-            switch(powerupLevel)
+            // Osmosis grants the strongest unlocked pattern; its package sets the cooldown. What each pattern spawns is below.
+            string pattern = weapons.CurrentFire;
+            if (pattern != null && weapons.TryUse(pattern)) SpawnPattern(pattern);
+
+            if (weapons.Has(HeroWeapons.Rocket) && weapons.TryUse(HeroWeapons.Rocket))
+                ProjectileController.Instance.Spawn(ProjectileType.Rocket, this, Position + new Vector3(0f, 3f, 0f), Matrix.Identity, new Vector3(0f, 0.1f, 0f), 10f, 5000, false);
+        }
+
+        void SpawnPattern(string pattern)
+        {
+            switch (pattern)
             {
-                case 0:
-                    if (fireCooldown <= 0)
-                    {
-                        fireCooldown = 300;
-                        ProjectileController.Instance.Spawn(ProjectileType.Laser1, this, Position+ new Vector3(3f,0f,0f), Matrix.Identity, new Vector3(2f, 0f, 0f), 2f, 2000, false);
-                        // [SFX-LASER] sfxLaser.Play(0.4f, 0f, 0f);
-                    }
+                case "weapon.fire.laser1":
+                    ProjectileController.Instance.Spawn(ProjectileType.Laser1, this, Position+ new Vector3(3f,0f,0f), Matrix.Identity, new Vector3(2f, 0f, 0f), 2f, 2000, false);
+                    // [SFX-LASER] sfxLaser.Play(0.4f, 0f, 0f);
                     break;
-                case 1:
-                case 2:
-                    if (fireCooldown <= 0)
-                    {
-                        fireCooldown = 200;
-                        ProjectileController.Instance.Spawn(ProjectileType.Laser2, this, Position + new Vector3(3f, -1f + (2f*fireswitch),0f), Matrix.Identity, new Vector3(2f, 0f, 0f), 3f, 2000, false);
-                        fireswitch = 1 - fireswitch;
-                        // [SFX-LASER] sfxLaser.Play(0.4f, 0.1f, 0f);
-                    }
+                case "weapon.fire.laser2":
+                    ProjectileController.Instance.Spawn(ProjectileType.Laser2, this, Position + new Vector3(3f, -1f + (2f*fireswitch),0f), Matrix.Identity, new Vector3(2f, 0f, 0f), 3f, 2000, false);
+                    fireswitch = 1 - fireswitch;
+                    // [SFX-LASER] sfxLaser.Play(0.4f, 0.1f, 0f);
                     break;
-                case 3:
-                case 4:
-                case 5:
-                    if (fireCooldown <= 0)
-                    {
-                        Vector2 v2Pos= new Vector2(Position.X,Position.Y);
-
-                        fireCooldown = 150;
-                        if (fireswitch == 0)
-                        {
-                            ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, 0f),Position.Z), Matrix.Identity, new Vector3(Helper.AngleToVector(0f,3f), 0f), 4f, 2000, false);
-                            ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, -0.4f), Position.Z), Matrix.CreateRotationZ(-0.4f), new Vector3(Helper.AngleToVector(-0.4f, 3f), 0f), 4f, 2000, false);
-                            ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, 0.4f), Position.Z), Matrix.CreateRotationZ(0.4f), new Vector3(Helper.AngleToVector(0.4f, 3f), 0f), 4f, 2000, false);
-                            
-                        }
-                        else
-                        {
-                            ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, -0.2f), Position.Z), Matrix.CreateRotationZ(-0.2f), new Vector3(Helper.AngleToVector(-0.2f, 3f), 0f), 4f, 2000, false);
-                            ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, 0.2f), Position.Z), Matrix.CreateRotationZ(0.2f), new Vector3(Helper.AngleToVector(0.2f, 3f), 0f), 4f, 2000, false);
-                            
-                        }
-
-                        if (powerupLevel >= 4)
-                        {
-                            if(fireswitch==0) ProjectileController.Instance.Spawn(ProjectileType.Laser4, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, -MathHelper.PiOver2), Position.Z), Matrix.CreateRotationZ(-MathHelper.PiOver2) * Matrix.CreateRotationY(MathHelper.PiOver2), new Vector3(Helper.AngleToVector(-MathHelper.PiOver2, 3f), 0f), 5f, 2000, false);
-                            else ProjectileController.Instance.Spawn(ProjectileType.Laser4, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, MathHelper.PiOver2), Position.Z), Matrix.CreateRotationZ(MathHelper.PiOver2) * Matrix.CreateRotationY(MathHelper.PiOver2), new Vector3(Helper.AngleToVector(MathHelper.PiOver2, 3f), 0f), 5f, 2000, false);
-                            
-                        }
-
-                        fireswitch = 1 - fireswitch;
-                        // [SFX-LASER] sfxLaser.Play(0.4f, 0.2f, 0f);
-                    }
-                    break;
-            }
-
-            if (powerupLevel >= 5)
-            {
-                if (rocketCooldown <= 0)
+                case "weapon.fire.spread":
+                case "weapon.fire.spread.wings":
                 {
-                    ProjectileController.Instance.Spawn(ProjectileType.Rocket, this, Position + new Vector3(0f, 3f, 0f), Matrix.Identity, new Vector3(0f, 0.1f, 0f), 10f, 5000, false);
+                    Vector2 v2Pos= new Vector2(Position.X,Position.Y);
 
-                    rocketCooldown = 2000;
+                    if (fireswitch == 0)
+                    {
+                        ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, 0f),Position.Z), Matrix.Identity, new Vector3(Helper.AngleToVector(0f,3f), 0f), 4f, 2000, false);
+                        ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, -0.4f), Position.Z), Matrix.CreateRotationZ(-0.4f), new Vector3(Helper.AngleToVector(-0.4f, 3f), 0f), 4f, 2000, false);
+                        ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, 0.4f), Position.Z), Matrix.CreateRotationZ(0.4f), new Vector3(Helper.AngleToVector(0.4f, 3f), 0f), 4f, 2000, false);
+                    }
+                    else
+                    {
+                        ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, -0.2f), Position.Z), Matrix.CreateRotationZ(-0.2f), new Vector3(Helper.AngleToVector(-0.2f, 3f), 0f), 4f, 2000, false);
+                        ProjectileController.Instance.Spawn(ProjectileType.Laser3, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, 0.2f), Position.Z), Matrix.CreateRotationZ(0.2f), new Vector3(Helper.AngleToVector(0.2f, 3f), 0f), 4f, 2000, false);
+                    }
+
+                    if (pattern == "weapon.fire.spread.wings")
+                    {
+                        if(fireswitch==0) ProjectileController.Instance.Spawn(ProjectileType.Laser4, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, -MathHelper.PiOver2), Position.Z), Matrix.CreateRotationZ(-MathHelper.PiOver2) * Matrix.CreateRotationY(MathHelper.PiOver2), new Vector3(Helper.AngleToVector(-MathHelper.PiOver2, 3f), 0f), 5f, 2000, false);
+                        else ProjectileController.Instance.Spawn(ProjectileType.Laser4, this, new Vector3(Helper.PointOnCircle(ref v2Pos, 3f, MathHelper.PiOver2), Position.Z), Matrix.CreateRotationZ(MathHelper.PiOver2) * Matrix.CreateRotationY(MathHelper.PiOver2), new Vector3(Helper.AngleToVector(MathHelper.PiOver2, 3f), 0f), 5f, 2000, false);
+                    }
+
+                    fireswitch = 1 - fireswitch;
+                    // [SFX-LASER] sfxLaser.Play(0.4f, 0.2f, 0f);
+                    break;
                 }
             }
-
-            
         }
 
         void CheckLevelUp()
@@ -305,7 +295,7 @@ namespace VoxelShooter
         private void Powerup()
         {
             powerupLevel++;
-            if (powerupLevel >= 2) orbActive = true;
+            weapons.Equip(powerupLevel);     // the packages this level unlocks; the orb and rocket follow from what Osmosis grants
             // [SFX-POWERUP] sfxPowerup.Play(1f, 0f, 0f);
         }
 
@@ -373,8 +363,7 @@ namespace VoxelShooter
             Dead           = false;
             hitAlpha       = 0f;
             knockback      = Vector3.Zero;
-            fireCooldown   = 0;
-            rocketCooldown = 0;
+            weapons.Reset(); weapons.Equip(0);
             hitImmunityMs  = 0;
             powerupLevel   = 0;
             orbActive      = false;

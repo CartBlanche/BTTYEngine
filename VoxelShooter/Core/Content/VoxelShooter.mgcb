@@ -58,6 +58,9 @@
 #begin ship.bvx
 /copy:ship.bvx
 
+#begin weapons.json
+/copy:weapons.json
+
 #begin tiles.bvx
 /copy:tiles.bvx
 

@@ -1,0 +1,42 @@
+{
+  // The hero's weapons as Osmosis packages. Each unlocked power-up level adds one package to the ship; the ship is always in range of its own packages.
+  // The fire packages share one conflict group, so only the highest-priority one is granted at a time (a higher level replaces the lower pattern).
+  // Cooldowns are in seconds. Which bullets a pattern spawns is game code (Hero.cs); how often it may fire, and which levels unlock what, is data here.
+  // Add a level, change a rate or swap a pattern by editing this file; the "fire" hint makes the Fire action need one of the weapon.fire.* capabilities.
+  "capabilityRegistry": [
+    "weapon.fire.laser1", "weapon.fire.laser2", "weapon.fire.spread", "weapon.fire.spread.wings",
+    "weapon.rocket", "defense.orb"
+  ],
+  "packages": [
+    {
+      "id": "ship.level0.laser", "displayName": "Single laser", "sourceKind": "item", "priority": 0, "conflictGroup": "weapon.primary", "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1, "exitRadius": 2 },
+      "capabilities": [ { "capabilityId": "weapon.fire.laser1", "inputHints": ["fire"], "cooldownSeconds": 0.30 } ]
+    },
+    {
+      "id": "ship.level1.twin", "displayName": "Twin laser", "sourceKind": "item", "priority": 1, "conflictGroup": "weapon.primary", "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1, "exitRadius": 2 },
+      "capabilities": [ { "capabilityId": "weapon.fire.laser2", "inputHints": ["fire"], "cooldownSeconds": 0.20 } ]
+    },
+    {
+      "id": "ship.level2.orb", "displayName": "Orbiting shield", "sourceKind": "item", "priority": 0, "stackMode": "additive",
+      "activationRules": { "enterRadius": 1, "exitRadius": 2 },
+      "capabilities": [ { "capabilityId": "defense.orb" } ]
+    },
+    {
+      "id": "ship.level3.spread", "displayName": "Spread shot", "sourceKind": "item", "priority": 3, "conflictGroup": "weapon.primary", "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1, "exitRadius": 2 },
+      "capabilities": [ { "capabilityId": "weapon.fire.spread", "inputHints": ["fire"], "cooldownSeconds": 0.15 } ]
+    },
+    {
+      "id": "ship.level4.wings", "displayName": "Spread shot with wing lasers", "sourceKind": "item", "priority": 4, "conflictGroup": "weapon.primary", "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1, "exitRadius": 2 },
+      "capabilities": [ { "capabilityId": "weapon.fire.spread.wings", "inputHints": ["fire"], "cooldownSeconds": 0.15 } ]
+    },
+    {
+      "id": "ship.level5.rocket", "displayName": "Rocket launcher", "sourceKind": "item", "priority": 0, "stackMode": "additive",
+      "activationRules": { "enterRadius": 1, "exitRadius": 2 },
+      "capabilities": [ { "capabilityId": "weapon.rocket", "cooldownSeconds": 2.0 } ]
+    }
+  ]
+}
