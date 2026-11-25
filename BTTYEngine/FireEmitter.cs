@@ -1,4 +1,5 @@
 using Microsoft.Xna.Framework;
+using BTTYEngine.Sim;
 using System;
 
 namespace BTTYEngine
@@ -42,30 +43,80 @@ namespace BTTYEngine
         public float CellHeight = Voxel.SIZE;
         public float LayerSpacing = Voxel.SIZE;
 
-        public float SourceStrength = 1f;
-        public int SourceJitter = 8;
-        public int DecayMax = 3;
-        public int HorizontalDrift = 1;
-        public float LayerBleed = 0.30f;
+        public const float DefaultSourceStrength = 1f;
+        public const int DefaultSourceJitter = 8;
+        public const int DefaultDecayMax = 3;
+        public const int DefaultHorizontalDrift = 1;
+        public const float DefaultLayerBleed = 0.30f;
+        public const float DefaultParticleSpawnRate = 70f;
+        public const int DefaultMaxParticlesPerFrame = 12;
+        public const int DefaultMinParticleIntensity = 8;
+        public const float DefaultParticleScale = 0.20f;
+        public const double DefaultParticleLifeMs = 800;
+        public const float DefaultEmberLift = 0.028f;
+        public const float DefaultEmberRandomX = 0.018f;
+        public const float DefaultEmberRandomDepth = 0.018f;
+        public const int DefaultMinLightIntensity = 12;
+        public const float DefaultLightRadius = 12f;
+        public const float DefaultLightRadiusOverdrive = 10f;
+        public const float DefaultLightIntensity = 0.50f;
+        public const float DefaultLightIntensityOverdrive = 0.70f;
 
-        public float ParticleSpawnRate = 70f;     // particles/sec at full source strength
-        public int MaxParticlesPerFrame = 12;
-        public int MinParticleIntensity = 8;
-        public float ParticleScale = 0.20f;
-        public double ParticleLifeMs = 800;
-        public float EmberLift = 0.028f;
-        public float EmberRandomX = 0.018f;
-        public float EmberRandomDepth = 0.018f;
+        public float SourceStrength = DefaultSourceStrength;
+        public int SourceJitter = DefaultSourceJitter;
+        public int DecayMax = DefaultDecayMax;
+        public int HorizontalDrift = DefaultHorizontalDrift;
+        public float LayerBleed = DefaultLayerBleed;
 
-        public int MinLightIntensity = 12;
-        public float LightRadius = 12f;
-        public float LightRadiusOverdrive = 10f;
-        public float LightIntensity = 0.50f;
-        public float LightIntensityOverdrive = 0.70f;
+        public float ParticleSpawnRate = DefaultParticleSpawnRate;     // particles/sec at full source strength
+        public int MaxParticlesPerFrame = DefaultMaxParticlesPerFrame;
+        public int MinParticleIntensity = DefaultMinParticleIntensity;
+        public float ParticleScale = DefaultParticleScale;
+        public double ParticleLifeMs = DefaultParticleLifeMs;
+        public float EmberLift = DefaultEmberLift;
+        public float EmberRandomX = DefaultEmberRandomX;
+        public float EmberRandomDepth = DefaultEmberRandomDepth;
+
+        public int MinLightIntensity = DefaultMinLightIntensity;
+        public float LightRadius = DefaultLightRadius;
+        public float LightRadiusOverdrive = DefaultLightRadiusOverdrive;
+        public float LightIntensity = DefaultLightIntensity;
+        public float LightIntensityOverdrive = DefaultLightIntensityOverdrive;
+
+        /// <summary>Random source for all fire behaviour. Seed it for reproducible fire; default is seeded from Helper.Random.</summary>
+        public SimRng Rng;
+
+        /// <summary>Restores every tuning value to its default and clears the grid (used when an emitter is reused from a pool).</summary>
+        public void ResetTuning()
+        {
+            Active = true;
+            AxisRight = Vector3.UnitX; AxisUp = Vector3.UnitY; AxisDepth = Vector3.UnitZ;
+            CellWidth = Voxel.SIZE; CellHeight = Voxel.SIZE; LayerSpacing = Voxel.SIZE;
+            SourceStrength = DefaultSourceStrength; SourceJitter = DefaultSourceJitter; DecayMax = DefaultDecayMax;
+            HorizontalDrift = DefaultHorizontalDrift; LayerBleed = DefaultLayerBleed;
+            ParticleSpawnRate = DefaultParticleSpawnRate; MaxParticlesPerFrame = DefaultMaxParticlesPerFrame;
+            MinParticleIntensity = DefaultMinParticleIntensity; ParticleScale = DefaultParticleScale;
+            ParticleLifeMs = DefaultParticleLifeMs; EmberLift = DefaultEmberLift;
+            EmberRandomX = DefaultEmberRandomX; EmberRandomDepth = DefaultEmberRandomDepth;
+            MinLightIntensity = DefaultMinLightIntensity; LightRadius = DefaultLightRadius;
+            LightRadiusOverdrive = DefaultLightRadiusOverdrive; LightIntensity = DefaultLightIntensity;
+            LightIntensityOverdrive = DefaultLightIntensityOverdrive;
+            Clear();
+        }
+
+        public int HottestIntensity => hottestIntensity;
+
+        /// <summary>Fingerprint of the fire grid, for determinism tests and the headless runner.</summary>
+        public ulong StateHash()
+        {
+            var h = SimHash.Create();
+            for (int i = 0; i < firePixels.Length; i++) h.Add(firePixels[i]);
+            return h.Value;
+        }
 
         int MaxIntensity => Palette.Length - 1;
 
-        public FireEmitter(int width, int height, int depthLayers, Vector3 position)
+        public FireEmitter(int width, int height, int depthLayers, Vector3 position, ulong? seed = null)
         {
             if (width < 2) throw new ArgumentOutOfRangeException(nameof(width));
             if (height < 2) throw new ArgumentOutOfRangeException(nameof(height));
@@ -75,6 +126,7 @@ namespace BTTYEngine
             Height = height;
             DepthLayers = depthLayers;
             Position = position;
+            Rng = new SimRng(seed ?? (ulong)Helper.Random.NextInt64());
 
             int pixelCount = Width * Height * DepthLayers;
             firePixels = new int[pixelCount];
@@ -101,12 +153,15 @@ namespace BTTYEngine
             UpdateHotspot();
         }
 
-        public void EmitParticles(GameTime gameTime, ParticleController particles)
+        public void EmitParticles(GameTime gameTime, IParticleSink particles)
+            => EmitParticles(gameTime.ElapsedGameTime.TotalSeconds, particles);
+
+        public void EmitParticles(double elapsedSeconds, IParticleSink particles)
         {
             if (!Active || particles == null) return;
 
             float source = MathHelper.Clamp(SourceStrength, 0f, 1f);
-            particleBudget += (float)gameTime.ElapsedGameTime.TotalSeconds * ParticleSpawnRate * source;
+            particleBudget += (float)elapsedSeconds * ParticleSpawnRate * source;
             int spawnCount = Math.Min(MaxParticlesPerFrame, (int)particleBudget);
             if (spawnCount <= 0) return;
             particleBudget -= spawnCount;
@@ -114,19 +169,19 @@ namespace BTTYEngine
             int attempts = spawnCount * 8;
             for (int i = 0; i < attempts && spawnCount > 0; i++)
             {
-                int x = Helper.Random.Next(0, Width);
-                int y = Helper.Random.Next(0, Height);
-                int layer = Helper.Random.Next(0, DepthLayers);
+                int x = Rng.NextInt(0, Width);
+                int y = Rng.NextInt(0, Height);
+                int layer = Rng.NextInt(0, DepthLayers);
                 int idx = ToIndex(x, y, layer);
                 int intensity = firePixels[idx];
                 if (intensity < MinParticleIntensity) continue;
-                if (Helper.Random.Next(MaxIntensity + 1) > intensity) continue;
+                if (Rng.NextInt(MaxIntensity + 1) > intensity) continue;
 
                 Vector3 pos = GetCellWorldPosition(x, y, layer);
                 Vector3 speed = new Vector3(
-                    Helper.RandomFloat(-EmberRandomX, EmberRandomX),
-                    -EmberLift + Helper.RandomFloat(-EmberLift * 0.25f, EmberLift * 0.25f),
-                    Helper.RandomFloat(-EmberRandomDepth, EmberRandomDepth));
+                    Rng.NextFloat(-EmberRandomX, EmberRandomX),
+                    -EmberLift + Rng.NextFloat(-EmberLift * 0.25f, EmberLift * 0.25f),
+                    Rng.NextFloat(-EmberRandomDepth, EmberRandomDepth));
                 particles.Spawn(pos, speed, ParticleScale, Palette[intensity], ParticleLifeMs, false);
                 spawnCount--;
             }
@@ -154,7 +209,7 @@ namespace BTTYEngine
             {
                 for (int x = 0; x < Width; x++)
                 {
-                    int jitter = Helper.Random.Next(0, SourceJitter + 1);
+                    int jitter = Rng.NextInt(0, SourceJitter + 1);
                     int sourceIntensity = Math.Max(0, sourceBase - jitter);
                     int sourceIndex = ToIndex(x, Height - 1, layer);
                     firePixels[sourceIndex] = sourceIntensity;
@@ -174,11 +229,11 @@ namespace BTTYEngine
                         int below = firePixels[ToIndex(x, y + 1, layer)];
                         if (below <= 0) continue;
 
-                        int decay = Helper.Random.Next(0, DecayMax + 1);
+                        int decay = Rng.NextInt(0, DecayMax + 1);
                         int newIntensity = below - decay;
                         if (newIntensity <= 0) continue;
 
-                        int drift = Helper.Random.Next(-HorizontalDrift, HorizontalDrift + 1);
+                        int drift = Rng.NextInt(-HorizontalDrift, HorizontalDrift + 1);
                         int targetX = Math.Clamp(x + drift, 0, Width - 1);
                         int target = ToIndex(targetX, y, layer);
 

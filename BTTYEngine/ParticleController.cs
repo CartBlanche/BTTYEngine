@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace BTTYEngine
 {
-    public class ParticleController
+    public class ParticleController : IParticleSink
     {
         const int MAX_PARTICLES = 300;
 
