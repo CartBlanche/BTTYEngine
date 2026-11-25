@@ -34,7 +34,7 @@ namespace BTTYEngine.Tests
         public void HumanoidLoadsWithAllPartsAndJoints()
         {
             var s = Humanoid();
-            Assert.Equal(13, s.JointCount);
+            Assert.Equal(15, s.JointCount);          // 13 jointed parts plus a wrist pivot on each arm
             Assert.Equal(13, s.Parts.Count);
             Assert.Equal(0, s.IndexOf("hips"));
             Assert.True(s.IndexOf("kneeL") > s.IndexOf("hipL"));     // parents come first

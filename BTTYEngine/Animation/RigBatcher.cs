@@ -54,6 +54,21 @@ namespace BTTYEngine.Animation
             }
         }
 
+        /// <summary>Adds a single part (a held weapon, a hat) with its own world matrix.</summary>
+        public void AddPart(VoxelPart part, in Matrix world)
+        {
+            var src = part.Vertices; var idx = part.Indices;
+            RigBatch batch = Current(src.Length);
+            int baseV = batch.VertexCount, baseI = baseV / 4 * 6;
+            for (int v = 0; v < src.Length; v++)
+            {
+                var n = Vector3.Normalize(Vector3.TransformNormal(src[v].normal, world));
+                batch.Vertices[baseV + v] = new VertexPositionNormalColor(Vector3.Transform(src[v].position, world), n, src[v].color);
+            }
+            for (int i = 0; i < idx.Length; i++) batch.Indices[baseI + i] = (short)(idx[i] + baseV);
+            batch.VertexCount += src.Length;
+        }
+
         RigBatch Current(int need)
         {
             if (_used > 0 && _batches[_used - 1].VertexCount + need <= RigBatch.MaxVertices) return _batches[_used - 1];

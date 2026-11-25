@@ -514,3 +514,88 @@ namespace BTTYEngine.Tests
         }
     }
 }
+
+namespace BTTYEngine.Tests
+{
+    public class TwoBoneIkTests
+    {
+        static Skeleton Rig()
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json"))) dir = Path.GetDirectoryName(dir);
+            var r = RigDb.LoadFromFiles(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json")); Assert.True(r.Ok);
+            r.Value.TryRig("humanoid", out var s); return s;
+        }
+
+        static Vector3 Pos(Skeleton rig, Pose pose, Matrix root, string joint)
+        {
+            var m = new Matrix[rig.JointCount]; rig.EvaluateJoints(pose, root, m); return m[rig.IndexOf(joint)].Translation;
+        }
+
+        [Fact]
+        public void TheFootLandsOnAReachableTargetAndBoneLengthsHold()
+        {
+            var rig = Rig(); var pose = rig.NewPose(); var root = Matrix.Identity; var scratch = new Matrix[rig.JointCount];
+            var ik = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL");
+            var m0 = new Matrix[rig.JointCount]; rig.EvaluateJoints(pose, root, m0);
+            float l1 = Vector3.Distance(m0[rig.IndexOf("hipL")].Translation, m0[rig.IndexOf("kneeL")].Translation);
+            float l2 = Vector3.Distance(m0[rig.IndexOf("kneeL")].Translation, m0[rig.IndexOf("ankleL")].Translation);
+            var hip = m0[rig.IndexOf("hipL")].Translation;
+            var target = hip + new Vector3(0.1f, -(l1 + l2) * 0.8f, 0.5f * (l1 + l2) * 0.4f);
+            Assert.True(ik.Solve(pose, root, target, hip + new Vector3(0, -0.2f, 3f), 1f, scratch));
+            Assert.True(Vector3.Distance(Pos(rig, pose, root, "ankleL"), target) < 1e-3f);
+            Assert.Equal(l1, Vector3.Distance(Pos(rig, pose, root, "hipL"), Pos(rig, pose, root, "kneeL")), 3);
+            Assert.Equal(l2, Vector3.Distance(Pos(rig, pose, root, "kneeL"), Pos(rig, pose, root, "ankleL")), 3);
+            Assert.True(Pos(rig, pose, root, "kneeL").Z > hip.Z, "the knee bends towards the pole (forward)");
+        }
+
+        [Fact]
+        public void AnOutOfReachTargetStraightensTheLimbTowardsIt()
+        {
+            var rig = Rig(); var pose = rig.NewPose(); var root = Matrix.Identity; var scratch = new Matrix[rig.JointCount];
+            var ik = new TwoBoneIk(rig, "shoulderR", "elbowR", "handR");
+            var s = Pos(rig, pose, root, "shoulderR");
+            var far = s + new Vector3(0, 0, 50f);
+            Assert.False(ik.Solve(pose, root, far, null, 1f, scratch));
+            var hand = Pos(rig, pose, root, "handR");
+            var dir = Vector3.Normalize(hand - s);
+            Assert.True(Vector3.Dot(dir, Vector3.UnitZ) > 0.999f);
+        }
+
+        [Fact]
+        public void WeightZeroLeavesThePoseAndHalfIsBetween()
+        {
+            var rig = Rig(); var pose = rig.NewPose(); var root = Matrix.Identity; var scratch = new Matrix[rig.JointCount];
+            var ik = new TwoBoneIk(rig, "hipR", "kneeR", "ankleR");
+            var start = Pos(rig, pose, root, "ankleR");
+            var target = start + new Vector3(0, 0.3f, 0.4f);
+            var p0 = rig.NewPose(); p0.CopyFrom(pose);
+            ik.Solve(p0, root, target, null, 0f, scratch);
+            Assert.Equal(start, Pos(rig, p0, root, "ankleR"));
+            var p1 = rig.NewPose(); p1.CopyFrom(pose); ik.Solve(p1, root, target, null, 1f, scratch);
+            var ph = rig.NewPose(); ph.CopyFrom(pose); ik.Solve(ph, root, target, null, 0.5f, scratch);
+            float dFull = Vector3.Distance(Pos(rig, p1, root, "ankleR"), start), dHalf = Vector3.Distance(Pos(rig, ph, root, "ankleR"), start);
+            Assert.True(dHalf > 0.05f && dHalf < dFull);
+        }
+
+        [Fact]
+        public void BadChainsAreRejected()
+        {
+            var rig = Rig();
+            Assert.Throws<ArgumentException>(() => new TwoBoneIk(rig, "hipL", "kneeR", "ankleL"));
+            Assert.Throws<ArgumentException>(() => new TwoBoneIk(rig, "hipL", "kneeL", "tail"));
+        }
+
+        [Fact]
+        public void TheSolveWorksUnderARotatedAndMovedRoot()
+        {
+            var rig = Rig(); var pose = rig.NewPose(); var scratch = new Matrix[rig.JointCount];
+            var root = Matrix.CreateRotationY(1.1f) * Matrix.CreateTranslation(5, 0, -3);
+            var ik = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL");
+            var hip = Pos(rig, pose, root, "hipL");
+            var target = hip + new Vector3(0.05f, -0.5f, 0.1f);
+            ik.Solve(pose, root, target, null, 1f, scratch);
+            Assert.True(Vector3.Distance(Pos(rig, pose, root, "ankleL"), target) < 1e-3f);
+        }
+    }
+}

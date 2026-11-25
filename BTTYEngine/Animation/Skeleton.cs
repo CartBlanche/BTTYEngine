@@ -145,6 +145,18 @@ namespace BTTYEngine.Animation
             }
         }
 
+        /// <summary>Just the joint world matrices (no part matrices), for solvers that only need joint positions.</summary>
+        public void EvaluateJoints(Pose pose, in Matrix root, Matrix[] jointWorld)
+        {
+            for (int i = 0; i < Joints.Count; i++)
+            {
+                var j = Joints[i];
+                var local = Matrix.CreateFromQuaternion(pose.Rotations[i]);
+                local.Translation = j.Offset + (j.Parent < 0 ? pose.RootTranslation : Vector3.Zero);
+                jointWorld[i] = j.Parent < 0 ? local * root : local * jointWorld[j.Parent];
+            }
+        }
+
         /// <summary>Position of a joint in the world for a pose (convenience for tests, IK targets and gizmos).</summary>
         public Vector3 JointPosition(Pose pose, in Matrix root, int joint)
         {
