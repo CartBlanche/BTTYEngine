@@ -34,7 +34,44 @@ namespace BTTYEngine.Animation
             }
         }
 
-        public VoxelPart(string name, AnimChunk chunk, Vector3 pivot) { Name = name; Chunk = chunk; Pivot = pivot; }
+        /// <summary>The sideways shrink applied to the mesh (see <see cref="Box"/>). Kept so a baked model can rebuild the same part.</summary>
+        public float Inset { get; }
+
+        public VoxelPart(string name, AnimChunk chunk, Vector3 pivot, float inset = 0f) { Name = name; Chunk = chunk; Pivot = pivot; Inset = inset; }
+
+        /// <summary>
+        /// Builds a part from explicit coloured voxels (for example a model imported from a .vox file), meshes it, and applies the same
+        /// <paramref name="inset"/> as <see cref="Box"/>. Voxels outside the size are ignored. No graphics device is needed.
+        /// </summary>
+        public static VoxelPart FromVoxels(string name, int sx, int sy, int sz, IEnumerable<(int x, int y, int z, Color color)> voxels, Vector3 pivot, float inset = 0f)
+        {
+            var chunk = new AnimChunk(sx, sy, sz, false);
+            foreach (var v in voxels) chunk.SetVoxel(v.x, v.y, v.z, true, v.color);
+            chunk.UpdateMesh();
+            var part = new VoxelPart(name, chunk, pivot, inset);
+            part.ApplyInset();
+            return part;
+        }
+
+        /// <summary>Every active voxel in x, then y, then z order, for saving or comparing parts.</summary>
+        public IEnumerable<(int x, int y, int z, Color color)> ActiveVoxels()
+        {
+            for (int z = 0; z < SizeZ; z++) for (int y = 0; y < SizeY; y++) for (int x = 0; x < SizeX; x++)
+                if (Chunk.Voxels[x, y, z].Active) yield return (x, y, z, Chunk.Voxels[x, y, z].Color);
+        }
+
+        void ApplyInset()
+        {
+            if (Inset <= 0f) return;
+            var c = PivotInMesh; float k = 1f - Inset;
+            var v = Chunk.VertexArray;
+            for (int i = 0; i < v.Length; i++)
+            {
+                var pos = v[i].position;
+                pos.X = c.X + (pos.X - c.X) * k; pos.Z = c.Z + (pos.Z - c.Z) * k;
+                v[i].position = pos;
+            }
+        }
 
         /// <summary>
         /// Builds a solid box of voxels with a gentle two-tone shading (so turning is visible) and optional marked voxels, and meshes it.
@@ -54,18 +91,8 @@ namespace BTTYEngine.Animation
             }
             if (marks != null) foreach (var m in marks) chunk.SetVoxel(m.x, m.y, m.z, true, m.color);
             chunk.UpdateMesh();
-            var part = new VoxelPart(name, chunk, pivot);
-            if (inset > 0f)
-            {
-                var c = part.PivotInMesh; float k = 1f - inset;
-                var v = chunk.VertexArray;
-                for (int i = 0; i < v.Length; i++)
-                {
-                    var pos = v[i].position;
-                    pos.X = c.X + (pos.X - c.X) * k; pos.Z = c.Z + (pos.Z - c.Z) * k;
-                    v[i].position = pos;
-                }
-            }
+            var part = new VoxelPart(name, chunk, pivot, inset);
+            part.ApplyInset();
             return part;
         }
     }
