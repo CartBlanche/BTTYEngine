@@ -142,15 +142,15 @@ A full keyframe clip editor, BVH/glTF import, ragdoll and Motion Matching are ex
 | D4 | **Desktop first**; mobile efficiency and memory later | Mobile budgets, vertex-buffer caching and device profiling move to a later hardening phase. Design stays allocation-free and sparse, but no device testing now. The 1 ms Android budget in the demo criteria becomes a later stretch target. |
 | D5 | First animated character is a **new humanoid** made for the demo | Does not touch the player hero or any enemy. D0 art is a new 6 to 8 part humanoid. |
 
-| D6 | MonoGame is pinned to **3.8.5.4986-develop** | All csproj package references move from `4405-develop` to `4986-develop`. The local feed (`~/Downloads/mg-nuget`) holds that version. |
+| D6 | MonoGame is pinned to **3.8.5.4986-develop, locally only** | The `4986` pins live in the owner's working tree and are **not committed**, because CI cannot use `4986` yet. Committed csproj files stay on `4405-develop`. The local feed (`~/Downloads/mg-nuget`) holds `4986`. The new test project references `4986`, so it will not restore on CI until CI can. |
 | D7 | `Voxel` grows to 10 bytes with a new material byte | F0.7 adds `Material` as a new field, not packed into `Type`. |
-| D8 | Solution files: owner says they were updated to `.slnx` with valid projects inside | **No `.slnx` file was found on disk** when checked (only `VoxelShooter.sln` at the root and in `VoxelShooter/`). Solution files are left untouched until the file appears. |
+| D8 | Convert the old `.sln` to `.slnx` with valid projects | Done: root `VoxelShooter.slnx` generated with `dotnet sln migrate`; all projects resolve. The old `VoxelShooter.sln` files are kept for now (the READMEs reference `VoxelShooter.sln`). `Tools/VoxSplit` is not in it yet because it is untracked. |
 | D9 | Demos adopt `SimClock` first; the game adopts later, after a feature is proven | Matches the plan. VoxelShooter is untouched during Phases 0 to 3. |
 
 ### 10.2 Still open
 
-1. **Public package source for CI.** `4986-develop` is only on the local feed. Which public feed serves it, so a tracked `NuGet.Config` can replace the personal one? Until then CI restore for that version is unverified.
-2. **The `.slnx`.** Where is it? Is it saved?
+1. **Old solution files.** Delete the old `.sln` files and update the two README references to `VoxelShooter.slnx`?
+2. **Add `Tools/VoxSplit` to the `.slnx`** once it is tracked?
 3. **Phase 0 progress** is tracked in section 12.
 
 ## 11. How agents will be used
@@ -169,5 +169,6 @@ Agents will not install packages or change CI without your explicit approval.
 
 | Status | Item | Notes |
 |---|---|---|
-| Not started | F0.1 build hygiene | See below as it progresses |
-| Not started | F0.2 test project | |
+| Done | F0.1 build hygiene | Committed `26fc773`: CI on SDK 10 (both jobs), `global.json`, BEPU pinned to exactly `2.4.0`, `*.lscache` ignored. **Local only, uncommitted:** MonoGame `4986-develop` pins in all csproj files and `.config/dotnet-tools.json`. In that manifest `dotnet-mgcb-editor-linux` is removed because `4986-develop` of it is not in the local feed and `dotnet tool restore` fails without that change (the original `4405` manifest also failed to restore here). Verified by building BTTYEngine, TiledLib, TiledContentPipeline and the Desktop game; Android, iOS and Windows heads not built here. |
+| Done, uncommitted | F0.2 test project | `Tests/BTTYEngine.Tests` (xunit 2.9.3, Test SDK 17.14.1, runner 3.1.4, all from the local NuGet cache). 12 headless tests on `VoxelWorld`/`Chunk` pass: round trip, bounds, lazy chunk allocation, chunk boundaries, multi-layer Z (D3), null-safe neighbour queueing, rebuild flag. No CI test job yet (blocked on `4986`). |
+| Not started | F0.3 SimRng | Next |
