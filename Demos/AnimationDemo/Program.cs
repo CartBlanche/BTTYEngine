@@ -262,11 +262,17 @@ namespace AnimationDemo
 
         protected override IEnumerable<string> OverlayLines()
         {
-            yield return $"VOXEL PUPPET  parts {_rig.Parts.Count}  joints {_rig.JointCount}  quads per puppet {_rig.TotalQuads}";
-            yield return $"puppets {_count}  mode {(_batched ? "batched on the CPU" : "one draw per part")}";
-            yield return $"frame {_frameMs:0.0} ms ({1000.0 / Math.Max(0.1, _frameMs):0} fps)  pose and batch {_poseMs:0.00} ms  draw submit {_drawMs:0.00} ms  draw calls {_drawCalls}";
-            var first = _animators[0];
-            yield return "layers on: " + string.Join("  ", first.Layers.Where(l => l.Weight > 0.005f).Select(l => $"{l.Name} {l.Weight:0.00}"));
+            yield return "VOXEL PUPPET";
+            yield return $"puppets {_count}   {(_batched ? "CPU batched" : "one draw per part")}";
+            yield return $"parts {_rig.Parts.Count}  joints {_rig.JointCount}  quads each {_rig.TotalQuads}";
+            yield return "";
+            yield return $"frame {_frameMs:0.0} ms ({1000.0 / Math.Max(0.1, _frameMs):0} fps)";
+            yield return $"pose + batch {_poseMs:0.00} ms";
+            yield return $"draw submit {_drawMs:0.00} ms";
+            yield return $"draw calls {_drawCalls}";
+            yield return "";
+            yield return "layers (first puppet):";
+            foreach (var l in _animators[0].Layers) if (l.Weight > 0.005f) yield return $"  {l.Name,-10} {l.Weight:0.00}";
             if (_bench) yield return $"bench: step {Math.Min(_frame / (WarmFrames + MeasureFrames) + 1, _plan.Length)} of {_plan.Length}";
         }
     }

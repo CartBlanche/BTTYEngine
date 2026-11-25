@@ -217,9 +217,14 @@ namespace BTTYDemoHost
             if (HudVisible)
             {
                 _sprites.Begin();
-                _overlay.Draw(_sprites, OverlayLines(), ShowTelemetry ? Telemetry : null);
+                // The help panel sits on the right; the status column on the left wraps its lines so it never runs underneath.
                 var controls = new List<string>(ControlLines());
                 controls.AddRange(new[] { "ARROWS = Orbit", "W / S = Zoom", "Q / E = Height", "TAB = Details", "H = Hide HUD", "ESC = Quit" });
+                int panelChars = 0;
+                foreach (var c in controls) panelChars = System.Math.Max(panelChars, c.Length);
+                int panelPixels = panelChars * 6 * _overlay.Scale + 16 + 4;
+                _overlay.MaxChars = _overlay.CharsThatFit(GraphicsDevice.Viewport.Width - panelPixels - 12);
+                _overlay.Draw(_sprites, OverlayLines(), ShowTelemetry ? Telemetry : null);
                 _overlay.DrawPanel(_sprites, controls, GraphicsDevice.Viewport.Width);
                 _sprites.End();
             }

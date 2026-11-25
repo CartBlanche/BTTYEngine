@@ -15,6 +15,29 @@ namespace BTTYDemoHost
         public int Scale = 2;
         public bool Visible = true;
 
+        /// <summary>Widest a status line may be, in characters. Longer lines wrap onto the next row (indented), so the status column never runs under the help panel.</summary>
+        public int MaxChars = int.MaxValue;
+
+        /// <summary>The width in characters of the widest line of a panel, for sizing the status column next to it.</summary>
+        public int CharsThatFit(int pixelWidth) => System.Math.Max(10, (pixelWidth - 16) / (6 * Scale));
+
+        /// <summary>Wraps a line at spaces so no row is longer than <see cref="MaxChars"/>; continuation rows are indented two spaces.</summary>
+        public IEnumerable<string> Wrap(string line)
+        {
+            if (line == null || line.Length <= MaxChars) { yield return line ?? ""; yield break; }
+            string rest = line; bool first = true;
+            while (rest.Length > 0)
+            {
+                int limit = first ? MaxChars : MaxChars - 2;
+                if (rest.Length <= limit) { yield return (first ? "" : "  ") + rest; yield break; }
+                int cut = rest.LastIndexOf(' ', limit);
+                if (cut <= 0) cut = limit;
+                yield return (first ? "" : "  ") + rest.Substring(0, cut);
+                rest = rest.Substring(cut).TrimStart(' ');
+                first = false;
+            }
+        }
+
         public DebugOverlay(GraphicsDevice gd)
         {
             _pixel = new Texture2D(gd, 1, 1);
@@ -24,7 +47,8 @@ namespace BTTYDemoHost
         public void Draw(SpriteBatch sb, IEnumerable<string> lines, Telemetry telemetry = null, int eventLines = 6)
         {
             if (!Visible) return;
-            var all = new List<string>(lines);
+            var all = new List<string>();
+            foreach (var l in lines) all.AddRange(Wrap(l));
             if (telemetry != null)
             {
                 foreach (var c in telemetry.Counters()) all.Add($"{c.Key}: {c.Value}");
