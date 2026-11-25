@@ -80,23 +80,46 @@ namespace BTTYEngine
             Z_SIZE = Z_CHUNKS * Chunk.Z_SIZE;
         }
 
+        /// <summary>Minimum time between rebuild batches. Default preserves the original 10 ms.</summary>
+        public double RebuildIntervalMs = REDRAW_INTERVAL;
+        /// <summary>Most chunks rebuilt per batch. Default 1 preserves the original behaviour; fire demos raise it.</summary>
+        public int MaxRebuildsPerBatch = 1;
+        /// <summary>Optional wall-clock cap per batch in ms (at least one chunk is always rebuilt). 0 = no cap.</summary>
+        public double RebuildBudgetMs = 0;
+
+        public int PendingRebuilds => updateQueue.Count;
+        public long TotalRebuilds { get; private set; }
+        public long TotalRebuildsQueued { get; private set; }
+        public int LastBatchSize { get; private set; }
+
+        /// <summary>Rebuilds queued chunk meshes within the configured limits. Returns how many were rebuilt. Headless-safe.</summary>
+        public int ProcessRebuildQueue(double elapsedMs)
+        {
+            redrawTime += elapsedMs;
+            LastBatchSize = 0;
+            if (redrawTime <= RebuildIntervalMs || updateQueue.Count == 0) return 0;
+
+            redrawTime = 0;
+            long start = RebuildBudgetMs > 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            int max = Math.Max(1, MaxRebuildsPerBatch);
+            int done = 0;
+            while (done < max && updateQueue.Count > 0)
+            {
+                Chunk uC = updateQueue.Dequeue();
+                _inQueue.Remove(uC);
+                uC.UpdateMesh();
+                done++;
+                if (RebuildBudgetMs > 0 &&
+                    System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= RebuildBudgetMs) break;
+            }
+            TotalRebuilds += done;
+            LastBatchSize = done;
+            return done;
+        }
+
         public void Update(GameTime gameTime, ICamera gameCamera)
         {
-            // X_SIZE/Y_SIZE/Z_SIZE are fixed after construction, no per-frame recompute needed.
-            redrawTime += gameTime.ElapsedGameTime.TotalMilliseconds;
-            if (redrawTime > REDRAW_INTERVAL)
-            {
-                for(int i=0;i<1;i++)
-                {
-                    if (updateQueue.Count > 0)
-                    {
-                        redrawTime = 0;
-                        Chunk uC = updateQueue.Dequeue();
-                        _inQueue.Remove(uC);
-                        uC.UpdateMesh();
-                    }
-                }
-            }
+            ProcessRebuildQueue(gameTime.ElapsedGameTime.TotalMilliseconds);
 
             for (int z = 0; z < Z_CHUNKS; z++)
             {
@@ -248,15 +271,7 @@ namespace BTTYEngine
             Voxel before = vox;
             vox.Active = active;
 
-            // Queue this chunk and all neighbours for mesh rebuild.
-            // Clamp bounds up front so the inner loop body needs no guard check.
-            int x0 = Math.Max(c.worldX - 1, 0),          x1 = Math.Min(c.worldX + 1, X_CHUNKS - 1);
-            int y0 = Math.Max(c.worldY - 1, 0),          y1 = Math.Min(c.worldY + 1, Y_CHUNKS - 1);
-            int z0 = Math.Max(c.worldZ - 1, 0),          z1 = Math.Min(c.worldZ + 1, Z_CHUNKS - 1);
-            for (int xx = x0; xx <= x1; xx++)
-                for (int yy = y0; yy <= y1; yy++)
-                    for (int zz = z0; zz <= z1; zz++)
-                        AddToUpdateQueue(Chunks[xx, yy, zz]);
+            QueueChunksAffectedBy(c, x & (Chunk.X_SIZE - 1), y & (Chunk.Y_SIZE - 1), z & (Chunk.Z_SIZE - 1));
 
             VoxelChanged?.Invoke(new VoxelChange(x, y, z, before, vox));
         }
@@ -329,9 +344,27 @@ namespace BTTYEngine
 
         }
 
+        // A voxel's faces and ambient occlusion read at most one voxel away, so only neighbour chunks the voxel
+        // touches (local coordinate on a chunk edge) need rebuilding. Interior edits rebuild one chunk, not 27.
+        void QueueChunksAffectedBy(Chunk c, int lx, int ly, int lz)
+        {
+            int xl = lx == 0 ? -1 : 0, xh = lx == Chunk.X_SIZE - 1 ? 1 : 0;
+            int yl = ly == 0 ? -1 : 0, yh = ly == Chunk.Y_SIZE - 1 ? 1 : 0;
+            int zl = lz == 0 ? -1 : 0, zh = lz == Chunk.Z_SIZE - 1 ? 1 : 0;
+            for (int dx = xl; dx <= xh; dx++)
+                for (int dy = yl; dy <= yh; dy++)
+                    for (int dz = zl; dz <= zh; dz++)
+                    {
+                        int cx = c.worldX + dx, cy = c.worldY + dy, cz = c.worldZ + dz;
+                        if (cx < 0 || cy < 0 || cz < 0 || cx >= X_CHUNKS || cy >= Y_CHUNKS || cz >= Z_CHUNKS) continue;
+                        AddToUpdateQueue(Chunks[cx, cy, cz]);
+                    }
+        }
+
         void AddToUpdateQueue(Chunk c)
         {
             if (c == null || !_inQueue.Add(c)) return;
+            TotalRebuildsQueued++;
             c.Updated = true;
             updateQueue.Enqueue(c);
         }
