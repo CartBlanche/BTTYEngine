@@ -47,6 +47,8 @@ namespace OsmosisDemo
         const float StepWithCapability = 0.55f; // with it, one voxel (0.5) at a time
         string _blockedNote = "";
         bool _seated;
+        SourceInstance _held;          // the item being carried; its source follows the character, so it stays in contact
+        const float PickupReach = 1.3f;
         SourceInstance _seat;          // the chair being sat on (its reserved slot is taken while seated)
         int _frame;
 
@@ -91,6 +93,7 @@ namespace OsmosisDemo
                 World.SetVoxel(x, 1 + step, z, true, 1, VoxelType.Ground, new Color(190, 160, 120), new Color(150, 125, 95));
 
             _osmosis = new OsmosisRuntime(_db, Telemetry) { Flags = _flags };
+            _osmosis.Contact = src => src == _held;   // weapons require contact: they only count while held
             Clock.Add(_osmosis);
             // Sources, in world units (voxel x 0.5). Pistol and rifle are close enough that their radii overlap.
             _osmosis.AddSource("pistol1", "weapon.pistol.basic", 4f, 0.5f, 4f);
@@ -113,7 +116,7 @@ namespace OsmosisDemo
             _player = new Vector3(8f, 0.5f, 3f); _target = _player; _feetY = 0.25f; _hopT = 1f; _blockedNote = "";
             _osmosis.Reset();
             foreach (var s in _osmosis.Sources) s.Enabled = true;
-            _flags.Clear(); _flags.Add("grounded"); _flags.Add("handsFree"); _flags.Add("standing"); _seated = false; _seat = null;
+            _flags.Clear(); _flags.Add("grounded"); _flags.Add("handsFree"); _flags.Add("standing"); _seated = false; _seat = null; _held = null;
             _shots = _denied = 0; _message = ""; _lastFireTick = -1000;
             _ready = true; Paused = true;
         }
@@ -139,9 +142,10 @@ namespace OsmosisDemo
 
             if (Pressed(Keys.Space)) { if (_ready) { _ready = false; Paused = false; } else ResetScene(); }
             if (Pressed(Keys.P) && !_ready) Paused = !Paused;
-            if (Pressed(Keys.D1)) Toggle("handsFree");
             if (Pressed(Keys.D2)) Toggle("grounded");
             if (Pressed(Keys.C)) SitOrStand();
+            if (Pressed(Keys.F)) PickUp();
+            if (Pressed(Keys.G)) Drop();
             if (Pressed(Keys.D3)) { var st = _osmosis.Sources.First(x => x.SourceId == "stairs1"); st.Enabled = !st.Enabled; Telemetry.Event("stairs1", st.Enabled ? "enabled" : "disabled"); }
             if (Pressed(Keys.D4)) { var s = _osmosis.Sources.First(x => x.SourceId == "rifle1"); s.Enabled = !s.Enabled; Telemetry.Event("rifle1", s.Enabled ? "enabled" : "disabled"); }
 
@@ -166,6 +170,8 @@ namespace OsmosisDemo
                 int seg = Math.Min((int)(t / 3f), route.Length - 2);
                 float f = Math.Clamp((t - seg * 3f) / 3f, 0f, 1f);
                 _target = Vector3.Lerp(route[seg], route[seg + 1], f);
+                if (_frame == 330) PickUp();      // near the rifle
+                if (_frame == 700) Drop();
                 fire = _frame % 15 == 0;
                 aim = _player + new Vector3(0f, 0f, 3f);
             }
@@ -176,6 +182,7 @@ namespace OsmosisDemo
                 fire = m.LeftButton == ButtonState.Pressed;
             }
             if (!Paused) Move(dt);
+            if (_held != null) { _held.X = _player.X + 0.35f; _held.Y = _player.Y; _held.Z = _player.Z + 0.1f; }
             _osmosis.CharacterPosition = _player;
 
             if (fire && !Paused) TryFire(aim);
@@ -258,6 +265,36 @@ namespace OsmosisDemo
             _message = "sat down"; _messageTicks = 40; Telemetry.Event("sit", chair.SourceId);
         }
 
+        // Picking up and dropping are baseline abilities (spec section 1), so they are plain game code, not grants. Holding changes the character's
+        // state (handsFree off, armed on for a weapon) and keeps the item in contact, which is what the weapon packages ask for.
+        static bool IsItem(SourceInstance s) => s.Package.Kind == SourceKind.Item;
+
+        void PickUp()
+        {
+            if (_held != null) { _message = $"hands full: drop {_held.SourceId} first (G)"; _messageTicks = 40; return; }
+            if (_seated) { _message = "stand up first (C)"; _messageTicks = 40; return; }
+            SourceInstance best = null; float bestD = PickupReach;
+            foreach (var s in _osmosis.Sources)
+            {
+                if (!IsItem(s) || !s.Enabled) continue;
+                float d = Vector3.Distance(_player, new Vector3(s.X, s.Y, s.Z));
+                if (d <= bestD) { best = s; bestD = d; }
+            }
+            if (best == null) { _message = "nothing within reach to pick up"; _messageTicks = 40; return; }
+            _held = best;
+            _flags.Remove("handsFree"); if (best.Package.Id.StartsWith("weapon.")) _flags.Add("armed");
+            _message = $"picked up {best.SourceId}"; _messageTicks = 40; Telemetry.Event("pick up", best.SourceId);
+        }
+
+        void Drop()
+        {
+            if (_held == null) { _message = "you are not holding anything"; _messageTicks = 40; return; }
+            var item = _held; _held = null;
+            item.X = _player.X; item.Y = 0.5f; item.Z = _player.Z - 0.6f;     // set it down just in front of the character
+            _flags.Add("handsFree"); _flags.Remove("armed");
+            _message = $"dropped {item.SourceId}"; _messageTicks = 40; Telemetry.Event("drop", item.SourceId);
+        }
+
         void Toggle(string flag)
         {
             if (!_flags.Remove(flag)) _flags.Add(flag);
@@ -270,7 +307,7 @@ namespace OsmosisDemo
             var grant = _osmosis.Resolved.Grants.FirstOrDefault(g => g.CapabilityId == "weapon.fire");
             if (grant.Capability == null)
             {
-                _denied++; _message = "cannot fire: no source grants weapon.fire"; _messageTicks = 20; return;
+                _denied++; _message = _held == null ? "cannot fire: pick up a weapon first (F)" : "cannot fire: the weapon offers nothing right now (see the list below)"; _messageTicks = 30; return;
             }
             long cooldownTicks = (long)MathF.Round(grant.Capability.CooldownSeconds * 120f);
             if (Clock.Tick - _lastFireTick < cooldownTicks) return;
@@ -335,9 +372,10 @@ namespace OsmosisDemo
         {
             yield return "SPACE = Start / Reset";
             yield return "RMB (hold) = Walk";
-            yield return "LMB = Fire (needs weapon.fire)";
+            yield return "LMB = Fire (hold a weapon)";
             yield return "C = Sit / stand";
-            yield return "1 = Toggle handsFree";
+            yield return "F = Pick up";
+            yield return "G = Drop";
             yield return "2 = Toggle grounded";
             yield return "3 = Enable/disable stairs";
             yield return "4 = Enable/disable rifle1";
@@ -350,6 +388,12 @@ namespace OsmosisDemo
             yield return $"OSMOSIS  {state}   flags [{string.Join(", ", _flags.OrderBy(f => f, StringComparer.Ordinal))}]";
             yield return $"sources {_osmosis.SourceCount}  active {_osmosis.Candidates.Count}  grants {_osmosis.Resolved.Grants.Count}  shots {_shots}  denied {_denied}";
             if (_message.Length > 0) yield return "> " + _message;
+            if (_held != null) yield return $"holding {_held.SourceId}  (G to drop)";
+            else
+            {
+                var near = _osmosis.Sources.Where(x => IsItem(x) && x.Enabled && Vector3.Distance(_player, new Vector3(x.X, x.Y, x.Z)) <= PickupReach).OrderBy(x => x.SourceId, StringComparer.Ordinal).FirstOrDefault();
+                if (near != null) yield return $"F: pick up {near.SourceId} to use what it offers";
+            }
             if (_blockedNote.Length > 0) yield return "! " + _blockedNote;
             else if (_feetY > 0.4f) yield return $"on the stairs: {(_feetY - 0.25f) / Voxel.SIZE:0} step(s) up";
             foreach (var g in _osmosis.Resolved.Grants)

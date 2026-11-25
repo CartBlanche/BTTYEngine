@@ -6,6 +6,7 @@
     "interact.sit", "interact.stand", "interact.push"
   ],
   // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them.
+  // Weapons set requiresContact: they grant their capabilities only while the character is holding them (picking up and dropping are baseline abilities).
   "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated" ],
 
   "packages": [
@@ -16,11 +17,11 @@
       "priority": 10,
       "conflictGroup": "weapon.primary",
       "stackMode": "exclusive",
-      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0 },
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
       "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
       "capabilities": [
-        { "capabilityId": "weapon.fire",   "inputHints": ["fire"],   "conditions": ["handsFree", "standing"], "animationTags": ["aim_pistol", "recoil_light"], "ikHints": { "rightHand": "grip_r", "leftHand": "support_l" }, "cooldownSeconds": 0.25 },
-        { "capabilityId": "weapon.reload", "inputHints": ["reload"], "conditions": ["handsFree", "standing"], "animationTags": ["reload_pistol"] }
+        { "capabilityId": "weapon.fire",   "inputHints": ["fire"],   "conditions": ["standing"], "animationTags": ["aim_pistol", "recoil_light"], "ikHints": { "rightHand": "grip_r", "leftHand": "support_l" }, "cooldownSeconds": 0.25 },
+        { "capabilityId": "weapon.reload", "inputHints": ["reload"], "conditions": ["standing"], "animationTags": ["reload_pistol"] }
       ]
     },
     {
@@ -30,10 +31,10 @@
       "priority": 20,
       "conflictGroup": "weapon.primary",
       "stackMode": "exclusive",
-      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0 },
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
       "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
       "capabilities": [
-        { "capabilityId": "weapon.fire", "inputHints": ["fire"], "conditions": ["handsFree", "standing"], "animationTags": ["aim_rifle", "recoil_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "foregrip_l" }, "cooldownSeconds": 0.12 }
+        { "capabilityId": "weapon.fire", "inputHints": ["fire"], "conditions": ["standing"], "animationTags": ["aim_rifle", "recoil_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "foregrip_l" }, "cooldownSeconds": 0.12 }
       ]
     },
     {
