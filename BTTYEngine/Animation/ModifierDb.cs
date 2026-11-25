@@ -15,8 +15,10 @@ namespace BTTYEngine.Animation
     public sealed class ModifierDb
     {
         readonly Dictionary<string, TremorProfile> _profiles;
-        public IReadOnlyCollection<TremorProfile> Profiles => _profiles.Values;
-        ModifierDb(Dictionary<string, TremorProfile> p) { _profiles = p; }
+        readonly List<TremorProfile> _ordered;
+        /// <summary>Every preset, in the order the files define them.</summary>
+        public IReadOnlyList<TremorProfile> Profiles => _ordered;
+        ModifierDb(Dictionary<string, TremorProfile> p, List<TremorProfile> ordered) { _profiles = p; _ordered = ordered; }
         public bool TryProfile(string id, out TremorProfile profile) => _profiles.TryGetValue(id ?? "", out profile);
 
         /// <summary>Makes a running modifier from a preset, ready to drop into an additive <see cref="AnimLayer"/>.</summary>
@@ -25,7 +27,7 @@ namespace BTTYEngine.Animation
 
         public static LoadResult<ModifierDb> Load(Skeleton rig, params (string name, Stream stream)[] sources)
         {
-            var diags = new List<Diagnostic>(); var profiles = new Dictionary<string, TremorProfile>(StringComparer.Ordinal);
+            var diags = new List<Diagnostic>(); var profiles = new Dictionary<string, TremorProfile>(StringComparer.Ordinal); var ordered = new List<TremorProfile>();
             foreach (var (name, stream) in sources)
             {
                 ModifierFile file;
@@ -35,10 +37,11 @@ namespace BTTYEngine.Animation
                 foreach (var m in file.Modifiers)
                 {
                     var p = Build(rig, m, name, diags);
-                    if (p != null && !profiles.TryAdd(p.Id, p)) diags.Add(new Diagnostic(Severity.Error, "ANM202", $"Duplicate modifier id '{p.Id}'.", name));
+                    if (p == null) continue;
+                    if (profiles.TryAdd(p.Id, p)) ordered.Add(p); else diags.Add(new Diagnostic(Severity.Error, "ANM202", $"Duplicate modifier id '{p.Id}'.", name));
                 }
             }
-            return new LoadResult<ModifierDb>(diags.Any(d => d.Severity == Severity.Error) ? null : new ModifierDb(profiles), diags);
+            return new LoadResult<ModifierDb>(diags.Any(d => d.Severity == Severity.Error) ? null : new ModifierDb(profiles, ordered), diags);
         }
 
         public static LoadResult<ModifierDb> LoadFromFiles(Skeleton rig, params string[] paths)

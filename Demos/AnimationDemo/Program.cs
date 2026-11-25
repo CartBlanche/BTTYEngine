@@ -36,8 +36,9 @@ namespace AnimationDemo
         Pose _pose;
         ClipDb _clips;
         ModifierDb _modifiers;
-        static readonly string[] Conditions = { "none", "shiver", "drunk", "zombie", "palsy" };
+        string[] Conditions = { "none" };        // "none" plus every preset the modifiers file defines, in file order (so adding or removing a preset needs no code change)
         int _condition;                          // index into Conditions: one condition preset at a time
+        string _conditionArg;                    // --condition NAME, resolved once the presets are loaded
         readonly List<Animator> _animators = new List<Animator>();
         bool _walking = true;                       // the base motion: walk or idle
         bool _waving, _limp, _breathing = true, _stooped, _feetIk, _holding, _inertia, _child, _strideMatch;
@@ -90,7 +91,7 @@ namespace AnimationDemo
             if (arg == "--no-hud") { HudVisible = false; return true; }
             if (arg == "--wave") { _waving = true; return true; }
             if (arg == "--limp") { _limp = true; return true; }
-            if (arg == "--condition") { _condition = Math.Max(0, Array.IndexOf(Conditions, next())); return true; }   // none, shiver, drunk, zombie or palsy
+            if (arg == "--condition") { _conditionArg = next(); return true; }   // any preset id from the modifiers file, or none
             if (arg == "--stoop") { _stooped = true; return true; }
             if (arg == "--feet") { _feetIk = true; return true; }
             if (arg == "--inertia") { _inertia = true; return true; }
@@ -113,6 +114,12 @@ namespace AnimationDemo
             var modsLoaded = ModifierDb.LoadFromFiles(_rig, Path.Combine(AppContext.BaseDirectory, "Defs", "clips", "humanoid.modifiers.json"));
             if (!modsLoaded.Ok) throw new InvalidDataException("Modifier presets are invalid:\n" + string.Join("\n", modsLoaded.Diagnostics));
             _modifiers = modsLoaded.Value;
+            Conditions = new[] { "none" }.Concat(_modifiers.Profiles.Select(p => p.Id)).ToArray();
+            if (_conditionArg != null)
+            {
+                _condition = Array.IndexOf(Conditions, _conditionArg);
+                if (_condition < 0) { Console.Error.WriteLine($"Unknown condition '{_conditionArg}'. Available: {string.Join(", ", Conditions)}"); _condition = 0; }
+            }
             _legL = new TwoBoneIk(_rig, "hipL", "kneeL", "ankleL"); _legR = new TwoBoneIk(_rig, "hipR", "kneeR", "ankleR"); _armR = new TwoBoneIk(_rig, "shoulderR", "elbowR", "handR");
             _ikScratch = new Matrix[_rig.JointCount];
             _sword = VoxelPart.Box("sword", 1, 1, 9, new Color(190, 195, 205), new Vector3(0, 0, 1), new[] { (0, 0, 0, new Color(110, 70, 40)), (0, 0, 1, new Color(110, 70, 40)) });

@@ -268,7 +268,8 @@ namespace BTTYEngine.Tests
         public void ShippedPresetsLoadCleanAndBindToTheRig()
         {
             var rig = Rig(); var db = Presets(rig);
-            foreach (var id in new[] { "shiver", "drunk", "zombie", "palsy" }) Assert.True(db.TryProfile(id, out _), id);
+            Assert.NotEmpty(db.Profiles);                                  // whatever the file defines loads clean and binds to the rig (the file is free to change)
+            foreach (var p in db.Profiles) Assert.True(db.TryProfile(p.Id, out _), p.Id);
         }
 
         [Theory]
@@ -354,11 +355,12 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
-        public void PalsyTremorIsStrongerInTheRightArmThanTheLeftLeg()
+        public void ATremorOnOneArmMovesThatArmAndLeavesTheLegStill()
         {
-            var rig = Rig(); var db = Presets(rig);
-            var m = db.Create(rig, "palsy");
-            // Compare movement about the held posture: the spread of the angle over time.
+            var rig = Rig();
+            const string json = "{\"modifiers\":[{\"id\":\"arm\",\"hertz\":5.5,\"amplitude\":0.09,\"irregularity\":0.5,\"joints\":{\"elbowR\":{\"weight\":1.6,\"axes\":[1,0,0.2]}},\"bias\":{\"elbowR\":[-70,0,0]}}]}";
+            var db = ModifierDb.Load(rig, ("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)))).Value;
+            var m = db.Create(rig, "arm");
             float Spread(string joint)
             {
                 var pose = rig.NewPose(); int j = rig.IndexOf(joint); float lo = 9, hi = -9;
@@ -485,7 +487,7 @@ namespace BTTYEngine.Tests
                     Assert.True(rig.WithinLimits(raw), $"clip {id} at {t:0.00}s leaves the limits");
                 }
             }
-            foreach (var id in new[] { "shiver", "drunk", "zombie", "palsy" })
+            foreach (var id in mods.Profiles.Select(p => p.Id))
             {
                 var m = mods.Create(rig, id);
                 var anim = new Animator(rig) { EnforceLimits = false };
@@ -892,18 +894,16 @@ namespace BTTYEngine.Tests
 {
     public class WaveWithConditionsTests
     {
-        [Theory]
-        [InlineData("zombie")]
-        [InlineData("palsy")]
-        [InlineData("drunk")]
-        [InlineData("shiver")]
-        public void AWaveLaidOverACondition_KeepsTheWavingArmInsideItsLimitsAtEveryMoment(string condition)
+        [Fact]
+        public void AWaveLaidOverAnyPresetCondition_KeepsTheWavingArmInsideItsLimitsAtEveryMoment()
         {
             string dir = AppContext.BaseDirectory;
             while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json"))) dir = Path.GetDirectoryName(dir);
             var rig = RigDb.LoadFromFiles(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json")).Value; rig.TryRig("humanoid", out var s);
             var clips = ClipDb.LoadFromFiles(s, Path.Combine(dir, "Demos", "Defs", "clips", "humanoid.clips.json")).Value; clips.TryClip("wave", out var wave);
             var mods = ModifierDb.LoadFromFiles(s, Path.Combine(dir, "Demos", "Defs", "clips", "humanoid.modifiers.json")).Value;
+            foreach (var condition in mods.Profiles.Select(p => p.Id))
+            {
             var a = new Animator(s) { EnforceLimits = false };
             a.Add(new AnimLayer(condition, mods.Create(s, condition), LayerMode.Additive));
             a.Add(new AnimLayer("wave", new ClipSource(wave), LayerMode.Override, BoneMask.Subtree(s, "shoulderR")));     // above the condition: the override replaces the arm
@@ -915,6 +915,25 @@ namespace BTTYEngine.Tests
                 Assert.True(s.Joints[sh].Limits.Contains(pose.Rotations[sh], 0.02f), $"{condition}: shoulder out of limits at step {i}");
                 Assert.True(s.Joints[el].Limits.Contains(pose.Rotations[el], 0.02f), $"{condition}: elbow out of limits at step {i}");
             }
+            }
+        }
+    }
+}
+
+namespace BTTYEngine.Tests
+{
+    public class ModifierOrderTests
+    {
+        [Fact]
+        public void PresetsComeBackInFileOrderAndAnyNumberOfThemLoads()
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json"))) dir = Path.GetDirectoryName(dir);
+            var rig = RigDb.LoadFromFiles(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json")).Value; rig.TryRig("humanoid", out var s);
+            var two = ModifierDb.Load(s, ("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes("{\"modifiers\":[{\"id\":\"b\",\"rootBob\":1},{\"id\":\"a\",\"rootBob\":1}]}")))).Value;
+            Assert.Equal(new[] { "b", "a" }, two.Profiles.Select(p => p.Id));
+            var none = ModifierDb.Load(s, ("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes("{\"modifiers\":[]}"))));
+            Assert.True(none.Ok); Assert.Empty(none.Value.Profiles);
         }
     }
 }
