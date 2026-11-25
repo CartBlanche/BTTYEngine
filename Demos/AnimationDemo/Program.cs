@@ -265,15 +265,26 @@ namespace AnimationDemo
             var inv = Matrix.Invert(root);
             float stepTop = ((StepHeight - 1) * Voxel.SIZE + Voxel.HALF_SIZE);
             float x0 = StepX * Voxel.SIZE - Voxel.HALF_SIZE, x1 = x0 + StepSize * Voxel.SIZE, z0 = StepZ * Voxel.SIZE - Voxel.HALF_SIZE, z1 = z0 + StepSize * Voxel.SIZE;
-            foreach (var (ik, ankle, hip) in new[] { (_legL, _rig.IndexOf("ankleL"), _rig.IndexOf("hipL")), (_legR, _rig.IndexOf("ankleR"), _rig.IndexOf("hipR")) })
+            var legs = new[] { (ik: _legL, ankle: _rig.IndexOf("ankleL"), hip: _rig.IndexOf("hipL")), (ik: _legR, ankle: _rig.IndexOf("ankleR"), hip: _rig.IndexOf("hipR")) };
+            // Pass 1: where does each foot want to be, and does the body need to drop for the leg to reach it? The deepest need wins.
+            var targets = new Vector3?[2]; float drop = 0f;
+            for (int l = 0; l < 2; l++)
             {
                 _rig.EvaluateJoints(_pose, root, _ikScratch);
-                var local = Vector3.Transform(_ikScratch[ankle].Translation, inv);
-                float ground = (local.X > x0 && local.X < x1 && local.Z > z0 && local.Z < z1 ? stepTop : -Voxel.HALF_SIZE * 0f) + _soleOffset;
+                var local = Vector3.Transform(_ikScratch[legs[l].ankle].Translation, inv);
+                float ground = (local.X > x0 && local.X < x1 && local.Z > z0 && local.Z < z1 ? stepTop : 0f) + _soleOffset;
                 if (local.Y >= ground) continue;
-                var target = Vector3.Transform(new Vector3(local.X, ground, local.Z), root);
-                var pole = Vector3.Transform(Vector3.Transform(_ikScratch[hip].Translation, inv) + new Vector3(0, -0.3f, 3f), root);
-                ik.Solve(_pose, root, target, pole, 1f, _ikScratch);
+                targets[l] = Vector3.Transform(new Vector3(local.X, ground, local.Z), root);
+                drop = Math.Max(drop, legs[l].ik.DropNeeded(_pose, root, targets[l].Value, _ikScratch));
+            }
+            if (drop > 0f) _pose.RootTranslation += new Vector3(0, -drop / PuppetScale, 0);
+            // Pass 2: solve each leg onto its target, bending towards the front, inside the joint limits.
+            for (int l = 0; l < 2; l++)
+            {
+                if (targets[l] == null) continue;
+                _rig.EvaluateJoints(_pose, root, _ikScratch);
+                var pole = Vector3.Transform(Vector3.Transform(_ikScratch[legs[l].hip].Translation, inv) + new Vector3(0, -0.3f, 3f), root);
+                legs[l].ik.Solve(_pose, root, targets[l].Value, pole, 1f, _ikScratch);
             }
         }
 

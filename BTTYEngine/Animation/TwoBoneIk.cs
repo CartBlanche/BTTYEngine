@@ -28,7 +28,7 @@ namespace BTTYEngine.Animation
         /// (0 leaves the pose alone, 1 solves fully). Returns false if the limb was already out of reach or the target equals the root joint.
         /// <paramref name="joints"/> is scratch space with one matrix per joint.
         /// </summary>
-        public bool Solve(Pose pose, in Matrix root, Vector3 target, Vector3? pole, float weight, Matrix[] joints)
+        public bool Solve(Pose pose, in Matrix root, Vector3 target, Vector3? pole, float weight, Matrix[] joints, bool respectLimits = true)
         {
             if (weight <= 0f) return true;
             _rig.EvaluateJoints(pose, root, joints);
@@ -71,7 +71,31 @@ namespace BTTYEngine.Animation
                 pose.Rotations[Root] = Quaternion.Slerp(original.Item1, pose.Rotations[Root], weight);
                 pose.Rotations[Mid] = Quaternion.Slerp(original.Item2, pose.Rotations[Mid], weight);
             }
+            if (respectLimits)
+            {
+                // The analytic answer can bend a joint the wrong way (a knee backwards). Hold both joints inside their ranges; the foot may then miss
+                // the target slightly, which is the right trade: a plausible pose beats an exact but broken one.
+                var lr = _rig.Joints[Root].Limits; var lm = _rig.Joints[Mid].Limits;
+                if (lr != null) pose.Rotations[Root] = lr.Clamp(pose.Rotations[Root]);
+                if (lm != null) pose.Rotations[Mid] = lm.Clamp(pose.Rotations[Mid]);
+            }
             return reachable;
+        }
+
+        /// <summary>
+        /// How far the root joint must drop (world units, downwards, in the root's own scale) for the end joint to reach <paramref name="target"/>.
+        /// Zero when it is already within reach. Apply the result to the whole body (for instance <c>pose.RootTranslation</c>), then solve.
+        /// </summary>
+        public float DropNeeded(Pose pose, in Matrix root, Vector3 target, Matrix[] joints)
+        {
+            _rig.EvaluateJoints(pose, root, joints);
+            Vector3 a = joints[Root].Translation, b = joints[Mid].Translation, c = joints[End].Translation;
+            float reach = (Vector3.Distance(a, b) + Vector3.Distance(b, c)) * 0.999f;     // a hair short of straight so the knee never locks
+            if (Vector3.Distance(a, target) <= reach) return 0f;
+            float h2 = (target.X - a.X) * (target.X - a.X) + (target.Z - a.Z) * (target.Z - a.Z);
+            float have = a.Y - target.Y;                                                // how far the target is below the hip now
+            float span = h2 >= reach * reach ? 0f : MathF.Sqrt(reach * reach - h2);      // the vertical gap the leg can span at this sideways distance
+            return Math.Max(0f, have - span);
         }
 
         // Turns joint j (whose world position is pivot) so the direction pivot->from becomes pivot->to. The turn is applied in world space and then

@@ -594,8 +594,88 @@ namespace BTTYEngine.Tests
             var ik = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL");
             var hip = Pos(rig, pose, root, "hipL");
             var target = hip + new Vector3(0.05f, -0.5f, 0.1f);
-            ik.Solve(pose, root, target, null, 1f, scratch);
+            ik.Solve(pose, root, target, null, 1f, scratch, respectLimits: false);
             Assert.True(Vector3.Distance(Pos(rig, pose, root, "ankleL"), target) < 1e-3f);
+        }
+    }
+}
+
+namespace BTTYEngine.Tests
+{
+    public class IkFinishingTests
+    {
+        static Skeleton Rig()
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json"))) dir = Path.GetDirectoryName(dir);
+            var r = RigDb.LoadFromFiles(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json")); Assert.True(r.Ok);
+            r.Value.TryRig("humanoid", out var s); return s;
+        }
+        static Vector3 Pos(Skeleton rig, Pose pose, string joint) { var m = new Matrix[rig.JointCount]; rig.EvaluateJoints(pose, Matrix.Identity, m); return m[rig.IndexOf(joint)].Translation; }
+
+        [Fact]
+        public void TheKneeNeverBendsBackwardsEvenWhenThePoleAsksForIt()
+        {
+            var rig = Rig(); var pose = rig.NewPose(); var scratch = new Matrix[rig.JointCount];
+            var ik = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL");
+            var hip = Pos(rig, pose, "hipL");
+            ik.Solve(pose, Matrix.Identity, hip + new Vector3(0, -0.25f, 0.05f), hip + new Vector3(0, -0.2f, -3f), 1f, scratch);     // pole behind the body
+            Assert.True(rig.WithinLimits(pose, 0.01f));
+            var unlimited = rig.NewPose();
+            ik.Solve(unlimited, Matrix.Identity, hip + new Vector3(0, -0.25f, 0.05f), hip + new Vector3(0, -0.2f, -3f), 1f, scratch, respectLimits: false);
+            Assert.False(rig.WithinLimits(unlimited, 0.01f));
+        }
+
+        [Fact]
+        public void DropNeededIsZeroWithinReachAndLowersTheBodyEnoughOtherwise()
+        {
+            var rig = Rig(); var pose = rig.NewPose(); var scratch = new Matrix[rig.JointCount];
+            var ik = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL");
+            var ankle = Pos(rig, pose, "ankleL");
+            Assert.True(ik.DropNeeded(pose, Matrix.Identity, ankle, scratch) < 0.01f);       // standing straight is within reach, give or take the hair kept off full stretch
+            var low = ankle + new Vector3(0, -0.3f, 0);                       // a hole: the foot target is far below the leg's reach
+            float drop = ik.DropNeeded(pose, Matrix.Identity, low, scratch);
+            Assert.True(drop > 0.2f, $"{drop}");
+            pose.RootTranslation = new Vector3(0, -drop, 0);
+            Assert.True(ik.Solve(pose, Matrix.Identity, low, null, 1f, scratch, respectLimits: false));
+            Assert.True(Vector3.Distance(Pos(rig, pose, "ankleL"), low) < 1e-3f);
+        }
+
+        [Fact]
+        public void TheChainReachesAReachableTargetKeepsBoneLengthsAndFixesTheBase()
+        {
+            var rig = Rig(); var pose = rig.NewPose(); var scratch = new Matrix[rig.JointCount];
+            var chain = new FabrikChain(rig, "hips", "spine", "neck");
+            float l1 = Vector3.Distance(Pos(rig, pose, "hips"), Pos(rig, pose, "spine")), l2 = Vector3.Distance(Pos(rig, pose, "spine"), Pos(rig, pose, "neck"));
+            var basePos = Pos(rig, pose, "hips");
+            var target = basePos + new Vector3(0.6f, 0.85f * (l1 + l2), 0.9f);
+            chain.RespectLimits = false;
+            bool ok = chain.Solve(pose, Matrix.Identity, target, 1f, scratch);
+            Assert.True(ok, $"base {Pos(rig, pose, "hips")} from {basePos} spine {Pos(rig, pose, "spine")} tip {Pos(rig, pose, "neck")} target {target} l1 {l1} l2 {l2}");
+            Assert.True(Vector3.Distance(Pos(rig, pose, "neck"), target) < 0.01f);
+            Assert.Equal(l1, Vector3.Distance(Pos(rig, pose, "hips"), Pos(rig, pose, "spine")), 3);
+            Assert.Equal(l2, Vector3.Distance(Pos(rig, pose, "spine"), Pos(rig, pose, "neck")), 3);
+            Assert.Equal(basePos, Pos(rig, pose, "hips"));
+        }
+
+        [Fact]
+        public void AnOutOfReachTargetStraightensTheChainTowardsIt()
+        {
+            var rig = Rig(); var pose = rig.NewPose(); var scratch = new Matrix[rig.JointCount];
+            var chain = new FabrikChain(rig, "hips", "spine", "neck");
+            var b = Pos(rig, pose, "hips");
+            Assert.False(chain.Solve(pose, Matrix.Identity, b + new Vector3(0, 0, 30f), 1f, scratch));
+            var dir = Vector3.Normalize(Pos(rig, pose, "neck") - b);
+            Assert.True(Vector3.Dot(dir, Vector3.UnitZ) > 0.95f, $"{dir}");     // the spine's limits hold it a little short of straight
+        }
+
+        [Fact]
+        public void ChainsMustBeThreeOrMoreParentedJoints()
+        {
+            var rig = Rig();
+            Assert.Throws<ArgumentException>(() => new FabrikChain(rig, "hips", "spine"));
+            Assert.Throws<ArgumentException>(() => new FabrikChain(rig, "hips", "neck", "spine"));
+            Assert.Throws<ArgumentException>(() => new FabrikChain(rig, "hips", "spine", "tail"));
         }
     }
 }
