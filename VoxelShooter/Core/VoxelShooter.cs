@@ -78,6 +78,7 @@ namespace VoxelShooter
         EnemyController enemyController;
         ProjectileController projectileController;
         ParticleController particleController;
+        FireManager fireManager;
         PowerupController powerupController;
         Starfield gameStarfield;
 
@@ -222,6 +223,7 @@ namespace VoxelShooter
             projectileController = new ProjectileController(GraphicsDevice, _voxelEffect);
             projectileController.LoadContent(Content);
             particleController = new ParticleController(GraphicsDevice, _voxelEffect);
+            fireManager = new FireManager();
             powerupController = new PowerupController(GraphicsDevice);
             powerupController.LoadContent(Content);
             gameStarfield = new Starfield(GraphicsDevice);
@@ -280,6 +282,7 @@ namespace VoxelShooter
             // Clear and repopulate all controllers.
             enemyController.Reset(spawnLayer);
             projectileController.Reset();
+            fireManager.Reset();
             powerupController.Reset();
             gameStarfield.Reset();
 
@@ -340,6 +343,7 @@ namespace VoxelShooter
                 }
 
                 cameraManager.Update(gameTime, gameWorld);
+                fireManager.Update(gameTime, particleController);
                 particleController.Update(gameTime, cameraManager, gameWorld);
                 double explodeSecs = gameTime.ElapsedGameTime.TotalSeconds;
                 if (explodeSecs > 0) fps = MathHelper.Lerp((float)fps, (float)(1.0 / explodeSecs), 0.05f);
@@ -448,6 +452,7 @@ namespace VoxelShooter
             if (gameHero.hitAlpha >= 0.95f)
                 cameraManager.TriggerShake(5f);
             GamePad.SetVibration(PlayerIndex.One, gameHero.hitAlpha, gameHero.hitAlpha);
+            fireManager.Update(gameTime, particleController);
             particleController.Update(gameTime, cameraManager, gameWorld);
             powerupController.Update(gameTime, cameraManager, gameWorld, gameHero, scrollPos);
             gameStarfield.Update(gameTime, cameraManager, gameWorld, scrollSpeed);
@@ -473,6 +478,7 @@ namespace VoxelShooter
 
             gameWorld.ClearPointLights();
             projectileController.RegisterPointLights(gameWorld);
+            fireManager.RegisterPointLights(gameWorld);
             particleController.RegisterPointLights(gameWorld);
             var lights = gameWorld.PointLights;
             _voxelEffect.SetSun(gameWorld.SunDirection, gameWorld.SunColor, gameWorld.AmbientColor);

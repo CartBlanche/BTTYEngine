@@ -29,6 +29,14 @@ namespace VoxelShooter
                 // Damage scales with asteroid speed; fast rocks hurt more than slow ones.
                 float damage = Speed.Length() * 20f;
                 hero.DoHit(Position, damage);
+                FireManager.Instance?.SpawnTemporaryImpactFire(
+                    position: Position + new Vector3(0f, 0f, 2f),
+                    strength: 1f,
+                    durationMs: 1300f,
+                    fadeOutMs: 850f,
+                    width: 9,
+                    height: 13,
+                    depthLayers: 3);
                 // Push the ship in the asteroid's direction of travel, proportional to speed.
                 hero.ApplyKnockback(Speed * 0.5f);
                 // Destroy the asteroid immediately so the collision fires exactly once.
@@ -59,6 +67,14 @@ namespace VoxelShooter
         public override void DoCollide(bool x, bool y, bool z, Vector3 checkPosition, Hero gameHero, VoxelWorld gameWorld, bool withPlayer)
         {
             gameWorld.Explode(checkPosition, 5f);
+            FireManager.Instance?.SpawnTemporaryImpactFire(
+                position: Position + new Vector3(0f, 0f, 2f),
+                strength: 1f,
+                durationMs: 1800f,
+                fadeOutMs: 1200f,
+                width: 11,
+                height: 15,
+                depthLayers: 4);
 
             Health = 0f;
             Die();

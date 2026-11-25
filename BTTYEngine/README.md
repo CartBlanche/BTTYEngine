@@ -333,7 +333,7 @@ Voxel geometry is stored in `.bvx` files, a custom binary format that converts M
 `ParticleController` manages a pool of `ParticleCube` instances that fly out on impact, fade, and return to the pool automatically.
 
 ```csharp
-var particles = new ParticleController(GraphicsDevice);
+var particles = new ParticleController(GraphicsDevice, voxelEffect);
 
 // Spawn a burst (position, velocity, size, colour, lifetime ms, loop)
 particles.Spawn(position, velocity, 0.5f, Color.OrangeRed, 800, false);
@@ -343,8 +343,54 @@ particles.Update(gameTime, cameraManager, world);
 particles.Draw();
 ```
 
+### Pseudo-3D fire (stacked 2D Doom-style propagation)
+
+`FireManager` + `FireEmitter` provide a reusable fire simulation that runs stacked 2D layers (cheap pseudo-3D), and can emit both fire particles and point lights.
+
+```csharp
+var particles = new ParticleController(GraphicsDevice, voxelEffect);
+var fire = new FireManager();
+
+var campfire = fire.AddEmitter(width: 16, height: 18, depthLayers: 5,
+                               position: new Vector3(20f, 10f, 2f));
+campfire.SourceStrength = 0.95f;
+campfire.ParticleSpawnRate = 85f;
+
+// Each frame (before particles.Update is ideal)
+fire.Update(gameTime, particles);
+
+// During light registration
+world.ClearPointLights();
+fire.RegisterPointLights(world);
+```
+
+The simulation can be tuned per-emitter:
+- `DecayMax`, `HorizontalDrift` control flame shape and turbulence
+- `LayerBleed` controls how strongly neighboring depth layers exchange heat
+- `SourceStrength` (0-1) controls overall heat output
+- `ParticleSpawnRate` and `MaxParticlesPerFrame` control visual density/perf
+
+For impact-driven fire that burns and peters out automatically:
+
+```csharp
+fire.SpawnTemporaryImpactFire(
+    position: impactPosition,
+    strength: 1f,
+    durationMs: 1400f,
+    fadeOutMs: 900f);
+```
+
 ---
 
 ## Coordinate convention
 
 Y-up, right-handed. The camera sits on the +Z axis and looks toward −Z. World units are in voxels; one voxel = `Voxel.SIZE` (check the constant for the current value).
+
+---
+
+## Architecture draft specs (handoff docs)
+
+These specs are intended to be stable handoff documents for future agents and contributors:
+
+- [Osmosis.md](./Docs/FutureEnhancements/Osmosis.md) — dynamic capability/interaction streaming architecture
+- [Fluids.md](./Docs/FutureEnhancements/Fluids.md) — water simulation integration architecture (C# solver + BEPU coupling)
