@@ -11,7 +11,7 @@ Separate DesktopGL executables that prove each engine feature before VoxelShoote
 Run: `dotnet run --project Demos/ChemistryDemo` or `Demos/FireDemo`.
 
 Keys, all demos: arrows orbit, W/S zoom, Q/E raise or lower the target, Tab shows every counter and recent event, H hides the whole HUD (for video capture), Esc quits. The keys are also listed on screen, one per line, down the right side.
-FireDemo: Space impact fire, R reset. ChemistryDemo (Space starts the run, and pressing Space again resets everything to the initial state and waits; P pauses): left click ignites the voxel under the mouse, a rain cloud follows the mouse and hold right click makes it rain onto the first voxel below each drop (1 water, 2 petrol; petrol soaks cells so they ignite far more easily), - and + change the game-wide spread rate, M launches a burning meteor at the point under the cloud (crates, drawn as cubes, catch fire from burning grass and burn out), V cycles the wind (none, east, west, south, north), P pauses. Chemistry-only flags: `--defs DIR` (default: the copied `Defs/`), `--auto` (ignite at frame 5, water cloud from frame 90 to 130), `--auto-petrol` (petrol on a strip, then ignite), `--auto-meteor` (a meteor strikes at frame 5), `--reset-at N`.
+FireDemo: Space impact fire, R reset. ChemistryDemo (Space starts the run, and pressing Space again resets everything to the initial state and waits; P pauses): left click ignites the voxel under the mouse, a rain cloud follows the mouse and hold right click makes it rain onto the first voxel below each drop (1 water, 2 petrol; petrol soaks cells so they ignite far more easily), - and + change the game-wide spread rate, M launches a burning meteor at the point under the cloud (crates, drawn as cubes, catch fire from burning grass and burn out), wet voxels tint blue, petrol-soaked ones purple and burning ones orange (the tint clears as they dry or evaporate), V cycles the wind (none, east, west, south, north), P pauses. Chemistry-only flags: `--defs DIR` (default: the copied `Defs/`), `--auto` (ignite at frame 5, water cloud from frame 90 to 130), `--auto-petrol` (petrol on a strip, then ignite), `--auto-meteor` (a meteor strikes at frame 5), `--reset-at N`.
 
 ## Command line (every demo)
 
@@ -21,7 +21,7 @@ FireDemo: Space impact fire, R reset. ChemistryDemo (Space starts the run, and p
 - `--telemetry PATH` write JSON lines (events plus a final snapshot)
 - `--hash` print the simulation state hash on exit
 
-Same seed and frame count give the same hash. Example: `dotnet run --project Demos/ChemistryDemo -- --seed 3 --auto --frames 200 --hash` prints `hash ac833d36beccceed tick 399`.
+Same seed and frame count give the same hash. Example: `dotnet run --project Demos/ChemistryDemo -- --seed 3 --auto --frames 200 --hash` prints `hash 356c7041075495ca tick 399`.
 
 ## Content
 

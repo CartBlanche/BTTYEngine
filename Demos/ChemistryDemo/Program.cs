@@ -134,6 +134,7 @@ namespace ChemistryDemo
             _adapter = new FireVisualAdapter();
             _sim = new ChemistrySim(World, _db, Telemetry);
             _sim.BurningChanged += OnBurningChanged;
+            _sim.CoatingChanged += OnCoatingChanged;
             _sim.BodyBurningChanged += (b, on) => Telemetry.Event(on ? "body ignites" : "body out", b == _meteor ? "meteor" : "crate");
             _sim.BodyBurntOut += b => Telemetry.Event("body burnt", b == _meteor ? "meteor" : "crate");
             SpawnBodies();
@@ -149,29 +150,34 @@ namespace ChemistryDemo
             Telemetry.Event("start", $"seed {Seed}, {_db.Materials.Count} materials, {_db.Rules.Count} rules");
         }
 
-        // Burning cells glow orange; extinguished ones get their colour back. Visual only.
-        readonly Dictionary<long, (Color top, Color side)> _original = new Dictionary<long, (Color, Color)>();
+        // Visual layer over the simulation: each voxel the chemistry touches keeps its original colours, and the displayed colour is
+        // composed from them: wet tints blue, petrol tints purple, burning glows orange. Events drive it; nothing flows back.
+        struct Look { public Color Top, Side; public byte Material; public bool Wet, Soaked, Burning; }
+        readonly Dictionary<long, Look> _looks = new Dictionary<long, Look>();
         static long CKey(int x, int y, int z) => (long)x | ((long)y << 21) | ((long)z << 42);
 
-        void OnBurningChanged(int x, int y, int z, bool burning)
+        void OnBurningChanged(int x, int y, int z, bool burning) => UpdateLook(x, y, z, (ref Look l) => l.Burning = burning);
+        void OnCoatingChanged(int x, int y, int z, bool wet, bool soaked) => UpdateLook(x, y, z, (ref Look l) => { l.Wet = wet; l.Soaked = soaked; });
+
+        void UpdateLook(int x, int y, int z, ModifyLook change)
         {
             var v = World.GetVoxel(x, y, z);
             if (!v.Active) return;
             long key = CKey(x, y, z);
-            if (burning)
-            {
-                var top = new Color(v.TR, v.TG, v.TB); var side = new Color(v.SR, v.SG, v.SB);
-                _original[key] = (top, side);
-                var glow = new Color(255, 110, 20);
-                World.SetVoxel(x, y, z, true, v.Destructable, v.Type, Color.Lerp(top, glow, 0.65f), Color.Lerp(side, glow, 0.55f), v.Material);
-                World.QueueRebuild(x, y, z);
-            }
-            else if (_original.Remove(key, out var o))
-            {
-                World.SetVoxel(x, y, z, true, v.Destructable, v.Type, o.top, o.side, v.Material);
-                World.QueueRebuild(x, y, z);
-            }
+            if (!_looks.TryGetValue(key, out var look) || look.Material != v.Material)
+                look = new Look { Top = new Color(v.TR, v.TG, v.TB), Side = new Color(v.SR, v.SG, v.SB), Material = v.Material };
+            change(ref look);
+
+            if (!look.Wet && !look.Soaked && !look.Burning) _looks.Remove(key); else _looks[key] = look;
+            Color top = look.Top, side = look.Side;
+            if (look.Wet) { top = Color.Lerp(top, new Color(25, 55, 110), 0.45f); side = Color.Lerp(side, new Color(25, 55, 110), 0.45f); }
+            if (look.Soaked) { top = Color.Lerp(top, new Color(70, 45, 95), 0.5f); side = Color.Lerp(side, new Color(70, 45, 95), 0.5f); }
+            if (look.Burning) { top = Color.Lerp(top, new Color(255, 110, 20), 0.65f); side = Color.Lerp(side, new Color(255, 110, 20), 0.55f); }
+            World.SetVoxel(x, y, z, true, v.Destructable, v.Type, top, side, v.Material);
+            World.QueueRebuild(x, y, z);
         }
+
+        delegate void ModifyLook(ref Look look);
 
         void Place(string material, int x, int y, int z, bool jitter = false)
         {
@@ -245,21 +251,8 @@ namespace ChemistryDemo
                     Particles.Spawn(new Vector3(x + 0.5f, y + 1.2f, z + 0.5f) * Voxel.SIZE, new Vector3(0f, 0.03f, 0f), 0.35f, new Color(210, 215, 225), 900, false);
                 }
             }
-            else if (_sim.Apply("petrol", x, y, z))
-            {
-                // Soaked cells darken so the player can see where the accelerant went. Skip cells already tinted or burning.
-                var v = World.GetVoxel(x, y, z);
-                if (!_soaked.Contains(CKey(x, y, z)) && !_sim.IsBurning(x, y, z))
-                {
-                    _soaked.Add(CKey(x, y, z));
-                    var tint = new Color(70, 45, 95);
-                    World.SetVoxel(x, y, z, true, v.Destructable, v.Type, Color.Lerp(new Color(v.TR, v.TG, v.TB), tint, 0.55f), Color.Lerp(new Color(v.SR, v.SG, v.SB), tint, 0.55f), v.Material);
-                    World.QueueRebuild(x, y, z);
-                }
-            }
+            else _sim.Apply("petrol", x, y, z);   // the tint comes from CoatingChanged
         }
-
-        readonly HashSet<long> _soaked = new HashSet<long>();
 
         void UpdateRain(float dt, bool raining)
         {
@@ -367,7 +360,7 @@ namespace ChemistryDemo
                 for (int y = 0; y < 16; y++)
                     for (int z = 0; z < 32; z++)
                         if (World.GetVoxel(x, y, z).Active) { World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0); }
-            _original.Clear(); _soaked.Clear(); _dropCount = 0; _sim.SpreadRate = 1f;
+            _looks.Clear(); _dropCount = 0; _sim.SpreadRate = 1f;
             _sim.Reset();
             SpawnBodies();
             _adapter.Clear(_fire);

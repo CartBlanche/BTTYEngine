@@ -76,6 +76,10 @@ namespace BTTYEngine.Chemistry
         /// or just before burn-out conversion. For visuals only: handlers must not call back into the simulation.</summary>
         public event Action<int, int, int, bool> BurningChanged;
 
+        /// <summary>Raised with (x, y, z, wet, soaked) when a cell starts or stops being wet or soaked in an accelerant (not on every
+        /// step of drying). Lets a visual layer tint and untint voxels. Handlers must not call back into the simulation.</summary>
+        public event Action<int, int, int, bool, bool> CoatingChanged;
+
         /// <summary>Raised when a body catches fire (true) or stops burning because it was put out or burnt out (false).</summary>
         public event Action<ChemistryBody, bool> BodyBurningChanged;
         /// <summary>Raised once when a body has burnt out, after its material was replaced.</summary>
@@ -165,6 +169,7 @@ namespace BTTYEngine.Chemistry
             long key = Key(x, y, z);
             _cells.TryGetValue(key, out var cell);
             bool changed = false;
+            bool wetBefore = cell.Wet > 0, fuelBefore = cell.Fuel > 0;
 
             // Rule 2: element on element.
             if (cell.Fire != 0 && _extinguishes[element, cell.Fire])
@@ -197,6 +202,7 @@ namespace BTTYEngine.Chemistry
 
             if (!changed) return false;
             Store(key, cell);
+            if ((cell.Wet > 0) != wetBefore || (cell.Fuel > 0) != fuelBefore) CoatingChanged?.Invoke(x, y, z, cell.Wet > 0, cell.Fuel > 0);
             return true;
         }
 
@@ -374,16 +380,22 @@ namespace BTTYEngine.Chemistry
             foreach (long key in _order)
             {
                 if (!_cells.TryGetValue(key, out var cell)) continue;
+                bool wetBefore = cell.Wet > 0, fuelBefore = cell.Fuel > 0;
                 if (cell.Fire != 0)
                 {
                     cell.Wet = 0; // heat dries a cell
                     if (!_litNow.Contains(key)) cell.BurnLeft--;
-                    if (cell.BurnLeft <= 0) { _burnouts.Add(key); cell.Fire = 0; cell.BurnLeft = 0; }
+                    if (cell.BurnLeft <= 0) { _burnouts.Add(key); cell.Fire = 0; cell.BurnLeft = 0; cell.Fuel = 0; } // fuel is consumed with the voxel
                 }
                 else
                 {
                     if (cell.Wet > 0) cell.Wet = (byte)Math.Max(0f, cell.Wet - wetDrop);
                     if (cell.Fuel > 0 && fuelDrop > 0f) cell.Fuel = (byte)Math.Max(0f, cell.Fuel - fuelDrop);
+                }
+                if ((cell.Wet > 0) != wetBefore || (cell.Fuel > 0) != fuelBefore)
+                {
+                    Unkey(key, out int cx, out int cy, out int cz);
+                    CoatingChanged?.Invoke(cx, cy, cz, cell.Wet > 0, cell.Fuel > 0);
                 }
                 if (cell.Fire == 0 && cell.Wet == 0 && cell.Fuel == 0) { _cells.Remove(key); continue; }
                 _cells[key] = cell;

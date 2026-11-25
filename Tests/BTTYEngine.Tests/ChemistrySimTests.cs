@@ -416,6 +416,49 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void CoatingChangedReportsWetAndSoakTransitionsOnly()
+        {
+            var (w, db, sim, _) = Setup();
+            sim.WetSteps = 30; sim.SoakSteps = 60;
+            var log = new System.Collections.Generic.List<(bool wet, bool fuel)>();
+            sim.CoatingChanged += (_, _, _, wet, fuel) => log.Add((wet, fuel));
+            Put(w, db, "grass", 3, 3, 3);
+
+            sim.Apply("water", 3, 3, 3);
+            Assert.Equal(new[] { (true, false) }, log.ToArray());
+            sim.Apply("water", 3, 3, 3);              // already fully wet: no event
+            Assert.Single(log);
+
+            sim.Apply("petrol", 3, 3, 3);
+            Assert.Equal((true, true), log[^1]);
+            Run(sim, 5);                              // partial drying: still wet, no event
+            Assert.Equal(2, log.Count);
+
+            Run(sim, 40, startTick: 5);               // wet gone, soaked remains
+            Assert.Equal((false, true), log[^1]);
+            Run(sim, 60, startTick: 45);              // evaporated
+            Assert.Equal((false, false), log[^1]);
+            Assert.Equal(4, log.Count);
+        }
+
+        [Fact]
+        public void HeatDriesACellAndBurnOutConsumesItsFuel()
+        {
+            var (w, db, sim, _) = Setup();
+            var log = new System.Collections.Generic.List<(bool wet, bool fuel)>();
+            Put(w, db, "grass", 3, 3, 3);
+            sim.Apply("water", 3, 3, 3);
+            sim.Apply("petrol", 3, 3, 3);
+            sim.Apply("fire", 3, 3, 3);               // ignites; wet is cleared on the next step
+            sim.CoatingChanged += (_, _, _, wet, fuel) => log.Add((wet, fuel));
+            Run(sim, 1);
+            Assert.Equal((false, true), log[0]);       // dried by the flames
+            Run(sim, 30, startTick: 1);
+            Assert.Equal((false, false), log[^1]);     // burnt out: fuel consumed, so no stale entry on the ash voxel
+            Assert.Equal(0, sim.FuelLevel(3, 3, 3));
+        }
+
+        [Fact]
         public void BurningCellCountIsReportedAsGauge()
         {
             var (w, db, sim, tel) = Setup();
