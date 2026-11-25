@@ -217,7 +217,7 @@ Agents will not install packages or change CI without your explicit approval.
 | Status | Item | Notes |
 |---|---|---|
 | Done | Spec gaps closed | `Osmosis.md` decision log v0.2: pure resolver versus stateful tracker, quantised distance, mode precedence (override, exclusive, additive), grouping, fixed-step linger, ordinal ordering, reserved slots, no persisted grants, dotted ids with registries. |
-| Done | O3.1 to O3.4 | `BTTYEngine/Osmosis/`: `PackageModels`, `KnowledgePackage`, `OsmosisDb` (validator), `ActivationTracker`, `CapabilityResolver` (with trace), `OsmosisRuntime`. 63 Osmosis tests (262 in the suite at that point), including a permutation test over 60 random scenes x 100 shuffles and exact-frame linger and hysteresis tests. |
+| Done | O3.1 to O3.4 | `BTTYEngine/Osmosis/`: `PackageModels`, `KnowledgePackage`, `OsmosisDb` (validator), `ActivationTracker`, `CapabilityResolver` (with trace), `OsmosisRuntime`. 64 Osmosis tests (262 in the suite at that point), including a permutation test over 60 random scenes x 100 shuffles and exact-frame linger and hysteresis tests. |
 | Done | O3.5 | Reference packages in `Demos/Defs/osmosis/packages.json`; `BTTYSim osmosis lint` and `trace`; `Demos/OsmosisDemo`. |
 | Not started | O3.6 input bridge | `InputManager` takes capabilities as context; and adoption in VoxelShooter (D9: after the demos). |
 
