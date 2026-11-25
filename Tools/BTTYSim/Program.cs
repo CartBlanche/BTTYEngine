@@ -41,10 +41,35 @@ namespace BTTYSim
                     case "water": return Water(args.Skip(1).ToArray());
                     case "osmosis": return OsmosisCommand(args.Skip(1).ToArray());
                     case "rig": return RigCommand(args.Skip(1).ToArray());
+                    case "vox": return VoxCommand(args.Skip(1).ToArray());
                     default: return Usage();
                 }
             }
             catch (ArgumentException ex) { Console.Error.WriteLine("error: " + ex.Message); return 2; }
+        }
+
+        // ---- .vox files ----
+
+        static int VoxCommand(string[] a)
+        {
+            if (a.Length != 2 || a[0] != "info") return Usage();
+            var r = VoxFile.ReadFile(a[1]);
+            foreach (var d in r.Diagnostics) Console.WriteLine(d);
+            if (r.Value == null) { Console.WriteLine("could not read the file"); return 1; }
+            Console.WriteLine($"{r.Value.Count} model(s):");
+            foreach (var m in r.Value)
+            {
+                int n = m.Voxels.Count; var colours = m.Voxels.Select(v => v.color.PackedValue).Distinct().Count();
+                var set = new HashSet<(int, int, int)>(m.Voxels.Select(v => (v.x, v.y, v.z))); int faces = 0;
+                foreach (var v in m.Voxels) foreach (var (dx, dy, dz) in new[] { (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1) }) if (!set.Contains((v.x + dx, v.y + dy, v.z + dz))) faces++;
+                Console.WriteLine($"  '{m.Name}'  {m.SizeX} x {m.SizeY} x {m.SizeZ} (x, up, forward)  {n} voxels, {colours} colours, {faces} exposed faces (a part mesh holds at most 16383 quads)");
+                if (n > 0)
+                {
+                    int minY = m.Voxels.Min(v => v.y), maxY = m.Voxels.Max(v => v.y), minZ = m.Voxels.Min(v => v.z), maxZ = m.Voxels.Max(v => v.z);
+                    Console.WriteLine($"    occupied: y {minY} to {maxY}, z {minZ} to {maxZ}");
+                }
+            }
+            return r.Ok ? 0 : 1;
         }
 
         // ---- rigs and baked models ----
@@ -120,7 +145,7 @@ namespace BTTYSim
 
         static int Usage()
         {
-            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | osmosis lint PATH... | osmosis trace PATH --source ID:PACKAGE@x,y,z [--source ...] --at x,y,z [--flags a,b] [--walk x,y,z] [--steps N] | rig validate FILE | rig info FILE [RIGID] | rig bake FILE.json RIGID OUT.bvm | rig export-vox FILE.json RIGID OUT.vox | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
+            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | osmosis lint PATH... | osmosis trace PATH --source ID:PACKAGE@x,y,z [--source ...] --at x,y,z [--flags a,b] [--walk x,y,z] [--steps N] | vox info FILE.vox | rig validate FILE | rig info FILE [RIGID] | rig bake FILE.json RIGID OUT.bvm | rig export-vox FILE.json RIGID OUT.vox | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
             return 2;
         }
 
