@@ -367,3 +367,9 @@ Following the authoring roadmap: `.vox` supplies part shapes, JSON stays the hum
 - Camera work (first-person yaw offset, camera modes) and a Tiled level pipeline with camera-conditional walls.
 
 **Why now.** The new systems are at the point where the game can use them; a design pass is what decides which of them become gameplay. Suggested first step: the designer agent reads the game and the two handoff documents, plays or reads through a level, and proposes the hook and a short list of juice and content items before any implementation.
+
+**Pickups: notes for the designer.** Not every pickup should go through Osmosis; pick the model per kind.
+- **Instant or consumable (health, ammo refills, XP, score):** plain game state. The existing `Powerup` entity already works this way. Osmosis describes what the character can do right now, not a stock of things.
+- **Ammo or weapon types (plasma, spread, homing):** one Osmosis package per type, equipped like the level packages in `HeroWeapons`, with cooldown and pattern from JSON. The ammo count lives in game code; the game sets a character flag such as `hasPlasmaAmmo` while the count is above zero, so the capability is only offered then. Works today with no engine change.
+- **Timed buffs and zones (rapid fire, shield):** an Osmosis field that grants a capability while the ship is inside it, or a package the game adds and removes after N seconds (the timer is game code; Osmosis has linger but no duration).
+- **Where it lives:** pickup entities, counts, spawning, visuals and HUD are game side. The only engine side item is a small optional `params` dictionary on capabilities (for values like "rate 2.5 times"), needed only by timed buffs. A data-driven pickup definition file (instant, equip or buff, and what it does) would be game-side JSON and is the designer's call.
