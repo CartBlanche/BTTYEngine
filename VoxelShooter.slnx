@@ -16,6 +16,7 @@
     <Project Path="Tests/BTTYEngine.Tests/BTTYEngine.Tests.csproj" />
   </Folder>
   <Folder Name="/Tools/">
+    <Project Path="Tools/BTTYSim/BTTYSim.csproj" />
     <Project Path="Tools/VoxToBvx/VoxToBvx.csproj" />
     <Project Path="Tools/VxsToVox/VxsToVox.csproj" />
   </Folder>

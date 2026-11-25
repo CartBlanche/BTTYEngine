@@ -1,0 +1,185 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using BTTYEngine;
+using BTTYEngine.Chemistry;
+using BTTYEngine.Defs;
+using BTTYEngine.Diagnostics;
+using BTTYEngine.Sim;
+using Microsoft.Xna.Framework;
+
+namespace BTTYSim
+{
+    /// <summary>
+    /// Headless command line tool for the engine's definitions and simulations. No window, no GPU.
+    ///   validate PATH...            load definitions and run every check; exit code 1 on errors
+    ///   explain A B  --defs PATH    why does A act on B (rules, effective chances)
+    ///   run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE]
+    ///                               run a chemistry scenario and print counters and the state hash
+    /// PATH is a .json file or a directory (all *.json inside, in name order).
+    /// </summary>
+    static class Program
+    {
+        static int Main(string[] args)
+        {
+            if (args.Length == 0) return Usage();
+            try
+            {
+                switch (args[0])
+                {
+                    case "validate": return Validate(args.Skip(1).ToArray());
+                    case "explain": return Explain(args.Skip(1).ToArray());
+                    case "run": return Run(args.Skip(1).ToArray());
+                    default: return Usage();
+                }
+            }
+            catch (ArgumentException ex) { Console.Error.WriteLine("error: " + ex.Message); return 2; }
+        }
+
+        static int Usage()
+        {
+            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE]");
+            return 2;
+        }
+
+        static string[] Expand(IEnumerable<string> paths)
+        {
+            var files = new List<string>();
+            foreach (var p in paths)
+            {
+                if (Directory.Exists(p)) files.AddRange(Directory.GetFiles(p, "*.json", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal));
+                else files.Add(p);
+            }
+            return files.ToArray();
+        }
+
+        static LoadResult<DefinitionDb> Load(IEnumerable<string> paths, out List<Diagnostic> all)
+        {
+            var files = Expand(paths);
+            if (files.Length == 0) throw new ArgumentException("no definition files found");
+            var r = DefinitionDb.LoadFromFiles(files);
+            all = new List<Diagnostic>(r.Diagnostics);
+            if (r.Value != null) all.AddRange(ChemistryRules.Validate(r.Value));
+            return r;
+        }
+
+        static int Validate(string[] paths)
+        {
+            var r = Load(paths, out var diags);
+            foreach (var d in diags) Console.WriteLine(d);
+            int errors = diags.Count(d => d.Severity == Severity.Error), warnings = diags.Count(d => d.Severity == Severity.Warning);
+            if (r.Value != null)
+                Console.WriteLine($"{r.Value.Elements.Count} elements, {r.Value.Materials.Count} materials, {r.Value.Rules.Count} rules, {r.Value.Tags.Count} tags");
+            Console.WriteLine($"{errors} error(s), {warnings} warning(s)");
+            return errors > 0 ? 1 : 0;
+        }
+
+        static int Explain(string[] a)
+        {
+            var (pos, opts) = Split(a);
+            if (pos.Count != 2 || !opts.TryGetValue("--defs", out var defs)) return Usage();
+            var r = Load(new[] { defs }, out var diags);
+            if (r.Value == null) { foreach (var d in diags) Console.WriteLine(d); return 1; }
+            var db = r.Value;
+            bool srcOk = db.TryElement(pos[0], out var src);
+            if (!srcOk)
+            {
+                Console.WriteLine(db.TryMaterial(pos[0], out _)
+                    ? $"'{pos[0]}' is a material. Materials never act on other things (rule 3); only elements do."
+                    : $"'{pos[0]}' is not defined.");
+                return 1;
+            }
+            bool tm = db.TryMaterial(pos[1], out var mat), te = db.TryElement(pos[1], out var el);
+            if (!tm && !te) { Console.WriteLine($"'{pos[1]}' is not defined."); return 1; }
+            var rules = db.Rules.Where(x => x.SourceElement == src.Id && (tm ? x.TargetMaterial == mat.Id : x.TargetElement == el.Id)).ToList();
+            if (rules.Count == 0) { Console.WriteLine($"{pos[0]} has no effect on {pos[1]}."); return 0; }
+            foreach (var x in rules)
+            {
+                Console.Write($"{x.Name}: {pos[0]} {Verb(x.Effect)} {pos[1]}, rule chance {x.Chance:0.##}");
+                if (tm && x.Effect == ChemistryEffects.Ignite)
+                {
+                    float p = x.Chance * mat.Flammability;
+                    Console.Write($", flammability {mat.Flammability:0.##}, so {p:P0} per step per burning neighbour (before direction and wind), burns {mat.BurnTicks} steps");
+                    if (mat.BurnsInto != 0) Console.Write($", leaves {db.Material(mat.BurnsInto).Name}"); else Console.Write(", leaves nothing");
+                }
+                Console.WriteLine();
+            }
+            return 0;
+        }
+
+        static string Verb(string effect) => effect.EndsWith("sh") || effect.EndsWith("ch") ? effect + "es" : effect + "s";
+
+        static (List<string> pos, Dictionary<string, string> opts) Split(string[] a)
+        {
+            var pos = new List<string>(); var opts = new Dictionary<string, string>();
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i].StartsWith("--"))
+                {
+                    if (i + 1 >= a.Length) throw new ArgumentException("missing value for " + a[i]);
+                    opts[a[i]] = a[++i];
+                }
+                else pos.Add(a[i]);
+            }
+            return (pos, opts);
+        }
+
+        static int Run(string[] a)
+        {
+            var (_, o) = Split(a);
+            if (!o.TryGetValue("--defs", out var defs)) return Usage();
+            string scenario = o.GetValueOrDefault("--scenario", "grass-field");
+            int steps = int.Parse(o.GetValueOrDefault("--steps", "300"));
+            ulong seed = ulong.Parse(o.GetValueOrDefault("--seed", "1"));
+            int size = int.Parse(o.GetValueOrDefault("--size", "24"));
+            if (scenario != "grass-field") throw new ArgumentException("unknown scenario '" + scenario + "' (known: grass-field)");
+
+            var r = Load(new[] { defs }, out var diags);
+            if (r.Value == null || diags.Any(d => d.Severity == Severity.Error)) { foreach (var d in diags) Console.WriteLine(d); return 1; }
+            var db = r.Value;
+            foreach (var n in new[] { "grass", "stone", "fire" })
+                if (!db.TryMaterial(n, out _) && !db.TryElement(n, out _)) throw new ArgumentException($"scenario needs '{n}' in the definitions");
+
+            var world = new VoxelWorld(2, 2, 2);
+            var tel = new Telemetry(1024);
+            StreamWriter dump = null; JsonLinesSink sink = null;
+            if (o.TryGetValue("--dump", out var dumpPath)) { dump = new StreamWriter(dumpPath); sink = new JsonLinesSink(dump); sink.Attach(tel); }
+
+            db.TryMaterial("grass", out var grass); db.TryMaterial("stone", out var stone);
+            var c = new Color(60, 120, 60);
+            for (int x = 0; x < size; x++)
+                for (int z = 0; z < size; z++)
+                {
+                    bool border = x == 0 || z == 0 || x == size - 1 || z == size - 1;
+                    world.SetVoxel(x, 2, z, true, 1, VoxelType.Ground, c, c, border ? stone.Id : grass.Id);
+                }
+
+            var sim = new ChemistrySim(world, db, tel);
+            var clock = new SimClock(seed);
+            clock.Add(sim);
+            sim.Apply("fire", size / 2, 2, size / 2);
+            tel.Event("ignite", $"{size / 2},2,{size / 2}");
+
+            var hash = SimHash.Create();
+            int chemSteps = 0;
+            // Advance in 1/60 s frames, like a 60 fps game; each frame is 2 clock ticks, a chemistry step every 2 frames.
+            while (chemSteps < steps)
+            {
+                clock.Advance(1.0 / 60);
+                tel.Tick = clock.Tick;
+                if (clock.Tick / sim.Divisor > chemSteps)
+                {
+                    chemSteps = (int)(clock.Tick / sim.Divisor);
+                    hash.Add(sim.StateHash());
+                }
+            }
+            sink?.WriteSnapshot(tel); sink?.Dispose();
+
+            Console.WriteLine($"scenario {scenario} seed {seed} size {size} steps {chemSteps}");
+            Console.WriteLine($"ignitions {sim.TotalIgnitions}, burnouts {sim.TotalBurnouts}, burning now {sim.BurningCount}");
+            Console.WriteLine($"hash {hash.Value:x16}");
+            return 0;
+        }
+    }
+}
