@@ -1,0 +1,46 @@
+{
+  // A child version of the humanoid: the same 15 joint names (so clips, modifiers and the Retargeter carry over) but shorter limbs and a bigger head.
+  // Sizes, pivots and offsets are in voxel cells, the same conventions as humanoid.json. The root joint (hips) is 9 cells above the floor:
+  // thigh 4 + shin 3 + foot 2, against 13 for the adult. Forearms and shins are one cell taller than their length (tucked inside the part above) and inset.
+  "rigs": [
+    {
+      "id": "child",
+      "parts": [
+        { "name": "pelvis",   "size": [4, 2, 3], "color": "#3E6A9A", "pivot": [1.5, 0.5, 1] },
+        { "name": "torso",    "size": [4, 4, 3], "color": "#E3B23C", "pivot": [1.5, -0.5, 1],
+          "marks": [ { "at": [1, 2, 2], "color": "#FFF2C0" }, { "at": [2, 2, 2], "color": "#FFF2C0" } ] },
+        { "name": "head",     "size": [6, 6, 5], "color": "#F0CBA0", "pivot": [2.5, -0.5, 2],
+          "marks": [ { "at": [1, 3, 4], "color": "#1E1E28" }, { "at": [4, 3, 4], "color": "#1E1E28" }, { "at": [2, 1, 4], "color": "#A04545" }, { "at": [3, 1, 4], "color": "#A04545" },
+                     { "at": [0, 5, 0], "color": "#7A4A22" }, { "at": [1, 5, 0], "color": "#7A4A22" }, { "at": [2, 5, 0], "color": "#7A4A22" },
+                     { "at": [3, 5, 0], "color": "#7A4A22" }, { "at": [4, 5, 0], "color": "#7A4A22" }, { "at": [5, 5, 0], "color": "#7A4A22" } ] },
+        { "name": "upperArmL", "size": [2, 3, 2], "color": "#E3B23C", "pivot": [0.5, 2.5, 0.5] },
+        { "name": "upperArmR", "size": [2, 3, 2], "color": "#E3B23C", "pivot": [0.5, 2.5, 0.5] },
+        { "name": "foreArmL",  "size": [2, 4, 2], "color": "#F0CBA0", "pivot": [0.5, 2.5, 0.5], "inset": 0.04 },
+        { "name": "foreArmR",  "size": [2, 4, 2], "color": "#F0CBA0", "pivot": [0.5, 2.5, 0.5], "inset": 0.04 },
+        { "name": "thighL",    "size": [2, 4, 2], "color": "#3E6A9A", "pivot": [0.5, 3.5, 0.5] },
+        { "name": "thighR",    "size": [2, 4, 2], "color": "#3E6A9A", "pivot": [0.5, 3.5, 0.5] },
+        { "name": "shinL",     "size": [2, 4, 2], "color": "#3E6A9A", "pivot": [0.5, 2.5, 0.5], "inset": 0.04 },
+        { "name": "shinR",     "size": [2, 4, 2], "color": "#3E6A9A", "pivot": [0.5, 2.5, 0.5], "inset": 0.04 },
+        { "name": "footL",     "size": [2, 2, 4], "color": "#C84B3A", "pivot": [0.5, 1.5, 0.5] },
+        { "name": "footR",     "size": [2, 2, 4], "color": "#C84B3A", "pivot": [0.5, 1.5, 0.5] }
+      ],
+      "joints": [
+        { "name": "hips",       "parent": "",          "offset": [0, 9, 0],     "part": "pelvis" },
+        { "name": "spine",      "parent": "hips",      "offset": [0, 1, 0],     "part": "torso", "limits": { "x": [-30, 45], "y": [-45, 45], "z": [-25, 25] } },
+        { "name": "neck",       "parent": "spine",     "offset": [0, 4, 0],     "part": "head", "limits": { "x": [-45, 60], "y": [-80, 80], "z": [-35, 35] } },
+        { "name": "shoulderL",  "parent": "spine",     "offset": [-3, 3, 0],    "part": "upperArmL", "limits": { "x": [-170, 60], "y": [-90, 90], "z": [-170, 25] } },
+        { "name": "shoulderR",  "parent": "spine",     "offset": [3, 3, 0],     "part": "upperArmR", "limits": { "x": [-170, 60], "y": [-90, 90], "z": [-25, 170] } },
+        { "name": "elbowL",     "parent": "shoulderL", "offset": [0, -3, 0],    "part": "foreArmL", "limits": { "x": [-150, 5], "y": [-60, 60], "z": [-6, 6] } },
+        { "name": "elbowR",     "parent": "shoulderR", "offset": [0, -3, 0],    "part": "foreArmR", "limits": { "x": [-150, 5], "y": [-60, 60], "z": [-6, 6] } },
+        { "name": "handL",      "parent": "elbowL",    "offset": [0, -3, 0] },
+        { "name": "handR",      "parent": "elbowR",    "offset": [0, -3, 0] },
+        { "name": "hipL",       "parent": "hips",      "offset": [-1, 0, 0],    "part": "thighL", "limits": { "x": [-125, 45], "y": [-45, 45], "z": [-50, 15] } },
+        { "name": "hipR",       "parent": "hips",      "offset": [1, 0, 0],     "part": "thighR", "limits": { "x": [-125, 45], "y": [-45, 45], "z": [-15, 50] } },
+        { "name": "kneeL",      "parent": "hipL",      "offset": [0, -4, 0],    "part": "shinL", "limits": { "x": [0, 150], "y": [-5, 5], "z": [-5, 5] } },
+        { "name": "kneeR",      "parent": "hipR",      "offset": [0, -4, 0],    "part": "shinR", "limits": { "x": [0, 150], "y": [-5, 5], "z": [-5, 5] } },
+        { "name": "ankleL",     "parent": "kneeL",     "offset": [0, -3, 0],    "part": "footL", "limits": { "x": [-45, 45], "y": [-15, 15], "z": [-12, 12] } },
+        { "name": "ankleR",     "parent": "kneeR",     "offset": [0, -3, 0],    "part": "footR", "limits": { "x": [-45, 45], "y": [-15, 15], "z": [-12, 12] } }
+      ]
+    }
+  ]
+}

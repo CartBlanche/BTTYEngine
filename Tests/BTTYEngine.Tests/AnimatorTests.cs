@@ -828,3 +828,62 @@ namespace BTTYEngine.Tests
         }
     }
 }
+
+namespace BTTYEngine.Tests
+{
+    public class ChildRigTests
+    {
+        static string Find(string rel)
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", rel))) dir = Path.GetDirectoryName(dir);
+            Assert.NotNull(dir); return Path.Combine(dir, "Demos", "Defs", rel);
+        }
+
+        static (Skeleton adult, Skeleton child) Rigs()
+        {
+            var db = RigDb.LoadFromFiles(Find("rigs/humanoid.json"), Find("rigs/child.json")); Assert.True(db.Ok, string.Join("\n", db.Diagnostics));
+            db.Value.TryRig("humanoid", out var a); db.Value.TryRig("child", out var c); return (a, c);
+        }
+
+        [Fact]
+        public void TheChildSharesEveryJointNameWithTheAdultAndIsShorter()
+        {
+            var (a, c) = Rigs();
+            Assert.Equal(a.JointCount, c.JointCount);
+            for (int i = 0; i < a.JointCount; i++) Assert.Equal(a.Joints[i].Name, c.Joints[i].Name);
+            var rt = new Retargeter(a, c);
+            Assert.Equal(a.JointCount, rt.MappedCount); Assert.Empty(rt.Unmapped);
+            Assert.InRange(rt.RootScale, 0.6f, 0.75f);
+        }
+
+        [Fact]
+        public void TheChildStandsOnTheFloorAtRestJustLikeTheAdult()
+        {
+            var (a, c) = Rigs();
+            foreach (var rig in new[] { a, c })
+            {
+                var pose = rig.NewPose(); var joints = new Matrix[rig.JointCount]; var parts = new Matrix[rig.Parts.Count];
+                rig.Evaluate(pose, Matrix.Identity, joints, parts);
+                float lowest = float.MaxValue;
+                foreach (var name in new[] { "footL", "footR" })
+                {
+                    int j = rig.IndexOf(name.Replace("foot", "ankle"));
+                    lowest = Math.Min(lowest, joints[j].Translation.Y - 1.5f * Voxel.SIZE);       // the foot part hangs 2 cells below its ankle pivot's top edge
+                }
+                Assert.True(Math.Abs(lowest + 0.5f * Voxel.SIZE) < Voxel.SIZE * 1.01f, $"{rig.Id} sole at {lowest}");
+            }
+        }
+
+        [Fact]
+        public void TheAdultsClipsPlayOnTheChildAndStayInItsLimits()
+        {
+            var (a, c) = Rigs();
+            var clips = ClipDb.LoadFromFiles(a, Find("clips/humanoid.clips.json")).Value; clips.TryClip("walk", out var walk);
+            var rt = new Retargeter(a, c); var src = a.NewPose(); var dst = c.NewPose();
+            for (float t = 0; t < walk.Duration; t += 0.05f) { walk.Sample(t, src); rt.Retarget(src, dst); Assert.True(c.WithinLimits(dst, 0.01f)); }
+            // And the clip file binds to the child directly too, because the joint names match.
+            Assert.True(ClipDb.LoadFromFiles(c, Find("clips/humanoid.clips.json")).Ok);
+        }
+    }
+}

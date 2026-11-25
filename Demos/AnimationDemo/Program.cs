@@ -40,7 +40,12 @@ namespace AnimationDemo
         int _condition;                          // index into Conditions: one condition preset at a time
         readonly List<Animator> _animators = new List<Animator>();
         bool _walking = true;                       // the base motion: walk or idle
-        bool _waving, _limp, _breathing = true, _stooped, _feetIk, _holding, _inertia;
+        bool _waving, _limp, _breathing = true, _stooped, _feetIk, _holding, _inertia, _child, _strideMatch;
+        Skeleton _childRig; Retargeter _retarget;
+        Matrix[] _childJoints, _childParts; Pose _childPose, _srcPose;
+        readonly RigBatcher _childBatcher = new RigBatcher();
+        readonly List<Animator> _kidSources = new List<Animator>();     // a second adult-rig animator per puppet whose pose is retargeted onto the child (so it can run at its own speed)
+        const float ChildOffset = 5.5f;                                  // beside the adult, in rig units (before scaling)
         TwoBoneIk _legL, _legR, _armR;
         Matrix[] _ikScratch;
         VoxelPart _sword, _step;
@@ -89,6 +94,8 @@ namespace AnimationDemo
             if (arg == "--stoop") { _stooped = true; return true; }
             if (arg == "--feet") { _feetIk = true; return true; }
             if (arg == "--inertia") { _inertia = true; return true; }
+            if (arg == "--child") { _child = true; return true; }
+            if (arg == "--stride") { _strideMatch = true; return true; }
             if (arg == "--hold") { _holding = true; return true; }
             if (arg == "--count") { _count = int.Parse(next()); return true; }
             if (arg == "--per-part") { _batched = false; return true; }
@@ -98,8 +105,8 @@ namespace AnimationDemo
         protected override void InitializeDemo()
         {
             string path = Path.Combine(AppContext.BaseDirectory, "Defs", "rigs", "humanoid.json");
-            var loaded = RigDb.LoadFromFiles(path);
-            if (!loaded.Ok || !loaded.Value.TryRig("humanoid", out _rig)) throw new InvalidDataException("Rig is invalid:\n" + string.Join("\n", loaded.Diagnostics));
+            var loaded = RigDb.LoadFromFiles(path, Path.Combine(AppContext.BaseDirectory, "Defs", "rigs", "child.json"));
+            if (!loaded.Ok || !loaded.Value.TryRig("humanoid", out _rig) || !loaded.Value.TryRig("child", out _childRig)) throw new InvalidDataException("Rig is invalid:\n" + string.Join("\n", loaded.Diagnostics));
             var clipsLoaded = ClipDb.LoadFromFiles(_rig, Path.Combine(AppContext.BaseDirectory, "Defs", "clips", "humanoid.clips.json"));
             if (!clipsLoaded.Ok) throw new InvalidDataException("Clips are invalid:\n" + string.Join("\n", clipsLoaded.Diagnostics));
             _clips = clipsLoaded.Value;
@@ -112,7 +119,10 @@ namespace AnimationDemo
             _step = VoxelPart.Box("step", StepSize, StepHeight, StepSize, new Color(150, 120, 90), Vector3.Zero);
             _joints = new Matrix[_rig.JointCount]; _parts = new Matrix[_rig.Parts.Count]; _pose = _rig.NewPose();
 
-            for (int i = 0; i < 100; i++) _animators.Add(BuildAnimator(i));
+            _retarget = new Retargeter(_rig, _childRig);
+            _childJoints = new Matrix[_childRig.JointCount]; _childParts = new Matrix[_childRig.Parts.Count]; _childPose = _childRig.NewPose(); _srcPose = _rig.NewPose();
+            for (int i = 0; i < 100; i++) { _animators.Add(BuildAnimator(i)); _kidSources.Add(BuildAnimator(i)); }
+            ApplyToggles();
             World.AmbientColor = new Color(170, 170, 190); World.SunColor = new Color(215, 205, 190);
             for (int x = 0; x < 64; x++) for (int z = 0; z < 64; z++)
             {
@@ -145,7 +155,7 @@ namespace AnimationDemo
 
         void ApplyToggles()
         {
-            foreach (var a in _animators)
+            foreach (var a in _animators.Concat(_kidSources))
             {
                 // Inertialization mode: layers switch instantly (no cross-fade) and the smoother hides the jump. Off: the usual eased cross-fade.
                 a.Smoother = _inertia ? (a.Smoother ?? new Inertializer(_rig.JointCount)) : null;
@@ -156,6 +166,8 @@ namespace AnimationDemo
                 a.Find("limp").Enabled = _limp; a.Find("breathing").Enabled = _breathing;
                 for (int c = 1; c < Conditions.Length; c++) a.Find(Conditions[c]).Enabled = _condition == c;
             }
+            // The child's source runs the walk faster when stride matching: shorter legs take quicker steps to keep up with the same ground speed.
+            foreach (var a in _kidSources) foreach (var l in a.Layers) l.TimeScale = _strideMatch ? _retarget.StrideSpeedScale : 1f;
         }
 
         protected override void UpdateDemo(GameTime gameTime)
@@ -176,6 +188,8 @@ namespace AnimationDemo
                 if (Pressed(Keys.B)) { _breathing = !_breathing; changed = true; }
                 if (Pressed(Keys.T)) { _stooped = !_stooped; changed = true; }
                 if (Pressed(Keys.I)) { _inertia = !_inertia; changed = true; }
+                if (Pressed(Keys.C)) _child = !_child;
+                if (Pressed(Keys.V)) { _strideMatch = !_strideMatch; changed = true; }
                 if (Pressed(Keys.F)) _feetIk = !_feetIk;
                 if (Pressed(Keys.G)) _holding = !_holding;
                 if (changed) ApplyToggles();
@@ -184,7 +198,7 @@ namespace AnimationDemo
             _prev = k;
             _frame++;
             float dt = Math.Min(0.1f, (float)gameTime.ElapsedGameTime.TotalSeconds);
-            for (int i = 0; i < _count; i++) _animators[i].Update(dt);
+            for (int i = 0; i < _count; i++) { _animators[i].Update(dt); if (_child) _kidSources[i].Update(dt); }
 
             double now = _clock.Elapsed.TotalMilliseconds;
             if (_lastFrameAt > 0) _frameMs += ((now - _lastFrameAt) - _frameMs) * 0.05;
@@ -222,6 +236,7 @@ namespace AnimationDemo
             int side = (int)Math.Ceiling(Math.Sqrt(_count));
             _drawCalls = 0;
             if (_batched) _batcher.Begin();
+            if (_child) _childBatcher.Begin();
 
             for (int i = 0; i < _count; i++)
             {
@@ -232,6 +247,7 @@ namespace AnimationDemo
                 _rig.Evaluate(_pose, root, _joints, _parts);
                 if (_batched) _batcher.Add(_rig, _parts);
                 else DrawPerPart();
+                if (_child) AddChild(i, root);
             }
             _poseMs = sw.Elapsed.TotalMilliseconds;
 
@@ -247,6 +263,7 @@ namespace AnimationDemo
                     _drawCalls++;
                 }
             }
+            DrawChildren();
             DrawExtras();
             if (_gizmos && _count == 1) DrawGizmos();
             _drawMs = sw.Elapsed.TotalMilliseconds - _poseMs;
@@ -262,6 +279,30 @@ namespace AnimationDemo
                 VoxelFx.Apply(part, Camera.ViewMatrix, Camera.ProjectionMatrix);
                 var verts = _rig.Parts[p].Vertices; var idx = _rig.Parts[p].Indices;
                 GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, verts, 0, verts.Length, idx, 0, idx.Length / 3);
+                _drawCalls++;
+            }
+        }
+
+        // The child: the same animation, run by its own adult-rig animator, then retargeted onto the child's proportions and posed beside the adult.
+        void AddChild(int index, Matrix adultRoot)
+        {
+            _kidSources[index].Evaluate(_srcPose);
+            _retarget.Retarget(_srcPose, _childPose);
+            var root = Matrix.CreateTranslation(ChildOffset, 0f, 0f) * adultRoot;       // beside the adult, in the adult's own units and facing
+            _childRig.Evaluate(_childPose, root, _childJoints, _childParts);
+            _childBatcher.Add(_childRig, _childParts);
+        }
+
+        void DrawChildren()
+        {
+            if (!_child) return;
+            VoxelFx.SetTint(Vector3.One);
+            VoxelFx.Apply(Matrix.Identity, Camera.ViewMatrix, Camera.ProjectionMatrix);
+            for (int b = 0; b < _childBatcher.BatchCount; b++)
+            {
+                var batch = _childBatcher.Batches[b];
+                if (batch.VertexCount == 0) continue;
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, batch.Vertices, 0, batch.VertexCount, batch.Indices, 0, batch.QuadCount * 2);
                 _drawCalls++;
             }
         }
@@ -337,6 +378,8 @@ namespace AnimationDemo
             yield return "K = Next condition";
             yield return "B = Breathing";
             yield return "T = Stoop";
+            yield return "C = Child (retargeted)";
+            yield return "V = Child steps faster";
             yield return "I = Hard cuts + inertialization";
             yield return "F = Feet plant (step)";
             yield return "G = Grip sword";
@@ -354,6 +397,7 @@ namespace AnimationDemo
             yield return $"draw submit {_drawMs:0.00} ms";
             yield return $"draw calls {_drawCalls}";
             yield return "";
+            if (_child) yield return $"child: root scale {_retarget.RootScale:0.00}, stride {(_strideMatch ? "matched x" + _retarget.StrideSpeedScale.ToString("0.00") : "same speed")}";
             yield return $"switching: {(_inertia ? "hard cut + inertialization" : "cross-fade")}";
             yield return $"condition: {Conditions[_condition]}";
             yield return "layers (first puppet):";
