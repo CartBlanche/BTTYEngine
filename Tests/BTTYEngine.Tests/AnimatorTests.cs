@@ -937,3 +937,97 @@ namespace BTTYEngine.Tests
         }
     }
 }
+
+namespace BTTYEngine.Tests
+{
+    public class NearestLimitTests
+    {
+        static string Find(string rel)
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", rel))) dir = Path.GetDirectoryName(dir);
+            Assert.NotNull(dir); return Path.Combine(dir, "Demos", "Defs", rel);
+        }
+        static Skeleton Rig() { var r = RigDb.LoadFromFiles(Find("rigs/humanoid.json")); r.Value.TryRig("humanoid", out var s); return s; }
+        static float Angle(Quaternion a, Quaternion b) { var d = Quaternion.Concatenate(Quaternion.Inverse(a), b); return 2f * MathF.Atan2(new Vector3(d.X, d.Y, d.Z).Length(), MathF.Abs(d.W)); }
+
+        // What the clamp did before: each angle on its own.
+        static Quaternion PerAxis(JointLimits l, Quaternion q)
+        {
+            Euler.XyzFromQuaternion(q, out float x, out float y, out float z);
+            return Euler.XyzToQuaternion(Math.Clamp(x, l.Min.X, l.Max.X), Math.Clamp(y, l.Min.Y, l.Max.Y), Math.Clamp(z, l.Min.Z, l.Max.Z));
+        }
+
+        [Fact]
+        public void TheResultIsInsideTheLimitsAndNeverFurtherFromTheInputThanTheOldClamp()
+        {
+            var rig = Rig(); var rng = new SimRng(77);
+            int improved = 0, total = 0;
+            foreach (var name in new[] { "shoulderR", "shoulderL", "hipL", "kneeR", "elbowL", "neck", "spine" })
+            {
+                var lim = rig.Joints[rig.IndexOf(name)].Limits;
+                for (int i = 0; i < 400; i++)
+                {
+                    var q = Quaternion.CreateFromYawPitchRoll(rng.NextFloat(-3f, 3f), rng.NextFloat(-3f, 3f), rng.NextFloat(-3f, 3f));
+                    var now = lim.Clamp(q);
+                    Assert.True(lim.Contains(now, 0.01f), $"{name} result outside its limits");
+                    float newGap = Angle(q, now), oldGap = Angle(q, PerAxis(lim, q));
+                    Assert.True(newGap <= oldGap + 1e-3f, $"{name}: nearest {newGap} vs per-axis {oldGap}");
+                    total++; if (newGap < oldGap - 0.05f) improved++;
+                }
+            }
+            Assert.True(improved > total / 20, $"the old clamp was clearly worse in only {improved} of {total} cases");     // it really did make a difference
+        }
+
+        [Fact]
+        public void APoseSlightlyOutsideStopsAtTheEdgeInsteadOfJumping()
+        {
+            var rig = Rig(); var lim = rig.Joints[rig.IndexOf("shoulderR")].Limits;
+            // Start on the boundary of the allowed range, a twisted raised arm like the wave, then push it a few degrees further.
+            var onEdge = Euler.XyzToQuaternion(lim.Max.X, 1.2f, 1.9f);
+            var pushed = Quaternion.Concatenate(onEdge, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathHelper.ToRadians(6f)));
+            var clamped = lim.Clamp(pushed);
+            Assert.True(lim.Contains(clamped, 0.01f));
+            Assert.True(Angle(pushed, clamped) < MathHelper.ToRadians(12f), $"moved {MathHelper.ToDegrees(Angle(pushed, clamped)):0} degrees");
+        }
+
+        [Fact]
+        public void TheWaveWithAZombieArmPostureLaidOnTopNoLongerFoldsIntoTheBody()
+        {
+            var rig = Rig();
+            var clips = ClipDb.LoadFromFiles(rig, Find("clips/humanoid.clips.json")).Value; clips.TryClip("wave", out var wave);
+            const string json = "{\"modifiers\":[{\"id\":\"arms\",\"hertz\":1,\"amplitude\":0.01,\"bias\":{\"shoulderR\":[-80,0,6],\"elbowR\":[-8,0,0]}}]}";
+            var mods = ModifierDb.Load(rig, ("t.json", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)))).Value;
+            int sh = rig.IndexOf("shoulderR");
+            // the bug order: the additive posture laid over the wave
+            var raw = new Animator(rig) { EnforceLimits = false }; var fixedA = new Animator(rig);
+            foreach (var a in new[] { raw, fixedA })
+            {
+                a.Add(new AnimLayer("wave", new ClipSource(wave), LayerMode.Override, BoneMask.Subtree(rig, "shoulderR")));
+                a.Add(new AnimLayer("arms", mods.Create(rig, "arms"), LayerMode.Additive));
+            }
+            var p = rig.NewPose(); var q = rig.NewPose();
+            var armTip = new Vector3(0, -1, 0);
+            for (int i = 0; i < 120; i++)
+            {
+                raw.Update(1f / 60f); raw.Evaluate(p); fixedA.Update(1f / 60f); fixedA.Evaluate(q);
+                Assert.True(rig.Joints[sh].Limits.Contains(q.Rotations[sh], 0.02f));
+                var wanted = Vector3.Transform(armTip, p.Rotations[sh]); var got = Vector3.Transform(armTip, q.Rotations[sh]);
+                Assert.True(Vector3.Dot(wanted, got) > 0.2f, $"step {i}: the arm points {got} but the unlimited pose points {wanted}");     // roughly the same way, not turned round
+            }
+        }
+
+        [Fact]
+        public void ClampingIsRepeatableAndIdempotent()
+        {
+            var rig = Rig(); var lim = rig.Joints[rig.IndexOf("shoulderL")].Limits; var rng = new SimRng(5);
+            for (int i = 0; i < 300; i++)
+            {
+                var q = Quaternion.CreateFromYawPitchRoll(rng.NextFloat(-3f, 3f), rng.NextFloat(-3f, 3f), rng.NextFloat(-3f, 3f));
+                var a = lim.Clamp(q); var b = lim.Clamp(q);
+                Assert.Equal(a, b);
+                Assert.True(Angle(a, lim.Clamp(a)) < 0.01f);
+            }
+        }
+    }
+}
