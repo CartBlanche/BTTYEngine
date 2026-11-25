@@ -310,7 +310,7 @@ Scope, agreed in outline and to be confirmed when we get there:
 
 **Demo `Demos/ArmedDemo`** (own project, per the one-demo-per-milestone rule): walk with W, A, D, pick up with F, drop with G, swap adult and child with C. The weapon rides in front of the chest, scaled to the wearer's arm length, with its sockets in cells from its origin; both hands reach them. Grants, tags in use, unbound tags and hand weights are on the overlay. Tasks and launch entries added.
 
-**Tests:** 21 in `OsmosisBridgeTests` (400 in the suite): bindings load and every ANM3xx error code, a held pistol raises the aim layer and both goals, linger then lowering after about 0.5 s, a rifle's different tags and sockets, the hand reaching a socket within a tenth of a unit while staying inside limits, no change without a grant, determinism, a null resolved set.
+**Tests:** 21 in `OsmosisBridgeTests` (396 in the suite): bindings load and every ANM3xx error code, a held pistol raises the aim layer and both goals, linger then lowering after about 0.5 s, a rifle's different tags and sockets, the hand reaching a socket within a tenth of a unit while staying inside limits, no change without a grant, determinism, a null resolved set.
 
 **Not done:** no demo of stairs or chair intent (no clips for `stairs_up` or sit yet, they appear as unbound tags); sockets live in game code, not in the package or a model file (a baked model format from A4.3 is the natural home); firing recoil; the child does not get its own weapon proportions beyond scaling.
 
