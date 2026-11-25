@@ -350,3 +350,20 @@ Following the authoring roadmap: `.vox` supplies part shapes, JSON stays the hum
 
 **Left alone on purpose.** The owner's uncommitted edits in `VoxelShooter.cs` and `Asteroid.cs` were not touched or committed (only the one line above was staged). Possible next steps: pickup fields that grant temporary capabilities (rapid fire, shield), the second option discussed.
 
+
+## VoxelShooter needs a design pass (owner note, 2026-11-25)
+
+**The note.** VoxelShooter needs a **game designer agent, and possibly more agents**, to turn it into a proper shmup. In the owner's words it is "way too bland and generic" right now: it needs more juice, and more of everything (enemies, weapons, level moments, feedback). Nothing is decided beyond that: no roles are set up yet, and the list below is a starting proposal to react to, not a plan.
+
+**Roles that could help (proposal).**
+- **Game designer:** the core loop and what makes this shmup its own thing (a hook beyond "fly right and shoot"), pacing and difficulty curve, enemy and boss behaviours, weapon and powerup roles, scoring and risk/reward.
+- **Level designer:** wave composition and set pieces using the Tiled levels and the new camera-mode work (side-scrolling, isometric and first-person sections are already in the owner's uncommitted level files and handoff documents).
+- **Juice and VFX:** hit stop, screen shake (a trigger exists), muzzle flashes, impact and death bursts, trails, enemy telegraphs, powerup pickup flourishes, damage flashes on enemies, and audio feedback (sound effects are currently commented out in `Hero.cs`).
+- **Balance and playtest:** tuning cooldowns, damage and spawn rates from data, and a headless way to run waves and report survivability.
+
+**What the engine can already feed it.**
+- Weapons and power-up levels are data (`VoxelShooter/Core/Content/weapons.json`, Osmosis): new weapons, fire rates and unlocks are JSON edits, and pickup fields that grant temporary capabilities (rapid fire, shields) are a natural next step.
+- Fire and impact effects (`FireManager`, now on asteroid hits), plus chemistry (burning and spreading fire), fluids (water) and the voxel animation system (rigged, animated enemies and bosses with limits, IK and condition presets).
+- Camera work (first-person yaw offset, camera modes) and a Tiled level pipeline with camera-conditional walls.
+
+**Why now.** The new systems are at the point where the game can use them; a design pass is what decides which of them become gameplay. Suggested first step: the designer agent reads the game and the two handoff documents, plays or reads through a level, and proposes the hook and a short list of juice and content items before any implementation.
