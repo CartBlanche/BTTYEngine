@@ -281,6 +281,11 @@ To keep this document stable for future agents:
   - Platform scope chosen: DesktopGL, WindowsDX, Android, iOS.
   - BEPU role chosen: rigid-body authority and coupling target, not fluid solver.
 
+- v0.2:
+  - Baseline water model changed: **cellular water** (per-cell level, fall then spread) is the baseline and is built with the Chemistry system. The PBF/XPBD particle solver above is retained as an optional local-dynamics extension for splashes and hero moments, to be built only after the cellular baseline is proven. Sections 5 to 9 still describe the PBF extension. Rationale and sources: [research/Research_ChemistryAndFluids.md](./research/Research_ChemistryAndFluids.md).
+  - Platform priority: desktop first; mobile budgets and quality tiers (section 6.1 `qualityTier`) are deferred to a later hardening phase.
+  - World dimensionality: full 3D (6-neighbour) is the design target.
+
 Future entries should append; do not rewrite history.
 
 ---

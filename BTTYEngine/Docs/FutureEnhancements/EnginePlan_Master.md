@@ -1,0 +1,173 @@
+# BTTYEngine Enhancement Program: Master Plan
+
+Status: Draft v0.2, owner decisions D1 to D5 recorded in section 10 (planning only, no engine code changed)
+Branch: `feature/engine-enhancements-plan`
+Built from three research notes in [research/](./research/):
+[Chemistry and Fluids](./research/Research_ChemistryAndFluids.md),
+[Animation and Osmosis](./research/Research_AnimationAndOsmosis.md),
+[Architecture Review](./research/Research_ArchitectureReview.md).
+Feature specs: [ChemistryEngine_BotW.md](./ChemistryEngine_BotW.md), [Fluids.md](./Fluids.md), [Osmosis.md](./Osmosis.md), [ProceduralAnimation_Feasibility.md](./ProceduralAnimation_Feasibility.md).
+
+Evidence tags used below: **[V]** verified by reading code or a primary page, **[S]** secondary source or search snippet only, **[A]** analysis or estimate, not measured.
+
+---
+
+## 1. Goal and order
+
+Add four features to BTTYEngine, each proven by a runnable proof-of-concept demo before the next starts:
+
+1. **Chemistry** (BotW-style element and material rules, fire spread) first, as you asked.
+2. **Fluids** (water that extinguishes fire and floats BEPU bodies).
+3. **Osmosis** (object-granted capabilities, deterministic resolver).
+4. **Procedural animation** (voxel rig, layers, IK).
+
+Osmosis has almost no dependency on Fluids or Chemistry and is the cheapest feature. If you want an early second win it can run in parallel with Fluids [A, architecture review 5.3].
+
+## 2. What the research changed in our earlier assumptions
+
+| Earlier assumption | Finding |
+|---|---|
+| Rendering rotated voxel parts might be a blocker (feasibility doc, phase 0) | **Low risk.** `Hero.cs:203-214` and `EnemyController.cs:172-186` already draw sprite chunks with different world matrices, and `VoxelEffect.Apply` accepts any matrix [V]. The real gap is a **per-part pivot**: `AnimChunk` centres meshes on the box centre and `BvxLoader` ignores the header pivot bytes [V]. |
+| Authoring a rig needs a new editor | `Tools/VoxSplit` already reads MagicaVoxel scene-graph names and translations [V]. Hierarchy and pivot export are the gap. |
+| `FireEmitter`/`FireManager` might be replaced | **Keep.** They become the visual layer for burning cells. A few small prerequisite fixes are listed in section 5 (F0.9). |
+| BotW rules are well documented | **Only secondhand.** The GDC Vault page is abstract-only, and the rules come from press coverage [S]. Treat as design inspiration, not a spec. |
+| Fluids.md baseline is a PBF/XPBD particle solver | Research recommends **cellular water first**, with a small particle pool (PBF) only for splashes. Agreed by the owner (decision D2); Fluids.md amended. |
+| "Deterministic fixed step" is a given | Not today. The engine is variable-step, with unseeded `Helper.Random`, and the only fixed-step loop is private to `FireManager` [V]. Needs `SimClock` and `SimRng`. |
+
+## 3. Shared foundations (Phase 0)
+
+All four features depend on these. Keep them minimal.
+
+- **SimClock**: one accumulator, systems tick at integer divisors of a base rate. Systems are `ISimSystem`.
+- **SimRng**: small seedable struct. Used inside simulation code only; `Helper.Random` stays for pure visuals.
+- **DefinitionDb**: JSON definitions (materials, elements, rules, later Osmosis packages and fluid profiles), loaded from a `Stream`, with string ids mapped to byte ids at load. **System.Text.Json source generation**, not the content pipeline, because iOS has no JIT and agents can edit JSON easily.
+- **Material byte** on `Voxel`/`SpriteVoxel` (the review assumes a new byte, 10-byte voxel) plus a **voxel-changed hook**. Element state is a **sparse side layer**, not a widened voxel.
+- **Sim layer is GraphicsDevice-free** (`BTTYEngine/Sim/`, `Defs/`, `Diagnostics/`) with rendering as thin adapters. This is what makes headless tests and a headless runner possible.
+- **Telemetry**: counters plus an event ring, shown by one SpriteBatch debug overlay.
+- **Mesh-rebuild budget** in `VoxelWorld`: `SetVoxelActive` queues up to 27 chunk rebuilds per voxel and only one chunk rebuilds per 10 ms (`VoxelWorld.cs:84-95,224-230`) [V]. A spreading fire will saturate this, so batching is mandatory before the Chemistry demo.
+- **Rule 3 enforced in the validator**: loading rejects any material-to-material rule.
+
+## 4. Project layout
+
+- `Demos/Demos.sln`: separate DesktopGL `Exe` projects, one per feature (ChemistryDemo, FluidsDemo, OsmosisDemo, AnimationDemo), plus a shared host library (`BTTYDemoHost`, `DebugOverlay`). Own `Demos.mgcb`; do **not** reuse `VoxelShooter.mgcb` (it depends on Tiled pipeline DLLs). Run with `dotnet run` on macOS.
+- `Tests/BTTYEngine.Tests`: xUnit, deliberately **outside** `BTTYEngine/` because the engine csproj globs every `.cs` under its folder [V].
+- `Tools/BTTYSim`: headless runner and validator CLI (section 6).
+- VoxelShooter stays untouched until a feature is proven in a demo. Then the game adopts it.
+
+## 5. Backlog (dependency ordered; sizes S under 1 day, M 1-3, L 3-8, XL over 8)
+
+Full tables with dependencies are in [Architecture Review section 5.3](./research/Research_ArchitectureReview.md). Summary:
+
+**Phase 0 foundations (10 items, about 2-3 weeks)**
+F0.1 build hygiene (S) -> F0.2 test project and CI test job (S) -> F0.3 SimRng (S) -> F0.4 SimClock and determinism harness (M) -> F0.5 DefinitionDb, JSON loaders, diagnostics (M) -> F0.6 telemetry (S) -> F0.7 material byte and voxel-changed hook (S-M) -> F0.8 mesh-rebuild budget (M) -> F0.9 `IParticleSink` and RNG injection in `FireEmitter`, with pooling, instance injection and de-duplicated tuning constants (S) -> F0.10 Demos solution, host and overlay (M).
+
+**Phase 1 Chemistry (8 items)**
+C1.1 rule schema and validator (M), C1.2 sparse element layer, 6-neighbour spread, burn timers (M), C1.3 burn-out conversion with batched meshes (M), C1.4 fire visual adapter feeding `FireEmitter` and at most 8 point lights (M, `VoxelEffect.cs:16`), **C1.5 demo "Burn and Douse"** (S), C1.6 water extinguish and wind bias (S-M), C1.7 entity materials such as Asteroid via overlap queries (M, BEPU reports only dynamic-vs-dynamic contacts), C1.8 heat lift on BEPU bodies (M).
+
+**Phase 2 Fluids (9 items)**
+L2.1 profile schema (S), L2.2 spatial hash and SoA store (M), L2.3 PBF/XPBD solver with NaN containment (L), L2.4 boundary provider from `VoxelWorld` (M), L2.5 **own** particle renderer because `ParticleController` is capped at 300 (M), L2.6 BEPU buoyancy and drag (L), L2.7 chemistry bridge (S), L2.8 quality tiers and mobile budgets (M), L2.9 surface meshing (L, optional). Cellular water (the Tier A plan below) is built in C1.6 and the Chemistry demo first.
+
+**Phase 3 Osmosis (6 items)**
+O3.1 contracts and package schema (M), O3.2 runtime with hysteresis and linger (M), O3.3 deterministic resolver with permutation-invariance tests (M), O3.4 winner/loser telemetry (S), O3.5 reference packages (pistol, stairs) and demo (M), O3.6 `InputManager` bridge (S-M). First fix the spec gaps listed in section 8.
+
+**Phase 4 Animation (8 items)**
+A4.0 rig spike with pivots (S-M, go/no-go gate), A4.1 rig, pose, clip (M), A4.2 layers, masks, additive modifiers (M), A4.3 rig JSON and `.vox` part export (M), A4.4 two-bone IK, FABRIK, foot plant, grip sockets (L), A4.5 inertialization and proportional retargeting (M), A4.6 Osmosis bridge (M), A4.7 ragdoll blend (L, optional).
+
+## 6. Proof-of-concept demos
+
+| # | Demo | Shows | Days [A] | Success criteria (abridged) |
+|---|---|---|---|---|
+| 1 | **Burn and Douse** (Chemistry) | One voxel ignites grass; fire climbs a fence, stops at stone, burns out; wind biases spread; cellular water extinguishes it with steam; wet cells re-ignite less; a BEPU crate floats | ~6 | Same seed gives same burn pattern; new material added by JSON only; zero per-frame allocations; under 1 ms for 400 burning cells on mid-range Android (target is the research agent's, not sourced) |
+| 2 | **Fluids splash** (stretch of demo 1, then FluidsDemo) | 1,500 to 3,000 PBF particles in a local pool | ~5-8 | Measured mobile cost decides whether Tier B ships; falls back to cellular only if not |
+| 3 | **Osmosis headless, then in-game** | Walk up to a pickup, capability granted, lingers, evicts; overlapping sources resolve visibly | 3 + 3 | No flicker at radius boundary; overlay matches resolver trace exactly; third package needs only a JSON file |
+| 4 | **Voxel puppet** (D0) | 6-8 part rig rotating about proper pivots | 2 | Correct lighting on rotated faces; 100 puppets at 60 fps on desktop; seams acceptable to you |
+| 5 | **Layered locomotion, IK, inertialization** (D1-D3) | Walk/run blend, additive limp and breathing, upper-body mask, planted feet, weapon grip, pop-free transitions | 4 + 5 + 2 | Limp toggle changes walk without a new clip; foot slide under 5 percent of body speed; no pops in per-joint trace |
+| 6 | Spring tail (D5, optional) | Chain via FABRIK or verlet | 2 | Segment lengths within 1 percent; stable at 30 fps |
+
+Demos 1 and 3's headless half can start as soon as Phase 0 items F0.1 to F0.7 exist. Demo 4 can run in parallel with demo 3.
+
+## 7. Specialised tools worth building
+
+Ranked by value over effort (merged from the architecture and animation reports):
+
+1. **Definition and rule validator CLI** (`BTTYSim validate Defs/`), S. Shares the loader from F0.5. Delivers the "fail loudly" rule of all three specs and runs in CI.
+2. **Headless simulation runner** (`BTTYSim run --scenario --ticks --seed --dump`), M. Enables determinism regression, performance baselines and fast agent iteration with no window.
+3. **Golden hash and diff tool**, S. Finds the first tick where two runs diverge.
+4. **Explain tool** (`BTTYSim explain fire grass`), S. Later extended to explain Osmosis winners.
+5. **Osmosis lint and trace dump**, 1-2 days after the resolver exists.
+6. **Pose and clip preview viewer** (in-engine, orbit camera, joint sliders, clip scrubber, layer weights, hot-reload), 3-4 days. Replaces a full clip editor for a long time.
+7. **VoxToBvx/VoxSplit rig and pivot export**, 2-3 days.
+8. **Demo recorder** (scripted input replay plus `--screenshot-every N`), M. Cheaper than OBS for dev use.
+9. Later: material painter, clip recorder, fluid tuner.
+
+A full keyframe clip editor, BVH/glTF import, ragdoll and Motion Matching are explicitly deferred until earlier demos show a need.
+
+## 8. Spec changes to make before coding
+
+**Osmosis.md** (from the animation report) [A]:
+- Split the stateful hysteresis and linger tracker from a pure resolver.
+- Quantize distance before the tie-break so float noise cannot flip winners.
+- Define precedence when `stackMode`s are mixed in one group, and how `capabilityId` and `conflictGroup` interact.
+- Run linger on the fixed-dt simulation clock.
+- Reserve a slot/claim field now (chairs, doors); do not persist grants in saves.
+- Keep the resolver in a pure .NET project or a MonoGame-free folder so tests stay light.
+
+**Fluids.md**:
+- Amend the decision log: cellular water is the baseline, PBF is a local-dynamics extension (decision D2).
+- Note that `PhysicsManager` starts BEPU with zero gravity (buoyancy needs it enabled), `PhysicsLayers.ShouldCollide` always returns true, and `ParticleController` is capped at 300 [V].
+
+**ChemistryEngine_BotW.md**: note that the three rules are secondhand and that the validator enforces rule 3.
+
+## 9. Risks (top items)
+
+| Risk | Mitigation |
+|---|---|
+| Voxel mesh rebuilds saturate when fire or water change many voxels | F0.8 budget and batching before the demo; reuse `DoAsyncUpdate` if viable |
+| Rotated voxel parts look poor | A4.0/D0 is a go/no-go gate; overlap voxels at joints |
+| PBF in C# too slow on phones | Measure in the demo 2 stretch; fall back to cellular only |
+| CI breaks on first new project: CI installs .NET 9 but projects target net10.0; `NuGet.Config` is untracked and points at a personal path; BEPU `2.4.*` floats; `*.lscache` not ignored | F0.1 first, and your decisions D1 |
+| Determinism across architectures and iOS AOT behaviour | Unverified [I]. Use fixed step, integer or seeded RNG, quantized values; confirm with a real build |
+| Primary sources not fully read (GDC BotW talk; Hecker 2008; Bollo 2018 slides; Sims paper) | Read before implementing each technique |
+| Scope creep (Osmosis into AI; Chemistry into real chemistry) | Keep each spec's non-goals; validator blocks surprising rules |
+
+## 10. Decisions
+
+### 10.1 Decided by the owner
+
+| # | Decision | Consequence for the plan |
+|---|---|---|
+| D1 | CI bumped to SDK 10 | Both jobs in `dotnet.yml` now `10.0.x` (verified). |
+| D2 | Cellular water is the Fluids baseline; PBF is an optional local-splash extension | Fluids.md decision log amended (v0.2 entry). Cellular water is built inside Chemistry (C1.6) and the Burn and Douse demo. L2.2 to L2.6 (PBF) move to "after the cellular baseline is proven". |
+| D3 | The engine supports **full 3D** | Simulation uses 6-neighbour logic from day one; 2.5D (`Z_CHUNKS = 1`, as VoxelShooter uses today) is the special case. Demos run with `Z_CHUNKS > 1`. VoxelShooter is unchanged: new code is additive and the game keeps its current world shape until a feature is proven. Fire visuals must work from burning cells, not only stacked 2D `FireEmitter` grids (see C1.4). |
+| D4 | **Desktop first**; mobile efficiency and memory later | Mobile budgets, vertex-buffer caching and device profiling move to a later hardening phase. Design stays allocation-free and sparse, but no device testing now. The 1 ms Android budget in the demo criteria becomes a later stretch target. |
+| D5 | First animated character is a **new humanoid** made for the demo | Does not touch the player hero or any enemy. D0 art is a new 6 to 8 part humanoid. |
+
+| D6 | MonoGame is pinned to **3.8.5.4986-develop** | All csproj package references move from `4405-develop` to `4986-develop`. The local feed (`~/Downloads/mg-nuget`) holds that version. |
+| D7 | `Voxel` grows to 10 bytes with a new material byte | F0.7 adds `Material` as a new field, not packed into `Type`. |
+| D8 | Solution files: owner says they were updated to `.slnx` with valid projects inside | **No `.slnx` file was found on disk** when checked (only `VoxelShooter.sln` at the root and in `VoxelShooter/`). Solution files are left untouched until the file appears. |
+| D9 | Demos adopt `SimClock` first; the game adopts later, after a feature is proven | Matches the plan. VoxelShooter is untouched during Phases 0 to 3. |
+
+### 10.2 Still open
+
+1. **Public package source for CI.** `4986-develop` is only on the local feed. Which public feed serves it, so a tracked `NuGet.Config` can replace the personal one? Until then CI restore for that version is unverified.
+2. **The `.slnx`.** Where is it? Is it saved?
+3. **Phase 0 progress** is tracked in section 12.
+
+## 11. How agents will be used
+
+Research is done. For implementation, suggested specialists (each on a feature branch, one worktree each if run in parallel):
+
+- **Foundations engineer**: F0.1 to F0.10 (serial, one agent).
+- **Chemistry engineer**: C1.x, after F0.7 and F0.8.
+- **Test and tooling engineer**: `BTTYSim` validator, runner, golden tools, in parallel with Chemistry.
+- **Osmosis engineer**: spec fixes then O3.x, in parallel with Fluids.
+- **Fluids and animation engineers**: later phases, started only after their gates pass.
+
+Agents will not install packages or change CI without your explicit approval.
+
+## 12. Phase 0 progress (keep updated)
+
+| Status | Item | Notes |
+|---|---|---|
+| Not started | F0.1 build hygiene | See below as it progresses |
+| Not started | F0.2 test project | |
