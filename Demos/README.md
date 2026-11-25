@@ -7,7 +7,7 @@ Separate DesktopGL executables that prove each engine feature before VoxelShoote
 | `BTTYDemoHost` | Shared host: window, voxel effect, world, orbit camera, particles, `SimClock`, telemetry and a SpriteBatch debug overlay with a built-in bitmap font (no content font needed). |
 | `ChemistryDemo` | **Burn and Douse**: a grass field with a stone wall (and a gap), a wooden fence, a straw hut and trees. Every spread, stop and burn-out comes from `Demos/Defs/*.json`. |
 | `FluidsDemo` | Cellular water on voxel terrain: a spring on a hill runs down a carved channel into a lake and out through an outlet. Pour with the mouse, dig with the other button and watch the water follow. |
-| `WildfireDemo` | **Everything joined**: the river-and-lake terrain, groves, a fence, a straw hut and floating crates. Fire stops at water, water puts fire out and gets boiled to steam, rain feeds the river, and you can dig, ignite, rain petrol or call a meteor. The bridge between the Chemistry and Fluids demos. |
+| `WildfireDemo` | **Everything joined** on a 64 x 64 level: the river-and-lake terrain, groves, a fence, a straw hut and floating crates. Fire stops at water, water puts fire out and gets boiled to steam, rain feeds the river, and you can dig, ignite, rain petrol or call a meteor. The bridge between the Chemistry and Fluids demos. |
 | `OsmosisDemo` | Capabilities from the world: walk up to a pistol, rifle, stairs and chair and gain what their JSON packages offer; overlapping sources are resolved and explained on screen. |
 | `FireDemo` | The existing Doom-style fire on the host. Baseline for the Chemistry demo. |
 

@@ -55,8 +55,17 @@ namespace WildfireDemo
             ("none", Vector3.Zero), ("east", Vector3.UnitX), ("west", -Vector3.UnitX), ("south", Vector3.UnitZ), ("north", -Vector3.UnitZ),
         };
         static readonly string[] ToolNames = { "water", "petrol" };
-        static readonly (int x, int z)[] Groves = { (4, 22), (7, 25), (9, 28), (25, 4), (28, 8), (27, 12), (14, 3), (3, 15), (5, 12) };
+        static readonly (int x, int z)[] Groves =
+        {
+            (10, 46), (15, 51), (12, 56),          // a western grove
+            (52, 10), (57, 16),                    // an eastern pair
+            (30, 8),                               // a lone tree on the north side
+            (56, 52),                              // and one by the hut
+        };
         const float CrateRadius = 0.4f;
+        const int Scale = 2;                       // the level is 64 x 64 voxels: the river map stretched twice
+        static readonly RiverMap Map = new RiverMap(Scale) { TerraceStep = 2 };
+        static readonly int Size = Map.Size;
 
         DefinitionDb _db;
         ChemistrySim _chem;
@@ -81,7 +90,7 @@ namespace WildfireDemo
 
         protected override string Title => "BTTYEngine Wildfire Demo: fire, water and bodies together";
         protected override Color ClearColor => new Color(105, 150, 205);
-        protected override VoxelWorld CreateWorld() => new VoxelWorld(2, 2, 1);   // 32 x 32 x 32
+        protected override VoxelWorld CreateWorld() => new VoxelWorld(4, 2, 2);   // 64 x 32 x 64: twice the area in each direction
 
         public WildfireDemoGame(string[] args) : base(args) { }
 
@@ -109,6 +118,8 @@ namespace WildfireDemo
 
             World.AmbientColor = new Color(150, 150, 172);
             World.SunColor = new Color(200, 185, 165);
+            // A nearly overhead sun: gentle slopes then show as soft terraces instead of a bright line at every one-voxel step.
+            World.SunDirection = Vector3.Normalize(new Vector3(-0.12f, 1f, -0.08f));
             World.MaxRebuildsPerBatch = 8; World.RebuildIntervalMs = 0;
 
             _sceneRng = SimRng.ForStream(Seed, "scene");
@@ -135,8 +146,8 @@ namespace WildfireDemo
             Clock.Add(new FireVisualSystem(this));
 
             ResetWorldState();
-            Camera.Target = new Vector3(8f, 3f, 8f);
-            Camera.Distance = 38f; Camera.Yaw = 2.5f; Camera.Pitch = 0.75f;
+            Camera.Target = new Vector3(16f, 3f, 16f);
+            Camera.Distance = 56f; Camera.Yaw = 2.5f; Camera.Pitch = 0.75f;
             _ready = !_auto && !IsScripted;
             Paused = _ready;
             Telemetry.Event("start", $"seed {Seed}");
@@ -151,12 +162,12 @@ namespace WildfireDemo
             World.SetVoxel(x, y, z, true, 1, VoxelType.Ground, top, top * 0.7f, m.Id);
         }
 
-        static int H(int x, int z) => RiverTerrain.Height(x, z);
+        static int H(int x, int z) => Map.Height(x, z);
 
         void BuildScene()
         {
-            for (int x = 0; x < 32; x++)
-                for (int z = 0; z < 32; z++)
+            for (int x = 0; x < Size; x++)
+                for (int z = 0; z < Size; z++)
                 {
                     int h = H(x, z);
                     for (int y = 0; y < h; y++)
@@ -171,27 +182,30 @@ namespace WildfireDemo
                 int b = H(tx, tz);
                 for (int y = b; y < b + 5; y++) Place("wood", tx, y, tz);
                 for (int x = tx - 2; x <= tx + 2; x++) for (int y = b + 5; y <= b + 7; y++) for (int z = tz - 2; z <= tz + 2; z++)
-                    if (Math.Abs(x - tx) + Math.Abs(z - tz) + (y - b - 5) <= 3 && x >= 0 && z >= 0 && x < 32 && z < 32) Place("grass", x, y, z, jitter: true);
+                    if (Math.Abs(x - tx) + Math.Abs(z - tz) + (y - b - 5) <= 3 && x >= 0 && z >= 0 && x < Size && z < Size) Place("grass", x, y, z, jitter: true);
             }
-            for (int x = 12; x <= 20; x++) { int b = H(x, 27); for (int y = b; y < b + 3; y++) Place("wood", x, y, 27); }
-            int hb = 0; for (int x = 27; x <= 29; x++) for (int z = 25; z <= 27; z++) hb = Math.Max(hb, H(x, z));
-            for (int x = 27; x <= 29; x++) for (int z = 25; z <= 27; z++) for (int y = H(x, z); y < hb + 3; y++) Place("straw", x, y, z);
+            for (int x = 24; x <= 40; x++) { int b = H(x, 54); for (int y = b; y < b + 3; y++) Place("wood", x, y, 54); }            // a fence
+            foreach (var (hx, hz) in new[] { (50, 50) })                                                                                // a straw hut
+            {
+                int hb = 0; for (int x = hx; x <= hx + 2; x++) for (int z = hz; z <= hz + 2; z++) hb = Math.Max(hb, H(x, z));
+                for (int x = hx; x <= hx + 2; x++) for (int z = hz; z <= hz + 2; z++) for (int y = H(x, z); y < hb + 3; y++) Place("straw", x, y, z);
+            }
         }
 
         // Everything that is not the voxel terrain: water, sources, crates, fire state. Used at start and on reset.
         void ResetWorldState()
         {
             _fluid.Reset(); _chem.Reset(); _fire.Reset(); _adapter.Clear(_fire); _tint.Clear(); _cloud.Clear();
-            RiverTerrain.FillLake((x, y, z) => _fluid.AddWater(x, y, z, FluidSim.MaxLevel));
+            Map.FillLake((x, y, z) => _fluid.AddWater(x, y, z, FluidSim.MaxLevel));
             _springOn = true; _outletOn = true; ApplyFluidSettings();
 
             foreach (var b in new List<ChemistryBody>(_chem.Bodies)) _chem.RemoveBody(b);
             _crates.Clear(); _meteor = null; _meteorLanded = false;
             _db.TryMaterial("wood", out var wood);
-            foreach (var (vx, vz) in new[] { (21, 17), (23, 21), (19, 20), (13, 24), (25, 14) })
+            foreach (var (vx, vz) in new[] { (42, 34), (46, 42), (30, 50), (50, 28) })
             {
-                var pos = new Vector3(vx * Voxel.SIZE, (RiverTerrain.LakeLevel + 1) * Voxel.SIZE, vz * Voxel.SIZE);
-                if (H(vx, vz) > RiverTerrain.LakeLevel) pos.Y = H(vx, vz) * Voxel.SIZE + CrateRadius;
+                var pos = new Vector3(vx * Voxel.SIZE, (RiverMap.LakeLevel + 1) * Voxel.SIZE, vz * Voxel.SIZE);
+                if (H(vx, vz) > RiverMap.LakeLevel) pos.Y = H(vx, vz) * Voxel.SIZE + CrateRadius;
                 var body = new ChemistryBody(pos, CrateRadius, wood.Id);
                 _chem.AddBody(body);
                 _crates.Add(new Crate { Body = body, Home = pos });
@@ -202,8 +216,8 @@ namespace WildfireDemo
         void ApplyFluidSettings()
         {
             _fluid.ClearSources(); _fluid.ClearDrains();
-            if (_springOn) _fluid.AddSource(RiverTerrain.Spring.x, H(RiverTerrain.Spring.x, RiverTerrain.Spring.z) + 1, RiverTerrain.Spring.z, 60);
-            if (_outletOn) _fluid.AddDrain(RiverTerrain.Outlet.x, H(RiverTerrain.Outlet.x, RiverTerrain.Outlet.z), RiverTerrain.Outlet.z);
+            if (_springOn) _fluid.AddSource(Map.Spring.x, H(Map.Spring.x, Map.Spring.z) + 1, Map.Spring.z, 90);
+            if (_outletOn) _fluid.AddDrain(Map.Outlet.x, H(Map.Outlet.x, Map.Outlet.z), Map.Outlet.z);
         }
 
         void ApplyWind()
@@ -214,7 +228,7 @@ namespace WildfireDemo
 
         void ResetScene()
         {
-            for (int x = 0; x < 32; x++) for (int y = 0; y < 32; y++) for (int z = 0; z < 32; z++)
+            for (int x = 0; x < Size; x++) for (int y = 0; y < 32; y++) for (int z = 0; z < Size; z++)
                 if (World.GetVoxel(x, y, z).Active) World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0);
             _sceneRng = SimRng.ForStream(Seed, "scene");
             BuildScene();
@@ -314,9 +328,9 @@ namespace WildfireDemo
             if (_auto)
             {
                 // Scripted: fire on the lake shore, a meteor into the western grove, then rain over the shore fire.
-                if (_frame == 5) { int x = 26, z = 9; Ignite(x, H(x, z) - 1, z); }
-                if (_frame == 120) LaunchMeteor(new Vector2(2.6f, 11.8f));
-                if (_frame >= 300 && _frame < 420) { _cloud.Target = new Vector2(13.5f, 8.2f); raining = true; }
+                if (_frame == 5) { int x = 52, z = 18; Ignite(x, H(x, z) - 1, z); }
+                if (_frame == 120) LaunchMeteor(new Vector2(5.2f, 23.6f));
+                if (_frame >= 300 && _frame < 420) { _cloud.Target = new Vector2(27f, 16.4f); raining = true; }
             }
             else if (GraphicsDevice.Viewport.Bounds.Contains(m.Position) && Pick(m, out int hx, out int hy, out int hz))
             {
@@ -421,7 +435,7 @@ namespace WildfireDemo
         {
             var h = SimHash.Create();
             h.Add(_chem.StateHash()); h.Add(_fluid.StateHash()); h.Add(_fluid.Volume);
-            for (int x = 0; x < 32; x++) for (int y = 0; y < 20; y++) for (int z = 0; z < 32; z++) { var v = World.GetVoxel(x, y, z); h.Add(v.Active); h.Add(v.Material); }
+            for (int x = 0; x < Size; x++) for (int y = 0; y < 20; y++) for (int z = 0; z < Size; z++) { var v = World.GetVoxel(x, y, z); h.Add(v.Active); h.Add(v.Material); }
             foreach (var c in _crates) { h.Add(c.Body.Position.X); h.Add(c.Body.Position.Y); h.Add(c.Body.Position.Z); h.Add(c.Body.IsBurning); h.Add(c.Body.Burnt); }
             return h.Value;
         }
