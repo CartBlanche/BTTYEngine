@@ -1,0 +1,27 @@
+<Solution>
+  <Folder Name="/Android/">
+    <Project Path="VoxelShooter/Android/VoxelShooter.csproj" />
+  </Folder>
+  <Folder Name="/Dependencies/">
+    <Project Path="Dependencies/TiledContentPipeline/TiledContentPipeline.csproj" />
+    <Project Path="Dependencies/TiledLib/TiledLib.csproj" />
+  </Folder>
+  <Folder Name="/Desktop/">
+    <Project Path="VoxelShooter/Desktop/VoxelShooter.csproj" />
+  </Folder>
+  <Folder Name="/iOS/">
+    <Project Path="VoxelShooter/iOS/VoxelShooter.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="Tests/BTTYEngine.Tests/BTTYEngine.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tools/">
+    <Project Path="Tools/VoxToBvx/VoxToBvx.csproj" />
+    <Project Path="Tools/VxsToVox/VxsToVox.csproj" />
+  </Folder>
+  <Folder Name="/Windows/">
+    <Project Path="VoxelShooter/Windows/VoxelShooter.csproj" />
+  </Folder>
+  <Project Path="BTTYEngine/BTTYEngine.csproj" />
+  <Project Path="VoxelShooter/Core/Core.csproj" />
+</Solution>

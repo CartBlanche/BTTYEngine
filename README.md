@@ -90,7 +90,7 @@ To run a build task without launching the debugger, use `Terminal → Run Task` 
 
 ### Visual Studio
 
-Open `VoxelShooter.sln`. The solution is organised into 5 folders:
+Open `VoxelShooter.slnx`. The solution is organised into 5 folders:
 
 - **Dependencies**, TiledLib (Tiled map runtime) and TiledContentPipeline (content pipeline extension)
 - **Desktop**, Desktop build
