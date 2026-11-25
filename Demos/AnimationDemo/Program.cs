@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using BTTYDemoHost;
 using BTTYEngine;
 using BTTYEngine.Animation;
@@ -29,18 +30,21 @@ namespace AnimationDemo
     /// </summary>
     sealed class AnimationDemoGame : DemoGame
     {
-        enum Motion { Walk, Wave, Rest }
 
         Skeleton _rig;
         Matrix[] _joints, _parts;
         Pose _pose;
+        ClipDb _clips;
+        readonly List<Animator> _animators = new List<Animator>();
+        bool _walking = true;                       // the base motion: walk or idle
+        bool _waving, _limp, _cold, _breathing = true, _stooped;
+        const float BlendSeconds = 0.35f;
         readonly RigBatcher _batcher = new RigBatcher();
         const float PuppetScale = 0.22f;
         const float Spacing = 3.0f;
 
         int _count = 1;
         bool _batched = true, _gizmos;
-        Motion _motion = Motion.Walk;
         bool _bench;
         float _zoom;
         int _frame;
@@ -69,9 +73,12 @@ namespace AnimationDemo
             if (arg == "--bench") { _bench = true; return true; }       // measure every combination and print a table (use with --frames 1600)
             if (arg == "--zoom") { _zoom = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }   // camera distance, for close-ups
             if (arg == "--gizmos") { _gizmos = true; return true; }
-            if (arg == "--rest") { _motion = Motion.Rest; return true; }
+            if (arg == "--idle") { _walking = false; return true; }
             if (arg == "--no-hud") { HudVisible = false; return true; }
-            if (arg == "--wave") { _motion = Motion.Wave; return true; }
+            if (arg == "--wave") { _waving = true; return true; }
+            if (arg == "--limp") { _limp = true; return true; }
+            if (arg == "--cold") { _cold = true; return true; }
+            if (arg == "--stoop") { _stooped = true; return true; }
             if (arg == "--count") { _count = int.Parse(next()); return true; }
             if (arg == "--per-part") { _batched = false; return true; }
             return false;
@@ -82,8 +89,12 @@ namespace AnimationDemo
             string path = Path.Combine(AppContext.BaseDirectory, "Defs", "rigs", "humanoid.json");
             var loaded = RigDb.LoadFromFiles(path);
             if (!loaded.Ok || !loaded.Value.TryRig("humanoid", out _rig)) throw new InvalidDataException("Rig is invalid:\n" + string.Join("\n", loaded.Diagnostics));
+            var clipsLoaded = ClipDb.LoadFromFiles(_rig, Path.Combine(AppContext.BaseDirectory, "Defs", "clips", "humanoid.clips.json"));
+            if (!clipsLoaded.Ok) throw new InvalidDataException("Clips are invalid:\n" + string.Join("\n", clipsLoaded.Diagnostics));
+            _clips = clipsLoaded.Value;
             _joints = new Matrix[_rig.JointCount]; _parts = new Matrix[_rig.Parts.Count]; _pose = _rig.NewPose();
 
+            for (int i = 0; i < 100; i++) _animators.Add(BuildAnimator(i));
             World.AmbientColor = new Color(170, 170, 190); World.SunColor = new Color(215, 205, 190);
             for (int x = 0; x < 64; x++) for (int z = 0; z < 64; z++)
             {
@@ -95,32 +106,32 @@ namespace AnimationDemo
             if (_bench) Telemetry.Event("bench", "measuring 1, 25 and 100 puppets, per-part and batched");
         }
 
-        // A walk made from sines: legs and arms swing in opposition, knees bend as the foot lifts, the torso twists and the hips bob.
-        void Walk(Pose pose, float phase)
+        AnimationClip Clip(string id) { _clips.TryClip(id, out var c); return c; }
+
+        // Every puppet has its own stack: idle and walk (override, full body), a wave (override, right arm only), then additive layers on top:
+        // a stoop (a clip), and procedural limp, shiver and breathing. Each puppet is a little out of step with the others.
+        Animator BuildAnimator(int index)
         {
-            pose.Reset();
-            float s = MathF.Sin(phase), c = MathF.Cos(phase);
-            Rot(pose, "hipL", -0.65f * s); Rot(pose, "hipR", 0.65f * s);
-            Rot(pose, "kneeL", 0.9f * MathF.Max(0f, MathF.Sin(phase + 1.1f))); Rot(pose, "kneeR", 0.9f * MathF.Max(0f, MathF.Sin(phase + 1.1f + MathF.PI)));
-            Rot(pose, "ankleL", 0.25f * s); Rot(pose, "ankleR", -0.25f * s);
-            Rot(pose, "shoulderL", 0.55f * s); Rot(pose, "shoulderR", -0.55f * s);
-            Rot(pose, "elbowL", -0.45f - 0.15f * s); Rot(pose, "elbowR", -0.45f + 0.15f * s);
-            pose.Rotations[_rig.IndexOf("spine")] = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.14f * s);
-            pose.Rotations[_rig.IndexOf("neck")] = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -0.10f * s);
-            pose.RootTranslation = new Vector3(0f, -0.06f * Math.Abs(c) * 0.5f - 0.02f, 0f);
+            var a = new Animator(_rig) { PhaseOffset = (index * 0.37f) % 1f };
+            a.Add(new AnimLayer("idle", new ClipSource(Clip("idle")), LayerMode.Override, null, !_walking) { BlendSeconds = BlendSeconds });
+            a.Add(new AnimLayer("walk", new ClipSource(Clip("walk")), LayerMode.Override, null, _walking) { BlendSeconds = BlendSeconds, DrivesPhase = true });
+            a.Add(new AnimLayer("wave", new ClipSource(Clip("wave")), LayerMode.Override, BoneMask.Subtree(_rig, "shoulderR"), _waving) { BlendSeconds = BlendSeconds });
+            a.Add(new AnimLayer("stoop", new ClipSource(Clip("hunch")), LayerMode.Additive, null, _stooped, 0.8f) { BlendSeconds = BlendSeconds });
+            a.Add(new AnimLayer("limp", new LimpModifier(_rig) { Left = true, Severity = 0.85f }, LayerMode.Additive, null, _limp) { BlendSeconds = BlendSeconds });
+            a.Add(new AnimLayer("cold", new ShiverModifier(_rig), LayerMode.Additive, null, _cold) { BlendSeconds = BlendSeconds });
+            a.Add(new AnimLayer("breathing", new BreathingModifier(_rig), LayerMode.Additive, null, _breathing) { BlendSeconds = BlendSeconds });
+            return a;
         }
 
-        // Raise the right arm out to the side and up (positive turn about Z swings the hanging arm outwards), then wave the forearm back and
-        // forth above the head. The arm points up and out, never across the body, so the hand stays clear of the head.
-        void Wave(Pose pose, float phase)
+        void ApplyToggles()
         {
-            pose.Reset();
-            pose.Rotations[_rig.IndexOf("shoulderR")] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 2.45f);
-            pose.Rotations[_rig.IndexOf("elbowR")] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.69f + 0.45f * MathF.Sin(phase * 2.5f));
-            pose.Rotations[_rig.IndexOf("neck")] = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.25f * MathF.Sin(phase * 0.5f));
+            foreach (var a in _animators)
+            {
+                a.Find("idle").Enabled = !_walking; a.Find("walk").Enabled = _walking;
+                a.Find("wave").Enabled = _waving; a.Find("stoop").Enabled = _stooped;
+                a.Find("limp").Enabled = _limp; a.Find("cold").Enabled = _cold; a.Find("breathing").Enabled = _breathing;
+            }
         }
-
-        void Rot(Pose pose, string joint, float aboutX) => pose.Rotations[_rig.IndexOf(joint)] = Quaternion.CreateFromAxisAngle(Vector3.UnitX, aboutX);
 
         protected override void UpdateDemo(GameTime gameTime)
         {
@@ -132,11 +143,20 @@ namespace AnimationDemo
                 if (Pressed(Keys.D2)) _count = 25;
                 if (Pressed(Keys.D3)) _count = 100;
                 if (Pressed(Keys.M)) _batched = !_batched;
-                if (Pressed(Keys.N)) _motion = (Motion)(((int)_motion + 1) % 3);
+                bool changed = false;
+                if (Pressed(Keys.N)) { _walking = !_walking; changed = true; }
+                if (Pressed(Keys.R)) { _waving = !_waving; changed = true; }
+                if (Pressed(Keys.L)) { _limp = !_limp; changed = true; }
+                if (Pressed(Keys.C)) { _cold = !_cold; changed = true; }
+                if (Pressed(Keys.B)) { _breathing = !_breathing; changed = true; }
+                if (Pressed(Keys.T)) { _stooped = !_stooped; changed = true; }
+                if (changed) ApplyToggles();
                 if (Pressed(Keys.J)) _gizmos = !_gizmos;
             }
             _prev = k;
             _frame++;
+            float dt = Math.Min(0.1f, (float)gameTime.ElapsedGameTime.TotalSeconds);
+            for (int i = 0; i < _count; i++) _animators[i].Update(dt);
 
             double now = _clock.Elapsed.TotalMilliseconds;
             if (_lastFrameAt > 0) _frameMs += ((now - _lastFrameAt) - _frameMs) * 0.05;
@@ -178,8 +198,7 @@ namespace AnimationDemo
             for (int i = 0; i < _count; i++)
             {
                 int gx = i % side, gz = i / side;
-                float phase = t * 4.2f + i * 0.37f;
-                switch (_motion) { case Motion.Walk: Walk(_pose, phase); break; case Motion.Wave: Wave(_pose, phase); break; default: _pose.Reset(); break; }
+                _animators[i].Evaluate(_pose);
                 var root = Matrix.CreateScale(PuppetScale) * Matrix.CreateRotationY(MathF.PI * 0.15f) * Matrix.CreateTranslation(16f + (gx - (side - 1) / 2f) * Spacing, 0.25f, 16f + (gz - (side - 1) / 2f) * Spacing);
                 _rig.Evaluate(_pose, root, _joints, _parts);
                 if (_batched) _batcher.Add(_rig, _parts);
@@ -232,15 +251,22 @@ namespace AnimationDemo
         {
             yield return "1 / 2 / 3 = 1, 25, 100 puppets";
             yield return "M = Per-part / batched";
-            yield return "N = Next motion";
+            yield return "N = Walk / idle";
+            yield return "R = Raise hand (wave)";
+            yield return "L = Limp";
+            yield return "C = Cold (shiver)";
+            yield return "B = Breathing";
+            yield return "T = Stoop";
             yield return "J = Joint markers (one puppet)";
         }
 
         protected override IEnumerable<string> OverlayLines()
         {
             yield return $"VOXEL PUPPET  parts {_rig.Parts.Count}  joints {_rig.JointCount}  quads per puppet {_rig.TotalQuads}";
-            yield return $"puppets {_count}  mode {(_batched ? "batched on the CPU" : "one draw per part")}  motion {_motion}";
+            yield return $"puppets {_count}  mode {(_batched ? "batched on the CPU" : "one draw per part")}";
             yield return $"frame {_frameMs:0.0} ms ({1000.0 / Math.Max(0.1, _frameMs):0} fps)  pose and batch {_poseMs:0.00} ms  draw submit {_drawMs:0.00} ms  draw calls {_drawCalls}";
+            var first = _animators[0];
+            yield return "layers on: " + string.Join("  ", first.Layers.Where(l => l.Weight > 0.005f).Select(l => $"{l.Name} {l.Weight:0.00}"));
             if (_bench) yield return $"bench: step {Math.Min(_frame / (WarmFrames + MeasureFrames) + 1, _plan.Length)} of {_plan.Length}";
         }
     }

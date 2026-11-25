@@ -17,5 +17,6 @@
       <Platform>DesktopGL</Platform>
     </MonoGameContentReference>
     <None Include="..\Defs\rigs\*.json" Link="Defs\rigs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Defs\clips\*.json" Link="Defs\clips\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
