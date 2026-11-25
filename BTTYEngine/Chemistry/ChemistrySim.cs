@@ -42,6 +42,21 @@ namespace BTTYEngine.Chemistry
         readonly List<(long key, byte element)> _ignitions = new List<(long, byte)>();
         readonly List<long> _burnouts = new List<long>();
         readonly HashSet<long> _litNow = new HashSet<long>();
+        readonly List<(int x, int y, int z, int wx, int wy, int wz)> _waterHits = new List<(int, int, int, int, int, int)>();
+        byte _waterId;
+
+        // Looks for a neighbouring cell holding enough water to count as contact. Fixed neighbour order, so the choice is deterministic.
+        bool FindAdjacentWater(int x, int y, int z, out int wx, out int wy, out int wz)
+        {
+            for (int d = 0; d < 6; d++)
+            {
+                int nx = x + Dx[d], ny = y + Dy[d], nz = z + Dz[d];
+                if (nx < 0 || ny < 0 || nz < 0) continue;
+                if (Fluid.WaterLevel(nx, ny, nz) >= WaterContactLevel) { wx = nx; wy = ny; wz = nz; return true; }
+            }
+            wx = wy = wz = 0;
+            return false;
+        }
         readonly List<(long key, byte element)> _bodyIgnitions = new List<(long, byte)>();
 
         // rule lookup: [element, material] -> rule chance for ignite / wet; [element, element] -> extinguish
@@ -90,6 +105,27 @@ namespace BTTYEngine.Chemistry
         public void AddBody(ChemistryBody body) { if (!_bodies.Contains(body)) _bodies.Add(body); }
         public bool RemoveBody(ChemistryBody body) => _bodies.Remove(body);
 
+        /// <summary>
+        /// Optional liquid in the world. When set, a burning cell next to water at or above <see cref="WaterContactLevel"/> is put out and left
+        /// wet (rule 2, the water element acting on fire), the fire boils away some of that water (<see cref="EvaporationPerStep"/>, raising
+        /// <see cref="Steam"/>), and a cell touching water is much harder to ignite. Without a fluid none of this happens.
+        /// </summary>
+        public IFluidSource Fluid
+        {
+            get => _fluid;
+            set { _fluid = value; _waterId = value != null && _db.TryElement(WaterElement, out var el) ? el.Id : (byte)0; }
+        }
+        IFluidSource _fluid;
+        /// <summary>The element in the definitions that stands for the liquid. It must have an extinguish rule on fire for the bridge to put anything out.</summary>
+        public string WaterElement { get => _waterElement; set { _waterElement = value; Fluid = _fluid; } }
+        string _waterElement = "water";
+        /// <summary>Water of at least this level (of 1024 for a full cell) in a neighbouring cell counts as touching water.</summary>
+        public int WaterContactLevel { get; set; } = 100;
+        /// <summary>Water removed from a touching cell each time fire meets it.</summary>
+        public int EvaporationPerStep { get; set; } = 24;
+        /// <summary>Raised with the water cell's coordinates whenever fire boils water away. For visuals.</summary>
+        public event Action<int, int, int> Steam;
+
         public int BurningCount { get; private set; }
         public int WetCount { get; private set; }
         public long TotalIgnitions { get; private set; }
@@ -99,6 +135,7 @@ namespace BTTYEngine.Chemistry
         public ChemistrySim(VoxelWorld world, DefinitionDb db, Telemetry telemetry = null)
         {
             _world = world; _db = db; _tel = telemetry;
+            _world.VoxelChanged += OnVoxelChanged;
             int e = db.Elements.Count + 1, m = db.Materials.Count + 1;
             _igniteChance = new float[e, m];
             _wetChance = new float[e, m];
@@ -115,6 +152,22 @@ namespace BTTYEngine.Chemistry
                 }
             }
         }
+
+        // A voxel that disappears (dug away, blown up) takes its element state with it: nothing burns in thin air.
+        void OnVoxelChanged(VoxelChange c)
+        {
+            if (c.After.Active) return;
+            long key = Key(c.X, c.Y, c.Z);
+            if (_cells.TryGetValue(key, out var cell))
+            {
+                _cells.Remove(key);
+                if (cell.Fire != 0) BurningChanged?.Invoke(c.X, c.Y, c.Z, false);
+                if (cell.Wet > 0 || cell.Fuel > 0) CoatingChanged?.Invoke(c.X, c.Y, c.Z, false, false);
+            }
+        }
+
+        /// <summary>Stops listening to the world. Call when the simulation is discarded but the world lives on.</summary>
+        public void Detach() => _world.VoxelChanged -= OnVoxelChanged;
 
         static long Key(int x, int y, int z) => (long)x | ((long)y << 21) | ((long)z << 42);
         static void Unkey(long k, out int x, out int y, out int z)
@@ -345,6 +398,13 @@ namespace BTTYEngine.Chemistry
                 if (!_cells.TryGetValue(key, out var cell) || cell.Fire == 0) continue;
                 Unkey(key, out int x, out int y, out int z);
 
+                // Fire next to enough water goes out instead of spreading (applied after this loop, so the layer is not changed while read).
+                if (Fluid != null && _waterId != 0 && FindAdjacentWater(x, y, z, out int wx, out int wy, out int wz))
+                {
+                    _waterHits.Add((x, y, z, wx, wy, wz));
+                    continue;
+                }
+
                 for (int d = 0; d < 6; d++)
                 {
                     int nx = x + Dx[d], ny = y + Dy[d], nz = z + Dz[d];
@@ -362,9 +422,21 @@ namespace BTTYEngine.Chemistry
                     float accel = ncell.Fuel == 0 ? 1f : 1f + (ncell.Factor - 1f) * ncell.Fuel / 255f;
                     float chance = rule * nmat.Flammability * DirectionBias[d] * Math.Max(0f, wind) * SpreadRate * accel
                                    * (1f - WetResistance * ncell.Wet / 255f);
+                    if (Fluid != null && FindAdjacentWater(nx, ny, nz, out _, out _, out _)) chance *= 1f - WetResistance;   // a bank beside water is damp
                     if (chance > 0f && rng.Chance(Math.Min(1f, chance))) _ignitions.Add((nk, cell.Fire));
                 }
             }
+
+            // Water meets fire: put it out (rule 2), leave the cell wet, and boil a little of the water away.
+            foreach (var (x, y, z, wx, wy, wz) in _waterHits)
+            {
+                if (ApplyElement(_waterId, x, y, z))
+                {
+                    int taken = Fluid.TakeWater(wx, wy, wz, EvaporationPerStep);
+                    if (taken > 0) { _tel?.Count("chem.steam"); Steam?.Invoke(wx, wy, wz); }
+                }
+            }
+            _waterHits.Clear();
 
             // Bodies act on the same snapshot as cells: their voxel ignitions join the pending list.
             _bodyIgnitions.Clear();

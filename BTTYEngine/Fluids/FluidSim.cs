@@ -20,7 +20,7 @@ namespace BTTYEngine.Fluids
     /// Deterministic: cells are processed in a fixed order (lowest first), sideways neighbour order rotates with the tick, and there is
     /// no randomness. Any active voxel is solid. Cells outside the world count as solid.
     /// </summary>
-    public sealed class FluidSim : ISimSystem, IDisposable
+    public sealed class FluidSim : ISimSystem, IFluidSource, IDisposable
     {
         public const int MaxLevel = 1024;
 
@@ -126,6 +126,9 @@ namespace BTTYEngine.Fluids
             if (x < 0 || y < 0 || z < 0 || x >= _world.X_SIZE || y >= _world.Y_SIZE || z >= _world.Z_SIZE) return true;
             return _world.GetVoxel(x, y, z).Active;
         }
+
+        int IFluidSource.WaterLevel(int x, int y, int z) => Level(x, y, z);
+        int IFluidSource.TakeWater(int x, int y, int z, int amount) => RemoveWater(x, y, z, amount);
 
         public int Level(int x, int y, int z) => _levels.TryGetValue(Key(x, y, z), out int l) ? l : 0;
 
