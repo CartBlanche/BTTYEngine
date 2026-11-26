@@ -68,7 +68,7 @@ namespace HeroWorldDemo
         PickPhase _pickPhase; Item _pickItem; float _pickT, _pickTimer, _reachW, _reachLean, _reachCrouch;
         bool _picking => _pickPhase >= PickPhase.Reach;
         float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
-        bool _footLock; float _curSpeed; Vector3 _rootVel;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
+        bool _footLock; float _curSpeed; Vector3 _rootVel; readonly TerrainGrade _grade = new TerrainGrade();                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
         IGroundProbe _probe; readonly IContactSource _standing = new BothFeetPlanted();
         float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
         Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
@@ -747,6 +747,7 @@ namespace HeroWorldDemo
             bool aiming = aimAt.HasValue;
 
             _moving = false; var posBefore = _pos;
+            _grade.Update(_probe, _pos, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw)), dt);                     // the gradient ahead: stairs flags, speed factor, lean
             if (!_sitting && move != Vector2.Zero)
             {
                 move.Normalize();
@@ -758,7 +759,7 @@ namespace HeroWorldDemo
                     _moving = true;
                     float surface = WaterSurfaceAt(_pos.X, _pos.Z);
                     _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - _lastGround);
-                    _curSpeed = Speed * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f);
+                    _curSpeed = Speed * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f) * (_footLock ? _grade.SpeedFactor : 1f);
                     var step = move * _curSpeed * dt;      // wading is slower the deeper it gets
                     // Try the full move, then each axis alone so the hero slides along walls.
                     if (Walkable(_pos.X + step.X, _pos.Z + step.Y, _lastGround)) { _pos.X += step.X; _pos.Z += step.Y; }
@@ -1468,6 +1469,11 @@ namespace HeroWorldDemo
                     _pose.RootTranslation += new Vector3(0, -1.2f * crouch, 0);
                 }
             }
+            if (_footLock && !_sitting && MathF.Abs(_grade.LeanPitch) > 1e-4f)
+            {
+                // The gradient lean: forward going up, a little back going down (slopes and stairs alike), added to whatever the spine is doing.
+                int sp = _spine; _pose.Rotations[sp] = Quaternion.Normalize(Quaternion.Concatenate(_pose.Rotations[sp], Quaternion.CreateFromAxisAngle(Vector3.UnitX, _grade.LeanPitch)));
+            }
             if (_footLock && !_sitting)
             {
                 // Plant and lock: while walking the contacts come from the walk clip's own data at the walk layer's time; standing still, both feet are planted.
@@ -1479,7 +1485,7 @@ namespace HeroWorldDemo
             {
                 _rig.EvaluateJoints(_pose, root, _scratch);
                 float Knee(string side) { var h = _scratch[_rig.IndexOf("hip" + side)].Translation; var k = _scratch[_rig.IndexOf("knee" + side)].Translation; var an = _scratch[_rig.IndexOf("ankle" + side)].Translation; return MathHelper.ToDegrees(MathF.Acos(Math.Clamp(Vector3.Dot(Vector3.Normalize(k - h), Vector3.Normalize(an - k)), -1f, 1f))); }
-                Console.WriteLine($"legs f{_frame} footPlacement {_footLock} kneeL {Knee("L"):0} kneeR {Knee("R"):0} hips above ground {_scratch[_rig.IndexOf("hips")].Translation.Y - _lastGround:0.000} ankleL above ground {_scratch[_rig.IndexOf("ankleL")].Translation.Y - _lastGround:0.000} fwd {Vector3.Dot(_scratch[_rig.IndexOf("ankleL")].Translation - _scratch[_rig.IndexOf("hipL")].Translation, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw))):0.00} hipJointAbove {_scratch[_rig.IndexOf("hipL")].Translation.Y - _lastGround:0.000} moving {_moving} burden {_burden:0.00}");
+                Console.WriteLine($"legs f{_frame} footPlacement {_footLock} kneeL {Knee("L"):0} kneeR {Knee("R"):0} hips above ground {_scratch[_rig.IndexOf("hips")].Translation.Y - _lastGround:0.000} ankleL above ground {_scratch[_rig.IndexOf("ankleL")].Translation.Y - _lastGround:0.000} fwd {Vector3.Dot(_scratch[_rig.IndexOf("ankleL")].Translation - _scratch[_rig.IndexOf("hipL")].Translation, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw))):0.00} hipJointAbove {_scratch[_rig.IndexOf("hipL")].Translation.Y - _lastGround:0.000} moving {_moving} burden {_burden:0.00} grade {_grade.Gradient:0.00} stairs {_grade.OnStairs} up {_grade.Ascending} down {_grade.Descending} speed {_grade.SpeedFactor:0.00} lean {_grade.LeanPitch:0.00}");
             }
             if (_picking && _pickItem != null && _reachW > 0.001f)
             {
