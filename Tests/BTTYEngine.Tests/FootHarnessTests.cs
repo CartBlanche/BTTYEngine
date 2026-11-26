@@ -226,6 +226,24 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void SteppingKeepsTheHipsSmoothGoingUpAndBendsTheFootDownOnTheWayDown()
+        {
+            var h = Harness("humanoid"); var reports = h.RunAll(new FootStepSolver(h.Rig)); var lockReports = h.RunAll(new FootLockSolver(h.Rig));
+            _out.WriteLine(LocomotionHarness.Table(reports));
+            FootReport R(System.Collections.Generic.IEnumerable<FootReport> l, string n) => l.First(x => x.Scenario.StartsWith(n));
+            foreach (var r in reports) { Assert.True(r.BoneStretchMax < 0.01f, $"{r.Scenario}: leg stretched"); Assert.True(FootReport.Cm(r.PenetrationMax) < 1f, $"{r.Scenario}: penetration {FootReport.Cm(r.PenetrationMax):0.0} cm"); }
+            foreach (var name in new[] { "stairs up", "fine up", "run up" }) Assert.True(R(reports, name).PelvisAccelMax < 100f, $"{name}: hips acceleration {R(reports, name).PelvisAccelMax:0}");
+            foreach (var name in new[] { "stairs down", "fine down" })
+            {
+                Assert.True(R(reports, name).PelvisAccelMax < R(lockReports, name).PelvisAccelMax * 0.4f, $"{name}: hips acceleration {R(reports, name).PelvisAccelMax:0} against {R(lockReports, name).PelvisAccelMax:0}");
+                Assert.True(R(reports, name).TouchdownPitchMean > 10f, $"{name}: the lead foot lands toes down ({R(reports, name).TouchdownPitchMean:0} degrees)");
+                Assert.True(FootReport.Cm(R(reports, name).TrailHeelLiftMean) > 5f, $"{name}: the trailing heel is lifted");
+                Assert.True(R(reports, name).TrailKneeFlexMean > R(reports, "flat walk").TrailKneeFlexMean + 10f, $"{name}: the trailing knee is bent more than on the flat");
+            }
+            Assert.True(FootReport.Cm(R(reports, "flat walk").PelvisBob) < 6f);
+        }
+
+        [Fact]
         public void SpeedMatchingPlaysTheWalkAtTheRateThatStandsTheFootStill()
         {
             var h = Harness("child");                                    // the demo walks the child at 2.4; its clip's natural speed is 1.44

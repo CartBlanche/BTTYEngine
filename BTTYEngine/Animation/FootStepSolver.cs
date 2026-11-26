@@ -15,7 +15,7 @@ namespace BTTYEngine.Animation
     {
         sealed class FootState
         {
-            public bool Planted, HasLock, HasLanding, HadLanding; public float Raise, HeelPitch; public float HipToAnkle; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
+            public bool Planted, HasLock, HasLanding, HadLanding; public float Raise, HeelPitch, SwingPitch, LandPitch, Since; public float HipToAnkle; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
         }
 
         readonly Skeleton _rig;
@@ -39,6 +39,8 @@ namespace BTTYEngine.Animation
         public float HeelOffRise { get; set; } = 0.15f;
         public float HeelOffPitch { get; set; } = 25f;
         public float HeelOffSeconds { get; set; } = 0.15f;
+        /// <summary>After a toes-first landing the heel rolls down to the ground over this long.</summary>
+        public float HeelRollSeconds { get; set; } = 0.10f;
         public float ReachMargin { get; set; } = 0.985f;
         public float SwingFlatten { get; set; } = 0.75f;
         public float StrainTolerance { get; set; } = 0.012f;
@@ -124,9 +126,10 @@ namespace BTTYEngine.Animation
                     // If the foot lands where it was predicted to, keep the height that was predicted: re-probing a foot that straddles an edge could move the lock by a whole
                     // step at the instant of touchdown, and the hips, which have been heading for the predicted height, would be thrown.
                     if (st.HadLanding && new Vector2(a0[f].X - st.PrevLanding.X, a0[f].Z - st.PrevLanding.Z).Length() < 0.25f) surf = st.PrevLandSurface;
+                    st.LandPitch = st.SwingPitch;
                     st.Lock = new Vector3(a0[f].X, surf + restW, a0[f].Z); st.HasLock = true; st.Strain = 0f; st.LockSurface = surf; st.HipToAnkle = hips0 - a0[f].Y;
                 }
-                st.Planted = planted;
+                st.Planted = planted; st.Since = since;
                 st.HadLanding = st.HasLanding; if (st.HasLanding) { st.PrevLanding = st.Landing; st.PrevLandSurface = st.LandSurface; }
                 st.HasLanding = false;
                 if (!planted && frame.Clip != null && !float.IsInfinity(untilClip) && until < LeadSeconds + 0.1f)
@@ -162,6 +165,12 @@ namespace BTTYEngine.Animation
                 var st = _foot[f]; var other = _foot[1 - f];
                 float k = st.Planted && st.HasLock && !float.IsInfinity(other.Until) ? Smooth(1f - other.Until / HeelOffSeconds) : 0f;
                 st.Raise = HeelOffRise * k; st.HeelPitch = HeelOffPitch * k;
+                if (st.Planted && st.LandPitch > 3f)
+                {
+                    // Landed toes first: the toes carry the weight while the heel rolls down, so the ankle starts higher and settles to its rest height.
+                    float cur = st.LandPitch * (1f - Smooth(st.Since / HeelRollSeconds)), rad = MathHelper.ToRadians(cur);
+                    st.HeelPitch += cur; st.Raise += restW * (MathF.Cos(rad) - 1f) + toeW * MathF.Sin(rad);
+                }
                 if (st.Planted && st.HasLock) target[f] = new Vector3(target[f].X, st.Lock.Y + st.Raise, target[f].Z);
             }
             // What the foot(s) holding the body up ask for, and what the foot about to land asks for, blended by how near the landing is: the hips glide from one to the
@@ -216,7 +225,7 @@ namespace BTTYEngine.Animation
                 {
                     var hp = scratch[_hip[f]].Translation;
                     var to3 = target[f] - hp; float reach = legLen;
-                    if (to3.Length() > reach) { target[f] = hp + Vector3.Normalize(to3) * reach; if (st.Planted) st.Lock = target[f] - new Vector3(0f, st.Raise, 0f); }
+                    if (to3.Length() > reach) { target[f] = hp + Vector3.Normalize(to3) * reach; if (st.Planted && st.Raise < 0.001f) st.Lock = target[f]; }
                     var pole = hp + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
                     _leg[f].Solve(pose, root, target[f], pole, st.W, scratch);
                     _rig.EvaluateJoints(pose, root, scratch);
@@ -269,10 +278,17 @@ namespace BTTYEngine.Animation
                 }
             }
 
+            _rig.EvaluateJoints(pose, root, scratch);
+            for (int f = 0; f < 2; f++)
+            {
+                // What the swinging foot actually reaches (the ankle has limits): a landing rolls from this pitch, not from the one that was asked for.
+                var z = new Vector3(scratch[_ankle[f]].M31, scratch[_ankle[f]].M32, scratch[_ankle[f]].M33); z.Normalize();
+                if (!_foot[f].Planted) _foot[f].SwingPitch = MathHelper.ToDegrees(MathF.Asin(Math.Clamp(-z.Y, -1f, 1f)));
+            }
             if (Debug != null)
             {
                 _rig.EvaluateJoints(pose, root, scratch);
-                Debug($"hold {(holdDen > 0.001f ? holdNum / holdDen : -9):0.00} lead {(lead ? leadDesire : -9):0.00} b {leadBeta:0.00} cap {(cap == float.MaxValue ? 9f : cap):0.00} lcap {(landCap == float.MaxValue ? 9f : landCap):0.00} | hips0 {hips0:0.000} target {hipsTarget:0.000} now {_hipsY:0.000} L pl {(_foot[0].Planted ? 1 : 0)} w {_foot[0].W:0.00} land {(_foot[0].HasLanding ? _foot[0].Landing.Y : -1):0.00} until {_foot[0].Until:0.00} | R pl {(_foot[1].Planted ? 1 : 0)} w {_foot[1].W:0.00} land {(_foot[1].HasLanding ? _foot[1].Landing.Y : -1):0.00} until {_foot[1].Until:0.00}");
+                Debug($"L raise {_foot[0].Raise:0.000} hp {_foot[0].HeelPitch:0.0} lp {_foot[0].LandPitch:0.0} sp {_foot[0].SwingPitch:0.0} since {_foot[0].Since:0.00} W {_foot[0].W:0.00} str {_foot[0].Strain:0.00} lockY {_foot[0].Lock.Y:0.00} ankleY {scratch[_ankle[0]].Translation.Y:0.00} | hold {(holdDen > 0.001f ? holdNum / holdDen : -9):0.00} lead {(lead ? leadDesire : -9):0.00} b {leadBeta:0.00} cap {(cap == float.MaxValue ? 9f : cap):0.00} lcap {(landCap == float.MaxValue ? 9f : landCap):0.00} | hips0 {hips0:0.000} target {hipsTarget:0.000} now {_hipsY:0.000} L pl {(_foot[0].Planted ? 1 : 0)} w {_foot[0].W:0.00} land {(_foot[0].HasLanding ? _foot[0].Landing.Y : -1):0.00} until {_foot[0].Until:0.00} | R pl {(_foot[1].Planted ? 1 : 0)} w {_foot[1].W:0.00} land {(_foot[1].HasLanding ? _foot[1].Landing.Y : -1):0.00} until {_foot[1].Until:0.00}");
             }
         }
 
