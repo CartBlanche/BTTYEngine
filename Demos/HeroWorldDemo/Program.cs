@@ -49,7 +49,7 @@ namespace HeroWorldDemo
         sealed class Item
         {
             public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun;
-            public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
+            public bool TwoHanded; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
@@ -57,6 +57,11 @@ namespace HeroWorldDemo
         readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree", "standing" };
         readonly List<Item> _items = new List<Item>();
         bool _reloading; double _reloadStart; float _reloadDuration;     // a reload takes the capability's cooldownSeconds
+        // Picking up is a reach, not a teleport: walk up to the item, reach for it (the lean, the knee bend and the arm depend on how high it is), take it when the
+        // hand arrives, then straighten up with it.
+        enum PickPhase { None, Approach, Reach, Retract }
+        PickPhase _pickPhase; Item _pickItem; float _pickT, _pickTimer, _reachW, _reachLean, _reachCrouch;
+        bool _picking => _pickPhase >= PickPhase.Reach;
         float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
         Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
         Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time;
@@ -94,6 +99,7 @@ namespace HeroWorldDemo
             public Skeleton Rig; public Animator Anim; public AnimLayer Idle, Walk, Sit, RestHands; public OsmosisAnimationBridge Bridge;
             public TwoBoneIk LegL, LegR; public Matrix[] Joints, Parts, Scratch; public Pose Pose; public float AnkleRest;   // ankle height above the sole, rig units
             public int Spine; public Vector3 ShoulderRCells; public float ArmCells; public float[] Wet;
+            public TwoBoneIk ArmR, ArmL; public float ShoulderH, ArmLen;      // reach: the arms' IK chains, the shoulder's height above the root and an arm's length, in world units
             public AnimLayer Reload; public OneShotSource ReloadSource; public float ThighLen, PelvisDrop;      // thigh length, and how far the pelvis part's underside is below the hip joint, both in world units at the hero's scale
         }
         readonly RigBatcher _batcher = new RigBatcher();
@@ -195,6 +201,8 @@ namespace HeroWorldDemo
             a.Joints = new Matrix[rig.JointCount]; a.Parts = new Matrix[rig.Parts.Count]; a.Scratch = new Matrix[rig.JointCount]; a.Pose = rig.NewPose();
             rig.EvaluateJoints(rig.NewPose(), Matrix.Identity, a.Scratch);
             a.AnkleRest = a.Scratch[rig.IndexOf("ankleL")].Translation.Y;
+            a.ArmR = new TwoBoneIk(rig, "shoulderR", "elbowR", "handR"); a.ArmL = new TwoBoneIk(rig, "shoulderL", "elbowL", "handL");
+            a.ShoulderH = a.Scratch[rig.IndexOf("shoulderR")].Translation.Y * Scale; a.ArmLen = a.ArmCells * Voxel.SIZE * Scale;
             return a;
         }
 
@@ -318,7 +326,7 @@ namespace HeroWorldDemo
             // carried in both hands against the belly, slows the hero, arches the back, and cannot be thrown. Its front (the lock) faces away from the carrier.
             AddItem("chest1", "carry.chest.large", 12.6f, 15f, 0f, 0f, false, BuildChestPart(),
                 ("grip_r", new Vector3(6.8f, -0.5f, -2f)), ("grip_l", new Vector3(-6.8f, -0.5f, -2f)));      // on the sides, towards the body, so the elbows bend
-            { var chest = _items[_items.Count - 1]; chest.Throwable = false; chest.RestLift = 5.5f * PropCell + 0.02f; chest.HoldCells = new Vector3(0f, 1.5f, 8f); chest.Pitch = 0.30f; chest.BallRadius = 0.55f; }     // pitched forward to cancel the arched back
+            { var chest = _items[_items.Count - 1]; chest.Throwable = false; chest.TwoHanded = true; chest.RestLift = 5.5f * PropCell + 0.02f; chest.HoldCells = new Vector3(0f, 1.5f, 8f); chest.Pitch = 0.30f; chest.BallRadius = 0.55f; }     // pitched forward to cancel the arched back
             foreach (var it in _items) if (it.Gun) { it.MagSize = it.Id == "rifle1" ? 24 : 8; it.Ammo = _startAmmo >= 0 ? Math.Min(_startAmmo, it.MagSize) : it.MagSize; }
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2;
@@ -593,10 +601,9 @@ namespace HeroWorldDemo
             if (Pressed(Keys.F) || Array.IndexOf(_pressFAt, _frame) >= 0)
             {
                 var near = _items.Where(i => !i.Spent && !i.Flying).OrderBy(Dist).First();
-                if (!_sitting && Dist(near) <= PickupReach && near != _held)
+                if (!_sitting && _pickPhase == PickPhase.None && Dist(near) <= PickupReach && near != _held)
                 {
-                    if (_held != null) Drop();                                     // swapping: the held item goes down first
-                    Take(near); Say($"picked up {near.Id}");
+                    StartPick(near); Say($"reaching for {near.Id}");
                 }
                 else if (_sitPhase == SitPhase.Seated) { StartRaise(); Say("standing up"); }
                 else if (_sitPhase == SitPhase.Approach) { _sitPhase = SitPhase.None; Say("never mind"); }
@@ -634,6 +641,38 @@ namespace HeroWorldDemo
             }
             if (_dropAt >= 0 && _frame == _dropAt && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
             if (Pressed(Keys.G) && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
+
+            // The reach sequence.
+            switch (_pickPhase)
+            {
+                case PickPhase.Approach:
+                {
+                    var it = _pickItem; var to = new Vector3(it.Source.X - _pos.X, 0f, it.Source.Z - _pos.Z); float d = to.Length();
+                    _pickTimer += dt;
+                    if (userMove || _pickTimer > 3f || it.Flying || it.Spent || _sitting) _pickPhase = PickPhase.None;
+                    else if (d <= (it.TwoHanded ? 0.8f : 0.55f)) BeginReach();
+                    else move = new Vector2(to.X, to.Z) / d;
+                    break;
+                }
+                case PickPhase.Reach:
+                {
+                    var it = _pickItem;
+                    float diff = MathHelper.WrapAngle(MathF.Atan2(it.Source.X - _pos.X, it.Source.Z - _pos.Z) - _yaw);
+                    _yaw += Math.Clamp(diff, -10f * dt, 10f * dt);
+                    _pickT += dt / 0.6f; _reachW = Ease(Math.Min(1f, _pickT / 0.8f));
+                    if (_pickT >= 1f)                                              // the hand arrives: take it
+                    {
+                        if (_held != null) Drop();                                 // swapping: the held item goes down first
+                        Take(it); Say($"picked up {it.Id}"); _pickPhase = PickPhase.Retract; _pickT = 0f;
+                    }
+                    break;
+                }
+                case PickPhase.Retract:
+                    _pickT += dt / 0.4f; _reachW = 1f - Ease(Math.Min(1f, _pickT));
+                    if (_pickT >= 1f) { _pickPhase = PickPhase.None; _reachW = 0f; }
+                    break;
+            }
+            if (_picking) move = Vector2.Zero;                                     // committed to the reach
 
             // Aiming: while a gun is fired or a grenade held and thrown, the hero turns to the point on the terrain under the mouse and the gun tilts to it.
             var mouse = Mouse.GetState();
@@ -1000,7 +1039,7 @@ namespace HeroWorldDemo
         void ResetWorld()
         {
             if (_sitPhase != SitPhase.None) { _sitPhase = SitPhase.None; _sitS = 0f; _flags.Remove("seated"); _flags.Add("standing"); }
-            _held = null; _flags.Add("handsFree");
+            _held = null; _flags.Add("handsFree"); _pickPhase = PickPhase.None; _reachW = 0f;
             for (int x = 0; x < 48; x++) for (int y = 0; y < 32; y++) for (int z = 0; z < 48; z++)
                 if (World.GetVoxel(x, y, z).Active) World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0);
             _tint.Clear(); _adapter.Clear(_fire); _fire.Reset();
@@ -1167,6 +1206,28 @@ namespace HeroWorldDemo
             hit = Vector3.Zero; return false;
         }
 
+        // Where a socket of a lying item is in the world (the item rests heading-rotated on the ground at its lift).
+        Vector3 LyingSocket(Item it, string socket)
+        {
+            var cells = it.Sockets.TryGetValue(socket, out var c) ? c : Vector3.Zero;
+            return Vector3.Transform(cells * Voxel.SIZE, Matrix.CreateScale(Scale) * Matrix.CreateRotationY(it.Heading) * Matrix.CreateTranslation(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + it.RestLift, it.Source.Z));
+        }
+
+        void StartPick(Item it) { _pickItem = it; _pickPhase = PickPhase.Approach; _pickTimer = 0f; }
+
+        // Sets how far to lean and crouch from how high the item is against the shoulder. A table-height item needs the arm and a lean but no knee bend; a floor item
+        // needs both. (extra: how much lower than a comfortable reach the hand must go.)
+        void BeginReach()
+        {
+            var it = _pickItem;
+            float itemH = HeightAt(it.Source.X, it.Source.Z) + it.RestLift - _pos.Y;
+            float extra = Math.Max(0f, (Me.ShoulderH - itemH) - Me.ArmLen * 0.8f);
+            _reachLean = Math.Clamp(extra / 0.9f, 0f, 1f) * (it.TwoHanded ? 0.85f : 0.75f);
+            _reachCrouch = Math.Clamp((extra - 0.5f) / 0.8f, 0f, 1f);
+            _pickPhase = PickPhase.Reach; _pickT = 0f;
+            Telemetry.Event("reach", $"{it.Id} height {itemH:0.00} lean {_reachLean:0.00} crouch {_reachCrouch:0.00}");
+        }
+
         void Say(string text) { _message = text; _messageTicks = 90; }
         float Dist(Item i) => MathF.Sqrt((i.Source.X - _pos.X) * (i.Source.X - _pos.X) + (i.Source.Z - _pos.Z) * (i.Source.Z - _pos.Z));
 
@@ -1318,7 +1379,36 @@ namespace HeroWorldDemo
                 }
                 _pose.RootTranslation += new Vector3(0, -0.36f * _burden, 0);
             }
+            if (_picking && _pickItem != null && _reachW > 0.001f)
+            {
+                // Reaching: the spine leans in proportion to how far down the item is; the knees bend only when it is low (a table-height item gets the lean and the
+                // arm but no crouch); the head stays looking at the item; the body drops with the knees.
+                float lean = _reachLean * _reachW, crouch = _reachCrouch * _reachW;
+                void Bend(string joint, float angle) { int j = _rig.IndexOf(joint); _pose.Rotations[j] = Quaternion.Normalize(Quaternion.Concatenate(_pose.Rotations[j], Quaternion.CreateFromAxisAngle(Vector3.UnitX, angle))); }
+                Bend("spine", lean); Bend("neck", -lean * 0.55f);
+                if (crouch > 0.001f)
+                {
+                    foreach (var side in new[] { "L", "R" }) { Bend("hip" + side, -0.80f * crouch); Bend("knee" + side, 1.55f * crouch); Bend("ankle" + side, -0.75f * crouch); }
+                    _pose.RootTranslation += new Vector3(0, -1.2f * crouch, 0);
+                }
+            }
             PlantFeet(root);
+            if (_picking && _pickItem != null && _reachW > 0.001f)
+            {
+                // The hand (both hands for a heavy item) reaches the item's grip. One arm for a light item: the one on the item's side.
+                var it = _pickItem;
+                var rightDir = new Vector3(MathF.Cos(_yaw), 0f, -MathF.Sin(_yaw)); var fwdDir = new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw));
+                float lateral = Vector3.Dot(new Vector3(it.Source.X - _pos.X, 0f, it.Source.Z - _pos.Z), rightDir);
+                void Reach(TwoBoneIk arm, string shoulder, Vector3 target, float side)
+                {
+                    _rig.EvaluateJoints(_pose, root, _scratch);
+                    var sh = _scratch[_rig.IndexOf(shoulder)].Translation;
+                    arm.Solve(_pose, root, target, sh + rightDir * side * 0.45f + new Vector3(0f, -0.3f, 0f) - fwdDir * 0.15f, _reachW, _scratch);
+                }
+                if (it.TwoHanded) { Reach(Me.ArmR, "shoulderR", LyingSocket(it, "grip_r"), 1f); Reach(Me.ArmL, "shoulderL", LyingSocket(it, "grip_l"), -1f); }
+                else if (lateral >= 0f) Reach(Me.ArmR, "shoulderR", LyingSocket(it, "grip_r"), 1f);
+                else Reach(Me.ArmL, "shoulderL", LyingSocket(it, "grip_r"), -1f);
+            }
             if (_held != null) { _heldWorld = HeldFrame(_held, root); _heldWorldValid = true; }
             _bridge.SolveIk(_pose, root, name =>
             {
