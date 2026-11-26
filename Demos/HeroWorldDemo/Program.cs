@@ -68,6 +68,8 @@ namespace HeroWorldDemo
         PickPhase _pickPhase; Item _pickItem; float _pickT, _pickTimer, _reachW, _reachLean, _reachCrouch;
         bool _picking => _pickPhase >= PickPhase.Reach;
         float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
+        bool _footLock; float _curSpeed;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
+        IGroundProbe _probe; readonly IContactSource _standing = new BothFeetPlanted();
         float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
         Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
         Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time;
@@ -106,6 +108,7 @@ namespace HeroWorldDemo
             public TwoBoneIk LegL, LegR; public Matrix[] Joints, Parts, Scratch; public Pose Pose; public float AnkleRest;   // ankle height above the sole, rig units
             public int Spine; public Vector3 ShoulderRCells; public float ArmCells; public float[] Wet;
             public TwoBoneIk ArmR, ArmL; public float ShoulderH, ArmLen;      // reach: the arms' IK chains, the shoulder's height above the root and an arm's length, in world units
+            public FootLockSolver FootSolver; public ClipContacts WalkContacts;      // the stairs foot placement (S1): plant and lock
             public AnimLayer Reload; public OneShotSource ReloadSource; public float ThighLen, PelvisDrop;      // thigh length, and how far the pelvis part's underside is below the hip joint, both in world units at the hero's scale
         }
         readonly RigBatcher _batcher = new RigBatcher();
@@ -171,6 +174,7 @@ namespace HeroWorldDemo
             if (arg == "--ammo") { _startAmmo = int.Parse(next()); return true; }      // rounds in the magazine at the start (for screenshots)
             if (arg == "--reload-at") { _reloadAt = int.Parse(next()); return true; }   // press reload at this frame (for screenshots)
             if (arg == "--press-f-at") { _pressFAt = Array.ConvertAll(next().Split(','), int.Parse); return true; }   // press F at these frames, e.g. 20,200 (for screenshots)
+            if (arg == "--foot-lock") { _footLock = true; return true; }           // plant and lock the feet (stairs stage S1); L toggles it
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
             if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z[,y]
             if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
@@ -201,6 +205,7 @@ namespace HeroWorldDemo
             a.ShoulderRCells = rig.Joints[sh].Offset / Voxel.SIZE;
             a.ArmCells = (Math.Abs(rig.Joints[rig.IndexOf("elbowR")].Offset.Y) + Math.Abs(rig.Joints[rig.IndexOf("handR")].Offset.Y)) / Voxel.SIZE;
             a.LegL = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL"); a.LegR = new TwoBoneIk(rig, "hipR", "kneeR", "ankleR");
+            a.WalkContacts = ClipContacts.Analyse(rig, walk, Scale); a.FootSolver = new FootLockSolver(rig);
             a.Wet = new float[rig.Parts.Count];
             a.ThighLen = Math.Abs(rig.Joints[rig.IndexOf("kneeL")].Offset.Y) * Scale;
             a.PelvisDrop = (rig.Parts[rig.Joints[rig.IndexOf("hips")].Part].Pivot.Y + 0.5f) * Voxel.SIZE * Scale;
@@ -210,6 +215,33 @@ namespace HeroWorldDemo
             a.ArmR = new TwoBoneIk(rig, "shoulderR", "elbowR", "handR"); a.ArmL = new TwoBoneIk(rig, "shoulderL", "elbowL", "handL");
             a.ShoulderH = a.Scratch[rig.IndexOf("shoulderR")].Translation.Y * Scale; a.ArmLen = a.ArmCells * Voxel.SIZE * Scale;
             return a;
+        }
+
+        // The voxel world as a ground probe: the top of the highest voxel in the column that is not above the search window.
+        sealed class VoxelProbe : IGroundProbe
+        {
+            readonly HeroWorldDemoGame _g; public VoxelProbe(HeroWorldDemoGame g) { _g = g; }
+            public bool TryGround(float x, float z, float topY, float bottomY, out GroundHit hit)
+            {
+                int ix = (int)MathF.Round(x / Voxel.SIZE), iz = (int)MathF.Round(z / Voxel.SIZE);
+                int y0 = Math.Min(_g.World.Y_SIZE - 1, (int)MathF.Floor(topY / Voxel.SIZE) + 1);
+                for (int y = y0; y >= 0; y--)
+                    if (_g.World.GetVoxel(ix, y, iz).Active)
+                    {
+                        float h = y * Voxel.SIZE + Voxel.HALF_SIZE;
+                        if (h > topY) continue;
+                        hit = new GroundHit(h, Vector3.UnitY); return h >= bottomY;
+                    }
+                hit = default; return false;
+            }
+        }
+
+        // Standing still: both feet are planted all the time.
+        sealed class BothFeetPlanted : IContactSource
+        {
+            public bool Planted(bool left, float clipTime) => true;
+            public float SecondsToPlanted(bool left, float clipTime) => 0f;
+            public float SecondsSincePlanted(bool left, float clipTime) => float.PositiveInfinity;
         }
 
         // A pose source that plays a clip once, from a time the game sets (the reload layer is driven by the reload's progress, not by a clock of its own).
@@ -284,6 +316,7 @@ namespace HeroWorldDemo
 
             World.AmbientColor = new Color(170, 170, 190); World.SunColor = new Color(220, 210, 185);
             LoadDefinitions();
+            _probe = new VoxelProbe(this);
             BuildScene();
             BuildThroneProp();
             _fluid = new FluidSim(World, Telemetry);
@@ -589,6 +622,7 @@ namespace HeroWorldDemo
             if (_walkDir != Vector2.Zero) move = _walkDir;
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
+            if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot lock on" : "foot lock off"); }
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitPhase == SitPhase.Seated) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.Back) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (_held != null && _held.Gun && (Pressed(Keys.R) || (_reloadAt >= 0 && _frame == _reloadAt)))
@@ -722,7 +756,8 @@ namespace HeroWorldDemo
                     _moving = true;
                     float surface = WaterSurfaceAt(_pos.X, _pos.Z);
                     _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - _lastGround);
-                    var step = move * Speed * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f) * dt;      // wading is slower the deeper it gets
+                    _curSpeed = Speed * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f);
+                    var step = move * _curSpeed * dt;      // wading is slower the deeper it gets
                     // Try the full move, then each axis alone so the hero slides along walls.
                     if (Walkable(_pos.X + step.X, _pos.Z + step.Y, _lastGround)) { _pos.X += step.X; _pos.Z += step.Y; }
                     else if (Walkable(_pos.X + step.X, _pos.Z, _lastGround)) _pos.X += step.X;
@@ -786,6 +821,8 @@ namespace HeroWorldDemo
             foreach (var other in _actors) if (other != Me) other.Bridge.Update(null, dt);          // the body not in use stands down
 
             _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting;
+            // With the foot lock the walk plays at the rate that stands the planted foot still at the speed the hero is going; without it, as before.
+            foreach (var actor in _actors) actor.Walk.TimeScale = _footLock && actor.WalkContacts.NaturalSpeed > 0.01f ? Math.Clamp(_curSpeed / actor.WalkContacts.NaturalSpeed, 0.35f, 2.2f) : 1f;
             // The sit layers follow the lowering (legs first, then the hands settle on the thighs) instead of easing in on their own clock.
             bool sitLayers = _sitPhase >= SitPhase.Lower; float es = Ease(_sitS), hands = Math.Clamp((es - 0.55f) / 0.45f, 0f, 1f); hands = hands * hands * (3f - 2f * hands);
             float sitBlend = _sitPhase == SitPhase.Seated ? 0.35f : 0.04f;
@@ -1428,7 +1465,13 @@ namespace HeroWorldDemo
                     _pose.RootTranslation += new Vector3(0, -1.2f * crouch, 0);
                 }
             }
-            PlantFeet(root);
+            if (_footLock && !_sitting)
+            {
+                // Plant and lock: while walking the contacts come from the walk clip's own data at the walk layer's time; standing still, both feet are planted.
+                var contacts = _moving ? (IContactSource)Me.WalkContacts : _standing;
+                Me.FootSolver.Apply(_pose, new FootFrame(root, _probe, Scale, _dt, _walk.Time, _walk.TimeScale, contacts), _scratch);
+            }
+            else { if (_footLock) Me.FootSolver.Reset(); PlantFeet(root); }
             if (_picking && _pickItem != null && _reachW > 0.001f)
             {
                 // The hand (both hands for a heavy item) reaches the item's grip. One arm for a light item: the one on the item's side.
@@ -1543,6 +1586,7 @@ namespace HeroWorldDemo
             yield return "SPACE = Fire / use grenade";
             yield return "T / RIGHT-CLICK = Throw";
             yield return "C = Adult / child";
+            yield return "L = Foot lock on / off";
             yield return "R = Reload";
             yield return "BACKSPACE = Reset world";
         }
