@@ -91,6 +91,7 @@ namespace HeroWorldDemo
             public Skeleton Rig; public Animator Anim; public AnimLayer Idle, Walk, Sit, RestHands; public OsmosisAnimationBridge Bridge;
             public TwoBoneIk LegL, LegR; public Matrix[] Joints, Parts, Scratch; public Pose Pose; public float AnkleRest;   // ankle height above the sole, rig units
             public int Spine; public Vector3 ShoulderRCells; public float ArmCells; public float[] Wet;
+            public float ThighLen, PelvisDrop;      // thigh length, and how far the pelvis part's underside is below the hip joint, both in world units at the hero's scale
         }
         readonly RigBatcher _batcher = new RigBatcher();
         readonly List<Actor> _actors = new List<Actor>();
@@ -171,6 +172,8 @@ namespace HeroWorldDemo
             a.ArmCells = (Math.Abs(rig.Joints[rig.IndexOf("elbowR")].Offset.Y) + Math.Abs(rig.Joints[rig.IndexOf("handR")].Offset.Y)) / Voxel.SIZE;
             a.LegL = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL"); a.LegR = new TwoBoneIk(rig, "hipR", "kneeR", "ankleR");
             a.Wet = new float[rig.Parts.Count];
+            a.ThighLen = Math.Abs(rig.Joints[rig.IndexOf("kneeL")].Offset.Y) * Scale;
+            a.PelvisDrop = (rig.Parts[rig.Joints[rig.IndexOf("hips")].Part].Pivot.Y + 0.5f) * Voxel.SIZE * Scale;
             a.Joints = new Matrix[rig.JointCount]; a.Parts = new Matrix[rig.Parts.Count]; a.Scratch = new Matrix[rig.JointCount]; a.Pose = rig.NewPose();
             rig.EvaluateJoints(rig.NewPose(), Matrix.Identity, a.Scratch);
             a.AnkleRest = a.Scratch[rig.IndexOf("ankleL")].Translation.Y;
@@ -336,19 +339,46 @@ namespace HeroWorldDemo
             for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) Put(CampX + dx, GroundTop, CampZ + dz, new Color(150, 148, 140), new Color(110, 108, 100), "stone");
             var log = new Color(96, 62, 34);
             for (int d = -1; d <= 1; d++) { Put(CampX + d, GroundTop + 1, CampZ, log); Put(CampX, GroundTop + 1, CampZ + d, log); _blocked.Add((CampX + d, CampZ)); _blocked.Add((CampX, CampZ + d)); }
-            // A chair: a seat one voxel high and two deep (shorter than the thighs, so the knees clear the front edge), a three-voxel back, facing west.
-            var wood = new Color(130, 85, 50); var cushion = new Color(170, 50, 50);
+            // The chair is a throne of swords. The seat is the same one-voxel, two-deep slab as before (the sitting rules depend on it), faces west, and
+            // is flanked by sword-hilt armrests; behind it a fan of blades rises, tallest at the middle, and a few blades bristle out at the sides. All steel:
+            // the stone material, so it does not burn. A joke of the owner's, kept as a good test for the sitting rules (a tall back, an irregular outline).
+            var steel = new Color(78, 82, 92); var steelLight = new Color(150, 156, 168); var tip = new Color(205, 210, 222);
+            var gold = new Color(150, 120, 55); var dark = new Color(52, 54, 62);
             int top = PlateauTop;
             for (int dx = 0; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
             {
-                Put(ChairX + dx, top + 1, ChairZ + dz, cushion, wood, "wood");
+                Put(ChairX + dx, top + 1, ChairZ + dz, dark, steel, "stone");
                 _blocked.Add((ChairX + dx, ChairZ + dz));
             }
-            for (int dz = -1; dz <= 1; dz++)
+            // Armrests: a row of three voxels at elbow height on each side with a gold pommel at the front and a blade running down the outside.
+            foreach (int side in new[] { -2, 2 })
             {
-                _blocked.Add((ChairX + 2, ChairZ + dz));
-                for (int y = top + 1; y <= top + 4; y++) Put(ChairX + 2, y, ChairZ + dz, wood, null, "wood");
+                for (int dx = 0; dx <= 2; dx++) { Put(ChairX + dx, top + 2, ChairZ + side, dx == 0 ? gold : steelLight, steel, "stone"); }
+                Put(ChairX + 1, top + 1, ChairZ + side, steel, null, "stone");
+                Put(ChairX + 2, top + 1, ChairZ + side, steel, null, "stone");
+                _blocked.Add((ChairX + 1, ChairZ + side)); _blocked.Add((ChairX + 2, ChairZ + side)); _blocked.Add((ChairX, ChairZ + side));
             }
+            // The fan of blades behind: each column is a blade, steel with a bright tip; edges lean back a column; heights alternate for a jagged outline.
+            for (int dz = -5; dz <= 5; dz++)
+            {
+                int az = Math.Abs(dz);
+                int height = 11 - az + ((az & 1) == 0 ? 1 : -1);          // 11 down to 5 at the edges, zig-zagging
+                if (az <= 1) height = 12;                                   // the middle blades are the tallest
+                int bx = ChairX + 2 + (az > 2 ? 1 : 0) + (az > 4 ? 1 : 0) + ((az & 1) == 1 && az > 1 ? 1 : 0);   // the outer blades sit further back, and every other one a step more, so the fan is jagged
+                for (int y = top + 1; y <= top + height; y++)
+                {
+                    var c = y == top + height || y == top + height - 1 ? tip : (y <= top + 2 ? gold : (y % 3 == 0 ? steelLight : ((az & 1) == 0 ? steel : dark)));
+                    Put(bx, y, ChairZ + dz, c, steel, "stone");
+                }
+                _blocked.Add((bx, ChairZ + dz));
+                if (bx > ChairX + 2) _blocked.Add((ChairX + 2, ChairZ + dz));
+                // A lower, front layer of the fan behind the sitter's shoulders so there is no gap between the blades and the seat.
+                if (az <= 2) { for (int y = top + 1; y <= top + 6; y++) Put(ChairX + 2, y, ChairZ + dz, y % 2 == 0 ? steel : dark, steel, "stone"); _blocked.Add((ChairX + 2, ChairZ + dz)); }
+            }
+            // Blades bristling out at each side, points up and a little out.
+            foreach (int side in new[] { -4, 4 })
+                for (int k = 0; k < 3; k++)
+                    for (int y = top + 1; y <= top + 4 - k; y++) { Put(ChairX + 1 - k, y, ChairZ + side + Math.Sign(side) * (k > 0 ? 1 : 0), y == top + 4 - k ? tip : steel, steel, "stone"); }
         }
 
         // Surface height at a world position: the top of the highest voxel in that column.
@@ -374,13 +404,18 @@ namespace HeroWorldDemo
 
         // ---------------------------------------------------------------- hero
 
-        Vector3 SeatPos => new Vector3((ChairX + 0.5f) * Voxel.SIZE, (PlateauTop + 1) * Voxel.SIZE + Voxel.HALF_SIZE, ChairZ * Voxel.SIZE);
+        // Where the hips go on the seat. The knees should land just past the front edge so the shins hang clear of the seat: that puts the hips one thigh
+        // length (less half a shin's width) back from the front edge. A shorter-legged body (the child) therefore sits nearer the front of the seat, with the
+        // torso off the backrest; a longer one is held back by the backrest. A chair that is deep for a body could instead let the legs stretch out along the
+        // seat (a data option for later); here the rule is always "knees at the edge".
+        static float FrontEdgeX => (ChairX - 0.5f) * Voxel.SIZE;
+        Vector3 SeatPos => new Vector3(FrontEdgeX + Math.Clamp(Me.ThighLen - 0.16f, 0.2f, 0.62f), (PlateauTop + 1) * Voxel.SIZE + Voxel.HALF_SIZE, ChairZ * Voxel.SIZE);
         bool Granted(string capability) { foreach (var g in _osmosis.Resolved.Grants) if (g.CapabilityId == capability) return true; return false; }
 
         void Sit() { _sitting = true; _flags.Remove("standing"); _flags.Add("seated"); _pos = SeatPos; _yaw = -MathF.PI / 2; _lastGround = _pos.Y; }
         void Stand()
         {
-            _sitting = false; _flags.Remove("seated"); _flags.Add("standing"); _pos = new Vector3(SeatPos.X - 0.9f, 0, SeatPos.Z); _pos.Y = HeightAt(_pos.X, _pos.Z); _lastGround = _pos.Y;
+            _sitting = false; _flags.Remove("seated"); _flags.Add("standing"); _pos = new Vector3(FrontEdgeX - 0.55f, 0, SeatPos.Z); _pos.Y = HeightAt(_pos.X, _pos.Z); _lastGround = _pos.Y;
         }
 
         protected override void UpdateDemo(GameTime gameTime)
@@ -399,7 +434,7 @@ namespace HeroWorldDemo
             if (_auto) move = new Vector2(1f, 0f);
             if (_wade) move = new Vector2(-1f, 0f);
             if (_walkDir != Vector2.Zero) move = _walkDir;
-            if (Pressed(Keys.C)) { _who = 1 - _who; Say(_who == 0 ? "now the adult" : "now the child"); }
+            if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitting) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.R) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (Pressed(Keys.F))
             {
@@ -971,7 +1006,7 @@ namespace HeroWorldDemo
                 // Lower the hips so the pelvis rests on the seat (the legs fold more; the feet are planted below).
                 _rig.EvaluateJoints(_pose, root, _scratch);
                 float hipsY = _scratch[_rig.IndexOf("hips")].Translation.Y;
-                float wanted = _pos.Y + 1.5f * Voxel.SIZE * Scale;
+                float wanted = _pos.Y + Me.PelvisDrop;
                 _pose.RootTranslation += new Vector3(0, (wanted - hipsY) / Scale, 0);
                 // The feet rest on the floor below the seat, not on the seat itself: plant against the floor of the plateau.
             }
