@@ -243,6 +243,7 @@ namespace HeroWorldDemo
             World.AmbientColor = new Color(170, 170, 190); World.SunColor = new Color(220, 210, 185);
             LoadDefinitions();
             BuildScene();
+            BuildThroneProp();
             _fluid = new FluidSim(World, Telemetry);
             if (_defs.TryFluid("water", out var water)) _fluid.ApplyProfile(water);
             _fluid.FilmEvaporation = 1;       // a wide pool loses water from its partly full top layer; the default (4) would hold it well below the sill
@@ -339,68 +340,115 @@ namespace HeroWorldDemo
             for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) Put(CampX + dx, GroundTop, CampZ + dz, new Color(150, 148, 140), new Color(110, 108, 100), "stone");
             var log = new Color(96, 62, 34);
             for (int d = -1; d <= 1; d++) { Put(CampX + d, GroundTop + 1, CampZ, log); Put(CampX, GroundTop + 1, CampZ + d, log); _blocked.Add((CampX + d, CampZ)); _blocked.Add((CampX, CampZ + d)); }
-            BuildThrone();
+            BuildThroneBlocks();
         }
 
-        // The Iron Throne: near-black steel, a rounded dome of fused blades behind the sitter with a halo of spikes growing out of its rim (straight up at the
-        // crown, leaning out round the shoulders, near-horizontal at the sides), broad armrests with spikes bristling sideways, and the same one-voxel,
-        // two-deep seat slab as before (the sitting rules depend on it). Faces west like the chair it replaced; "stone" so it does not burn.
+        // ---------------------------------------------------------------- the throne
+
+        // The Iron Throne is a prop, not terrain: it is modelled in the hero's own cell size (a world voxel is 0.5 units; a hero cell is 0.5 x 0.22 = 0.11, about
+        // 4.5 times finer), so its spikes can be one or two cells thick like the pixel-art reference, and it is cut into tiles of at most 32 cells a side (the
+        // part limit) and drawn like a held item. Near-black steel with a blue cast, speckled so it reads as dense metal. In the world it leaves only an
+        // invisible footprint for walking; the sitting rules read the seat height and front edge below, not any voxels. Prop space: x from the front edge of the
+        // seat towards the back (west to east), y up from the plateau, z across.
+        const float PropCell = Voxel.SIZE * Scale;
+        const int SeatCellsH = 5;                                    // the seat slab is 9 cells deep and 5 high: 1.0 by 0.55 units
+        static float PlateauSurface => PlateauTop * Voxel.SIZE + Voxel.HALF_SIZE;
+        static Vector3 ThroneOrigin => new Vector3((ChairX - 0.5f) * Voxel.SIZE, PlateauSurface, ChairZ * Voxel.SIZE);
+        readonly List<VoxelPart> _throneParts = new List<VoxelPart>();
+
         static int Speckle(int x, int y, int z) { unchecked { int h = x * 73856093 ^ y * 19349663 ^ z * 83492791; h ^= h >> 13; h *= 1274126177; return (h ^ (h >> 16)) & 0x7fffffff; } }
-
-        void BuildThrone()
+        static Color ThroneDark(int x, int y, int z)
         {
-            int top = PlateauTop, y0 = top + 1;
-            Color Dark(int x, int y, int z)                            // near-black with a blue cast, speckled so it reads as dense metal
-            {
-                int r = Speckle(x, y, z) % 100;
-                if (r < 8) return new Color(66, 72, 88); if (r < 30) return new Color(48, 52, 63); if (r < 70) return new Color(38, 41, 50); return new Color(29, 31, 39);
-            }
-            void Metal(int x, int y, int z) { var c = Dark(x, y, z); Put(x, y, z, c, c * 0.8f, "stone"); if (y <= top + 4) _blocked.Add((x, z)); }
+            int r = Speckle(x, y, z) % 100;
+            if (r < 6) return new Color(70, 76, 92); if (r < 26) return new Color(50, 54, 66); if (r < 66) return new Color(39, 42, 52); return new Color(30, 32, 40);
+        }
 
-            // The seat slab.
-            for (int dx = 0; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) { Metal(ChairX + dx, y0, ChairZ + dz); _blocked.Add((ChairX + dx, ChairZ + dz)); }
-            // The dome: an ellipse 15 voxels wide and 11 high, three voxels deep in the middle and two at the edges.
-            for (int u = -7; u <= 7; u++)
+        // The footprint the hero cannot walk through, in world voxels: the seat, the armrests and the dome.
+        void BuildThroneBlocks()
+        {
+            for (int dx = 0; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) _blocked.Add((ChairX + dx, ChairZ + dz));
+            for (int dx = -1; dx <= 2; dx++) for (int w = 2; w <= 3; w++) { _blocked.Add((ChairX + dx, ChairZ + w)); _blocked.Add((ChairX + dx, ChairZ - w)); }
+            for (int dx = 2; dx <= 5; dx++) for (int dz = -8; dz <= 8; dz++) _blocked.Add((ChairX + dx, ChairZ + dz));
+        }
+
+        void BuildThroneProp()
+        {
+            var cells = new Dictionary<(int x, int y, int z), Color>();
+            void Cell(int x, int y, int z) { cells[(x, y, z)] = ThroneDark(x, y, z); }
+            void Box(int x0, int x1, int y0, int y1, int z0, int z1) { for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) Cell(x, y, z); }
+            // Stamps a small round blob in the (z, y) plane, a few cells deep in x: one point of a spike.
+            void Blob(float cz, float cy, float radius, int x0, int depth)
             {
-                int height = (int)MathF.Round(11f * MathF.Sqrt(Math.Max(0f, 1f - (u / 7.5f) * (u / 7.5f))));
-                int depth = Math.Abs(u) <= 4 ? 3 : 2;
-                for (int d = 0; d < depth; d++) for (int h = 0; h <= height; h++) Metal(ChairX + 2 + d, y0 + h, ChairZ + u);
+                int r = (int)MathF.Ceiling(radius);
+                for (int dz = -r; dz <= r; dz++) for (int dy = -r; dy <= r; dy++)
+                    if (dz * dz + dy * dy <= radius * radius + 0.3f) for (int x = x0; x < x0 + depth; x++) Cell(x, (int)MathF.Round(cy) + dy, (int)MathF.Round(cz) + dz);
             }
-            // Broad armrests (two voxels wide, two high) running from the dome to the front, with a block behind them down to the floor.
-            foreach (int side in new[] { -1, 1 })
-                for (int w = 2; w <= 3; w++)
-                    for (int dx = -1; dx <= 1; dx++) for (int h = 0; h <= 1; h++) Metal(ChairX + dx, y0 + h, ChairZ + side * w);
-            // The halo: spikes rooted on the dome's rim and pointing along its outward normal, long at the crown, shorter round the shoulders.
-            int n = 0;
-            for (int deg = -84; deg <= 84; deg += 12, n++)
+
+            Box(0, 8, 0, SeatCellsH - 1, -7, 7);                                                     // the seat slab
+            foreach (int side in new[] { -1, 1 })                                                    // broad armrests, 6 cells wide and 10 high
+                Box(-4, 12, 0, 9, side > 0 ? 8 : -14, side > 0 ? 14 : -8);
+            const int A = 34, B = 50, BaseY = SeatCellsH;                                           // the dome: an ellipse 69 cells wide and 50 high above the seat
+            for (int z = -A; z <= A; z++)
             {
-                float phi = deg * MathF.PI / 180f;
-                float ru = 7.5f * MathF.Sin(phi), rh = 11f * MathF.Cos(phi);
-                var normal = Vector2.Normalize(new Vector2(MathF.Sin(phi) / (7.5f * 7.5f), MathF.Cos(phi) / (11f * 11f)));
-                float length = 3f + 3.2f * MathF.Cos(phi) * MathF.Cos(phi);                    // 6.2 voxels at the crown, 3 at the sides
-                int bx = ChairX + 3 + (n & 1);                                                // alternate front to back for some depth
+                int h = (int)MathF.Round(B * MathF.Sqrt(Math.Max(0f, 1f - (z / (float)A) * (z / (float)A))));
+                int depth = Math.Abs(z) <= 18 ? 14 : 9;
+                Box(9, 9 + depth - 1, 0, BaseY + h, z, z);
+            }
+            int n = 0;                                                                                // the halo: spikes rooted on the rim, along the outward normal
+            for (int deg = -84; deg <= 84; deg += 6, n++)
+            {
+                float phi = deg * MathF.PI / 180f, rz = A * MathF.Sin(phi), ry = BaseY + B * MathF.Cos(phi);
+                var normal = Vector2.Normalize(new Vector2(MathF.Sin(phi) / (A * (float)A), MathF.Cos(phi) / (B * (float)B)));
+                float length = 13f + 17f * MathF.Cos(phi) * MathF.Cos(phi);
+                int bx = 12 + (n & 1) * 4;                                                            // alternate spikes front to back for depth
                 for (float t = 0f; t <= length; t += 0.5f)
+                    Blob(rz + normal.X * t, ry + normal.Y * t, 1.7f - 1.2f * (t / length), bx, 2);
+            }
+            for (int z = -25; z <= 25; z += 5)                                                        // the crown: tall, straight, separate
+            {
+                int baseH = BaseY + (int)MathF.Round(B * MathF.Sqrt(1f - (z / (float)A) * (z / (float)A)));
+                int len = 36 - (int)(Math.Abs(z) * 0.55f);
+                for (int h = 0; h <= len; h++)
                 {
-                    int su = (int)MathF.Round(ru + normal.X * t), sh = (int)MathF.Round(rh + normal.Y * t);
-                    if (y0 + sh < y0) continue;
-                    Metal(bx, y0 + sh, ChairZ + su);
+                    float k = h / (float)len; int half = (int)MathF.Round(1.4f * (1f - k)); int depth = k < 0.75f ? 3 : 1;
+                    for (int dz = -half; dz <= half; dz++) for (int x = 12; x < 12 + depth; x++) Cell(x, baseH + h, z + dz);
                 }
             }
-            // A crown of straight, tall spikes along the top: every other column is a long spike and the ones between are short, so they stay separate.
-            for (int u = -5; u <= 5; u++)
-            {
-                int baseH = (int)MathF.Round(11f * MathF.Sqrt(1f - (u / 7.5f) * (u / 7.5f)));
-                int len = (u & 1) == 0 ? 8 - Math.Abs(u) / 2 : 3;
-                for (int h = baseH; h <= baseH + len; h++) Metal(ChairX + 3, y0 + h, ChairZ + u);
-            }
-            // Spikes bristling out of the sides of the armrests and the lower dome, pointing out and a little down.
-            foreach (int side in new[] { -1, 1 })
+            foreach (int side in new[] { -1, 1 })                                                     // spikes bristling out of the sides, pointing out and a little down
                 for (int k = 0; k < 4; k++)
                 {
-                    int baseU = 4 + (k == 3 ? 4 : 0), h0 = 1 + k * 2;
-                    for (int t = 0; t < 4 - (k == 3 ? 1 : 0); t++)
-                        Metal(ChairX + 1 + (k & 1), y0 + Math.Max(0, h0 - (t >> 1)), ChairZ + side * (baseU + t));
+                    float rowY = 6 + k * 9; int len = 18 - k * 2; int bx = 2 + (k & 1) * 4;
+                    for (float t = 0; t <= len; t += 0.5f)
+                        Blob(side * (15 + t), rowY - t * 0.22f, 1.5f - 0.9f * (t / len), bx, 3);
                 }
+
+            int minX = int.MaxValue, minY = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue, maxZ = int.MinValue;
+            foreach (var key in cells.Keys) { minX = Math.Min(minX, key.x); maxX = Math.Max(maxX, key.x); minY = Math.Min(minY, key.y); maxY = Math.Max(maxY, key.y); minZ = Math.Min(minZ, key.z); maxZ = Math.Max(maxZ, key.z); }
+            int ox = -minX, oy = -minY, oz = -minZ;                                                   // array index = prop cell + offset
+            for (int tx = 0; tx <= (maxX - minX) / 32; tx++) for (int ty = 0; ty <= (maxY - minY) / 32; ty++) for (int tz = 0; tz <= (maxZ - minZ) / 32; tz++)
+            {
+                var voxels = new List<(int, int, int, Color)>();
+                foreach (var kv in cells)
+                {
+                    int ix = kv.Key.x + ox - tx * 32, iy = kv.Key.y + oy - ty * 32, iz = kv.Key.z + oz - tz * 32;
+                    if (ix >= 0 && ix < 32 && iy >= 0 && iy < 32 && iz >= 0 && iz < 32) voxels.Add((ix, iy, iz, kv.Value));
+                }
+                if (voxels.Count == 0) continue;
+                // The pivot is the prop's origin cell in this tile's own coordinates, so a tile draws in prop space with no extra offset.
+                _throneParts.Add(VoxelPart.FromVoxels($"throne{tx}{ty}{tz}", 32, 32, 32, voxels, new Vector3(ox - tx * 32, oy - ty * 32, oz - tz * 32)));
+            }
+            Telemetry.Event("throne", $"{cells.Count} cells in {_throneParts.Count} tiles");
+        }
+
+        void DrawThrone()
+        {
+            VoxelFx.SetTint(Vector3.One);
+            foreach (var part in _throneParts)
+            {
+                var world = Matrix.CreateTranslation(-part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateTranslation(ThroneOrigin);
+                VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, part.Vertices, 0, part.VertexCount, part.Indices, 0, part.Indices.Length / 3);
+            }
         }
 
         // Surface height at a world position: the top of the highest voxel in that column.
@@ -431,7 +479,7 @@ namespace HeroWorldDemo
         // torso off the backrest; a longer one is held back by the backrest. A chair that is deep for a body could instead let the legs stretch out along the
         // seat (a data option for later); here the rule is always "knees at the edge".
         static float FrontEdgeX => (ChairX - 0.5f) * Voxel.SIZE;
-        Vector3 SeatPos => new Vector3(FrontEdgeX + Math.Clamp(Me.ThighLen - 0.16f, 0.2f, 0.62f), (PlateauTop + 1) * Voxel.SIZE + Voxel.HALF_SIZE, ChairZ * Voxel.SIZE);
+        Vector3 SeatPos => new Vector3(FrontEdgeX + Math.Clamp(Me.ThighLen - 0.16f, 0.2f, 0.62f), PlateauSurface + SeatCellsH * PropCell, ChairZ * Voxel.SIZE);
         bool Granted(string capability) { foreach (var g in _osmosis.Resolved.Grants) if (g.CapabilityId == capability) return true; return false; }
 
         void Sit() { _sitting = true; _flags.Remove("standing"); _flags.Add("seated"); _pos = SeatPos; _yaw = -MathF.PI / 2; _lastGround = _pos.Y; }
@@ -1060,6 +1108,7 @@ namespace HeroWorldDemo
                 VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
                 GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, it.Part.Vertices, 0, it.Part.VertexCount, it.Part.Indices, 0, it.Part.Indices.Length / 3);
             }
+            DrawThrone();
             DrawGrenadesAndDebris();
             int n = 0;
             foreach (var c in _crates) if (!c.Body.Burnt && n < 30) ParticleCube.Create(ref _bodyVerts, ref _bodyIdx, c.Body.Position, n++, CrateRadius, c.Body.IsBurning ? new Color(255, 130, 40) : c.Body.Wet > 0 ? Color.Lerp(new Color(150, 98, 48), new Color(30, 60, 100), 0.4f * c.Body.Wet / 255f) : new Color(150, 98, 48));
