@@ -421,6 +421,7 @@ namespace HeroWorldDemo
             _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting; _restHands.Enabled = _sitting;
             _anim.Update(dt);
             if (!_camFixed) Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
+            PushCrates();
             UpdateCrates(dt);
             UpdateTorch(dt);
             _adapter.Update(_chem, _fire);
@@ -622,10 +623,15 @@ namespace HeroWorldDemo
         }
 
         int _steamCounter;
+        readonly Dictionary<long, double> _steamLast = new Dictionary<long, double>();
         void OnSteam(int x, int y, int z)
         {
-            if (++_steamCounter % 3 != 0) return;
-            Particles.Spawn(new Vector3((x + 0.5f) * Voxel.SIZE, (y + 1.2f) * Voxel.SIZE, (z + 0.5f) * Voxel.SIZE), new Vector3(0f, 0.035f, 0f), 0.4f, new Color(215, 220, 230), 1100, false);
+            // Fire beside water is put out and re-lit again and again (a torch keeps applying fire), so limit steam to one puff per column per 0.6 s.
+            long key = x | ((long)z << 20);
+            if (_steamLast.TryGetValue(key, out double last) && _time - last < 0.6) return;
+            _steamLast[key] = _time;
+            if (_steamLast.Count > 400) _steamLast.Clear();
+            Particles.Spawn(new Vector3((x + 0.5f) * Voxel.SIZE, (y + 1.2f) * Voxel.SIZE, (z + 0.5f) * Voxel.SIZE), new Vector3(0f, 0.03f, 0f), 0.25f, new Color(215, 220, 230), 800, false);
         }
 
         protected override void RegisterLights(VoxelWorld world)
@@ -674,7 +680,7 @@ namespace HeroWorldDemo
                 _torchEmitter.Position = tip;
                 if (_time >= _nextIgnite)
                 {
-                    _nextIgnite = _time + 0.15;
+                    _nextIgnite = _time + 0.4;
                     int ix = (int)MathF.Round(tip.X / Voxel.SIZE), iy = (int)MathF.Round(tip.Y / Voxel.SIZE), iz = (int)MathF.Round(tip.Z / Voxel.SIZE);
                     for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 0; dy++) for (int dz = -1; dz <= 1; dz++) _chem.Apply("fire", ix + dx, iy + dy, iz + dz);
                     foreach (var c in _crates) if (!c.Body.Burnt && Vector3.Distance(c.Body.Position, tip) < CrateRadius + 0.25f) _chem.ApplyToBody("fire", c.Body);
@@ -696,6 +702,25 @@ namespace HeroWorldDemo
                 if (World.GetVoxel(ix, y, iz).Active) break;
             }
             return -1f;
+        }
+
+        // The hero is a solid column against the crates: walking into one pushes it (it is lighter than the hero), and the hero is eased back a little.
+        void PushCrates()
+        {
+            const float HeroRadius = 0.35f;
+            foreach (var c in _crates)
+            {
+                if (c.Body.Burnt) continue;
+                var cp = c.Body.Position;
+                if (cp.Y + CrateRadius < _pos.Y || cp.Y - CrateRadius > _pos.Y + 2.8f) continue;     // not at the hero's height
+                var d = new Vector2(cp.X - _pos.X, cp.Z - _pos.Z); float len = d.Length(), reach = HeroRadius + CrateRadius;
+                if (len >= reach) continue;
+                var n = len < 0.001f ? new Vector2(MathF.Sin(_yaw), MathF.Cos(_yaw)) : d / len; float pen = reach - len;
+                c.Body.Position = cp + new Vector3(n.X, 0f, n.Y) * pen * 0.8f;
+                c.Vel += new Vector3(n.X, 0f, n.Y) * 1.2f;
+                var back = -n * pen * 0.2f;
+                if (Walkable(_pos.X + back.X, _pos.Z + back.Y, _lastGround)) { _pos.X += back.X; _pos.Z += back.Y; }
+            }
         }
 
         // Crates: gravity, buoyancy and drag from the water (a toy integrator, not BEPU), carried by the current and resting on the terrain.
