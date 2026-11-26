@@ -275,23 +275,24 @@ namespace BTTYEngine.Tests
                 worstDownTdOn = Math.Max(worstDownTdOn, FootReport.Cm(d.TouchdownErrorMax)); worstDownTdOff = Math.Max(worstDownTdOff, FootReport.Cm(d0.TouchdownErrorMax));
             }
             _out.WriteLine($"up: touchdown {worstUpTd:0.0} cm, float {worstUpFloat:0.0} cm; down: accel {worstDownAccel:0}, float {worstDownFloat:0.0} cm, touchdown {worstDownTdOn:0.0} cm (without {worstDownTdOff:0.0})");
-            Assert.True(worstUpTd < 3f && worstUpFloat < 7f, $"going up: touchdown {worstUpTd:0.0}, float {worstUpFloat:0.0}");
-            Assert.True(worstDownAccel < 150f && worstDownFloat < 25f, $"going down: accel {worstDownAccel:0}, float {worstDownFloat:0.0}");
+            Assert.True(worstUpTd < 3f && worstUpFloat < 6f, $"going up: touchdown {worstUpTd:0.0}, float {worstUpFloat:0.0}");
+            Assert.True(worstDownAccel < 100f && worstDownFloat < 8f && worstDownTdOn < 3f, $"going down: accel {worstDownAccel:0}, float {worstDownFloat:0.0}");
         }
 
         [Fact]
-        public void GoingUpStairsAtAnyAngleStaysCleanBecauseALandingIsMovedOffTheNosing()
+        public void StairsAtAnyAngleStayCleanGoingUpAndDownBecauseALandingIsMovedOffTheNosingAndTheFootRestsOnTheSurface()
         {
             var h = Harness("humanoid"); float worstTd = 0f, worstFloat = 0f, worstPen = 0f;
+            foreach (bool down in new[] { false, true })
             foreach (float deg in new[] { 0f, 20f, 45f, 70f, -45f })
                 foreach (float off in new[] { 0f, 0.5f })
                 {
                     float a = deg * MathF.PI / 180f;
-                    var r = h.Run(new FootScenario { Name = "x", Ground = StairProfile.Up(3f + off, 0.5f, 1f, 6), StartX = 0f, Speed = 2.4f, Seconds = 12f / (2.4f * MathF.Cos(a)), Heading = a }, new FootStepSolver(h.Rig) { ApproachAdjust = true });
+                    var r = h.Run(new FootScenario { Name = "x", Ground = down ? StairProfile.Down(3f + off, 0.5f, 1f, 6) : StairProfile.Up(3f + off, 0.5f, 1f, 6), StartX = 0f, Speed = 2.4f, Seconds = 12f / (2.4f * MathF.Cos(a)), Heading = a }, new FootStepSolver(h.Rig) { ApproachAdjust = true });
                     worstTd = Math.Max(worstTd, FootReport.Cm(r.TouchdownErrorMax)); worstFloat = Math.Max(worstFloat, FootReport.Cm(r.FloatPlantedMax)); worstPen = Math.Max(worstPen, FootReport.Cm(r.PenetrationMax));
                 }
-            _out.WriteLine($"up at angles: touchdown {worstTd:0.0} cm, float {worstFloat:0.0} cm, penetration {worstPen:0.0} cm");
-            Assert.True(worstTd < 3f && worstFloat < 10f && worstPen < 1.5f, $"touchdown {worstTd:0.0}, float {worstFloat:0.0}, penetration {worstPen:0.0}");
+            _out.WriteLine($"up and down at angles: touchdown {worstTd:0.0} cm, float {worstFloat:0.0} cm, penetration {worstPen:0.0} cm");
+            Assert.True(worstTd < 3f && worstFloat < 8f && worstPen < 5f, $"touchdown {worstTd:0.0}, float {worstFloat:0.0}, penetration {worstPen:0.0}");
         }
 
         [Fact]

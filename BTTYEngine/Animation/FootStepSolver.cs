@@ -15,7 +15,7 @@ namespace BTTYEngine.Animation
     {
         sealed class FootState
         {
-            public bool Planted, HasLock, HasLanding, HadLanding, TooBig; public float Raise, HeelPitch, SwingPitch, LandPitch, Since; public float HipToAnkle; public float LockRun, LandRun, PrevLandRun; public Vector2 PrevLandCentre; public Vector2 LockCentre, LandCentre, RawCentre, PrevRaw; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
+            public float LiftPrev; public bool Planted, HasLock, HasLanding, HadLanding, TooBig; public float Raise, HeelPitch, SwingPitch, LandPitch, Since; public float HipToAnkle; public float LockRun, LandRun, PrevLandRun; public Vector2 PrevLandCentre; public Vector2 LockCentre, LandCentre, RawCentre, PrevRaw; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
         }
 
         readonly Skeleton _rig;
@@ -71,6 +71,11 @@ namespace BTTYEngine.Animation
         public float StrainTolerance { get; set; } = 0.012f;
         public float StrainSeconds { get; set; } = 0.08f;
         /// <summary>How far ahead of the toe (world units) a swinging foot looks for an edge to clear, and by how much it clears it.</summary>
+        /// <summary>How fast the clearance lift of a swinging foot may fall, in units a second (it rises at once).</summary>
+        public float LiftFallSpeed { get; set; } = 2.5f;
+        /// <summary>With the approach adjustment or tread snapping: a planted foot is lowered until its lowest point rests on the surface (by at most <see cref="MaxLand"/>).</summary>
+        public bool LandOnGround { get; set; } = true;
+        public float MaxLand { get; set; } = 0.3f;
         public float LookAhead { get; set; } = 0.60f;
         public float ClearanceSlope { get; set; } = 1.2f;
         public float ClearanceMargin { get; set; } = 0.012f;
@@ -373,11 +378,12 @@ namespace BTTYEngine.Animation
             // 4. A foot must not go into the ground, nor catch an edge just ahead of it: lift it (and lay it back to its pitch) until it clears.
             for (int f = 0; f < 2; f++)
             {
-                var st = _foot[f];
+                var st = _foot[f]; Vector3 unlifted = Vector3.Zero; bool haveUnlifted = false;
                 for (int pass = 0; pass < 4; pass++)
                 {
                     _rig.EvaluateJoints(pose, root, scratch);
                     var j = scratch[_ankle[f]]; float need = 0f;
+                    if (!haveUnlifted) { unlifted = j.Translation; haveUnlifted = true; }
                     foreach (var p in new[] { new Vector3(0f, -_ankleRestRig, 0f), new Vector3(0f, -_ankleRestRig, ToeRig), new Vector3(0f, -_ankleRestRig, HeelRig) })
                     {
                         var w = Vector3.Transform(p, j); need = Math.Max(need, GroundAt(ground, w.X, w.Z) - w.Y);
@@ -394,12 +400,65 @@ namespace BTTYEngine.Animation
                             need = Math.Max(need, GroundAt(ground, toe.X + fwd.X * d, toe.Z + fwd.Z * d) + ClearanceMargin - d * ClearanceSlope - toe.Y);
                         }
                     }
+                    if (!st.Planted && st.LiftPrev > 0f) need = Math.Max(need, unlifted.Y + st.LiftPrev - LiftFallSpeed * dt - j.Translation.Y);       // the lift may fall only so fast
                     if (need <= 0.0005f) break;
                     var pole = scratch[_hip[f]].Translation + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
                     _leg[f].Solve(pose, root, j.Translation + new Vector3(0f, need + 0.002f, 0f), pole, 1f, scratch);
                     float pitch = st.Planted ? st.HeelPitch : 0f;
                     if (!st.Planted && st.HasLanding) { float drop = _foot[1 - f].HasLock ? _foot[1 - f].LockSurface - st.LandSurface : 0f; if (drop > 0.02f && !st.TooBig) pitch = Math.Min(drop / 0.5f * DescentPitchDegrees, 45f) * Smooth(1f - st.Until / 0.25f); }
                     SetFootPitch(pose, root, scratch, f, rootRot, MathHelper.ToRadians(pitch), Math.Max(st.W, SwingFlatten));
+                }
+                // The clearance lift may rise at once (a foot must never go into an edge) but falls only at LiftFallSpeed: when the heel or toe clears the nosing the required lift
+                // drops by a quarter of a unit in one frame, and the foot used to pop down with it.
+                // The clearance lift may rise at once (a foot must never go into an edge) but falls only at LiftFallSpeed: when the heel or toe clears the nosing the required lift
+                // drops by a quarter of a unit in one frame, and the foot used to pop down with it.
+                // A foot that is down touches the ground: when the raise and pitch asked for do not match what the ankle can actually do (a toes-first landing the ankle cannot
+                // pitch far enough, a heel that has risen), the foot hangs above the surface. Lower it until its lowest point rests on it.
+                if (st.Planted && st.HasLock && st.W > 0.5f && LandOnGround && Snapping)
+                {
+                    for (int pass = 0; pass < 4; pass++)
+                    {
+                        _rig.EvaluateJoints(pose, root, scratch);
+                        var ja = scratch[_ankle[f]]; float low = float.MaxValue;
+                        foreach (var p in new[] { new Vector3(0f, -_ankleRestRig, 0f), new Vector3(0f, -_ankleRestRig, ToeRig), new Vector3(0f, -_ankleRestRig, HeelRig) })
+                        { var w = Vector3.Transform(p, ja); low = Math.Min(low, w.Y - GroundAt(ground, w.X, w.Z)); }
+                        if (low < 0.004f && low > -0.002f) break;                                  // resting on it (the re-pitch after each solve can move the toe, so check again)
+                        var pole = scratch[_hip[f]].Translation + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
+                        float dy = Math.Clamp(low, -MaxLand, MaxLand);
+                        if (dy > 0f)
+                        {
+                            // Lowering needs reach: a leg already straight cannot go lower, and asking it to swings the ankle along its arc (the foot would creep over an edge).
+                            var hp = scratch[_hip[f]].Translation; float reachMax = _legLengthRig * scale * 0.999f;
+                            for (int k = 0; k < 8 && Vector3.Distance(hp, ja.Translation - new Vector3(0f, dy, 0f)) > reachMax; k++) dy *= 0.5f;
+                            if (Vector3.Distance(hp, ja.Translation - new Vector3(0f, dy, 0f)) > reachMax) break;
+                        }
+                        _leg[f].Solve(pose, root, ja.Translation - new Vector3(0f, dy, 0f), pole, 1f, scratch);
+                        SetFootPitch(pose, root, scratch, f, rootRot, MathHelper.ToRadians(st.HeelPitch), Math.Max(st.W, SwingFlatten));
+                    }
+                }
+                // The clearance lift may rise at once (a foot must never go into an edge) but falls only at LiftFallSpeed: when the heel or toe clears the nosing the required lift
+                // drops by a quarter of a unit in one frame, and the foot used to pop down with it.
+                // A foot that is down touches the ground: when the raise and pitch asked for do not match what the ankle can actually do (a toes-first landing the ankle cannot
+                // pitch far enough, a heel that has risen), the foot hangs above the surface. Lower it until its lowest point rests on it.
+                if (st.Planted && st.HasLock && st.W > 0.5f && LandOnGround && Snapping)
+                {
+                    _rig.EvaluateJoints(pose, root, scratch);
+                    var ja = scratch[_ankle[f]]; float low = float.MaxValue;
+                    foreach (var p in new[] { new Vector3(0f, -_ankleRestRig, 0f), new Vector3(0f, -_ankleRestRig, ToeRig), new Vector3(0f, -_ankleRestRig, HeelRig) })
+                    { var w = Vector3.Transform(p, ja); low = Math.Min(low, w.Y - GroundAt(ground, w.X, w.Z)); }
+                    if (low > 0.004f)
+                    {
+                        var pole = scratch[_hip[f]].Translation + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
+                        _leg[f].Solve(pose, root, ja.Translation - new Vector3(0f, Math.Min(low, MaxLand), 0f), pole, 1f, scratch);
+                        SetFootPitch(pose, root, scratch, f, rootRot, MathHelper.ToRadians(st.HeelPitch), Math.Max(st.W, SwingFlatten));
+                    }
+                }
+                if (st.Planted || !haveUnlifted) st.LiftPrev = 0f;
+                else
+                {
+                    _rig.EvaluateJoints(pose, root, scratch);
+                    float lift = Math.Max(0f, scratch[_ankle[f]].Translation.Y - unlifted.Y);
+                    st.LiftPrev = lift;
                 }
             }
 
