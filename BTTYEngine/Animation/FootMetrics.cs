@@ -193,6 +193,7 @@ namespace BTTYEngine.Animation
         public float PenetrationMax;                              // deepest any foot point goes below the surface
         public float FloatPlantedMax;                             // highest the whole foot hangs above the surface while it should be planted
         public float PelvisAccelMax;                              // world units per second squared
+        public float PelvisBob;                                   // on flat ground: how far the hips rise and fall within the run (peak to peak)
         public float BoneStretchMax;                              // largest change of a leg bone's length, as a fraction
         public int FramesPenetrating;                             // frames with any foot point more than 2 mm (human scale) below the surface
 
@@ -200,11 +201,11 @@ namespace BTTYEngine.Animation
         public static float Cm(float units) => units * 60f;
 
         public static string Header() =>
-            $"{"scenario",-26} {"solver",-18} {"td",3} {"td err cm",9} {"max",6} {"drift cm",8} {"max",6} {"pen cm",6} {"float cm",8} {"accel",7} {"stretch",7} {"speed",11}";
+            $"{"scenario",-26} {"solver",-18} {"td",3} {"td err cm",9} {"max",6} {"drift cm",8} {"max",6} {"pen cm",6} {"float cm",8} {"accel",7} {"bob cm",6} {"stretch",7} {"speed",11}";
 
         public override string ToString() =>
             $"{Scenario,-26} {Solver,-18} {Touchdowns,3} {Cm(TouchdownErrorMean),9:0.0} {Cm(TouchdownErrorMax),6:0.0} {Cm(StanceDriftMean),8:0.0} {Cm(StanceDriftMax),6:0.0} " +
-            $"{Cm(PenetrationMax),6:0.0} {Cm(FloatPlantedMax),8:0.0} {PelvisAccelMax,7:0} {BoneStretchMax * 100f,6:0.0}% {GroundSpeed,5:0.0}/{NaturalSpeed,4:0.0}";
+            $"{Cm(PenetrationMax),6:0.0} {Cm(FloatPlantedMax),8:0.0} {PelvisAccelMax,7:0} {Cm(PelvisBob),6:0.0} {BoneStretchMax * 100f,6:0.0}% {GroundSpeed,5:0.0}/{NaturalSpeed,4:0.0}";
     }
 
     /// <summary>One scripted walk for the harness: where, how fast and over what.</summary>
@@ -334,6 +335,7 @@ namespace BTTYEngine.Animation
                     prevPlanted[foot] = planted;
                 }
             }
+            { float lo = float.MaxValue, hi = float.MinValue; for (int f = Math.Max(10, (int)(WarmupSeconds / dt)); f < frames; f++) { lo = Math.Min(lo, hipsY[f] - GroundAt(sc.Ground, sc.StartX + sc.Speed * f * dt, sc.Z)); hi = Math.Max(hi, hipsY[f] - GroundAt(sc.Ground, sc.StartX + sc.Speed * f * dt, sc.Z)); } r.PelvisBob = hi - lo; }
             r.TouchdownErrorMean = r.Touchdowns > 0 ? tdSum / r.Touchdowns : 0f;
             r.StanceDriftMean = driftCount > 0 ? driftSum / driftCount : 0f;
             r.BoneStretchMax = maxStretch;

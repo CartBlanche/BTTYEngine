@@ -30,9 +30,7 @@ namespace BTTYEngine.Tests
         {
             var r = ClipDb.LoadFromFiles(s, Find("clips/humanoid.clips.json"));
             Assert.True(r.Ok, string.Join("\n", r.Diagnostics));
-            // The one known warning: the shipped walk has a flight phase (about a fifth of its cycle with no foot clearly planted: ANM603), which the loader reports on
-            // purpose so a better walk gets authored. Anything else is a failure.
-            Assert.Empty(r.Diagnostics.Where(d => d.Code != "ANM603"));
+            Assert.Empty(r.Diagnostics);
             return r.Value;
         }
 
@@ -119,17 +117,23 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
-        public void TheAuthoredWalkMatchesTheSineWalkItWasSampledFrom()
+        public void TheGeneratedWalkHasTheTwoLegsHalfACycleApartAndKneesThatFlexAndFeetThatPitch()
         {
             var s = Rig(); Clips(s).TryClip("walk", out var walk);
-            var pose = s.NewPose();
-            for (int k = 0; k < 8; k++)
+            var left = s.NewPose(); var right = s.NewPose();
+            float kneeMin = 99f, kneeMax = -99f;
+            for (int k = 0; k < 12; k++)
             {
-                float t = walk.Duration * k / 8f, phase = MathF.PI * 2f * k / 8f;
-                walk.Sample(t, pose);
-                SameRot(Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.65f * MathF.Sin(phase)), pose.Rotations[s.IndexOf("hipL")]);
-                SameRot(Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.65f * MathF.Sin(phase)), pose.Rotations[s.IndexOf("hipR")]);
+                float t = walk.Duration * k / 12f;
+                walk.Sample(t, left); walk.Sample(t + walk.Duration * 0.5f, right);
+                // The generator makes the right leg the left leg half a cycle later, for the hip, the knee and the ankle.
+                SameRot(left.Rotations[s.IndexOf("hipL")], right.Rotations[s.IndexOf("hipR")]);
+                SameRot(left.Rotations[s.IndexOf("kneeL")], right.Rotations[s.IndexOf("kneeR")]);
+                SameRot(left.Rotations[s.IndexOf("ankleL")], right.Rotations[s.IndexOf("ankleR")]);
+                float knee = 2f * MathF.Asin(Math.Clamp(left.Rotations[s.IndexOf("kneeL")].X, -1f, 1f)); kneeMin = Math.Min(kneeMin, knee); kneeMax = Math.Max(kneeMax, knee);
             }
+            Assert.InRange(MathHelper.ToDegrees(kneeMin), 0f, 12f);          // nearly straight at heel strike and in mid-stance
+            Assert.InRange(MathHelper.ToDegrees(kneeMax), 40f, 80f);         // well bent in the swing
         }
 
         [Fact]

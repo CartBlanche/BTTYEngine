@@ -22,7 +22,8 @@ namespace BTTYSim
     ///   rig info FILE [RIGID]       parts, joints, quads and bytes of a rig or baked model
     ///   rig bake FILE.json RIGID OUT.bvm   bake a rig into the compact, checked model format
     ///   rig export-vox FILE.json RIGID OUT.vox   write the rig's parts as named models for editing in MagicaVoxel
-    ///   feet [--defs DIR] [--rig humanoid|child|all]   measure foot placement (touchdown error, drift, penetration, floating, hip smoothness) over flat ground and stairs
+    ///   gait [--defs DIR] [--rig humanoid] [--speed 2.4] [--duty 0.62] [--out FILE]   generate a walk cycle with foot contacts from the rig's leg lengths (prints it, or writes a clips file)
+    ///   feet [--defs DIR] [--rig humanoid|child|all] [--clips FILE]   measure foot placement (touchdown error, drift, penetration, floating, hip smoothness) over flat ground and stairs
     ///   run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE]
     ///                               run a chemistry scenario and print counters and the state hash
     /// PATH is a .json file or a directory (all *.json inside, in name order).
@@ -44,6 +45,7 @@ namespace BTTYSim
                     case "rig": return RigCommand(args.Skip(1).ToArray());
                     case "vox": return VoxCommand(args.Skip(1).ToArray());
                     case "feet": return FeetCommand(args.Skip(1).ToArray());
+                    case "gait": return GaitCommand(args.Skip(1).ToArray());
                     default: return Usage();
                 }
             }
@@ -205,10 +207,11 @@ namespace BTTYSim
 
         static int FeetCommand(string[] a)
         {
-            string defs = null, which = "all";
+            string defs = null, which = "all", clipsFile = null;
             for (int i = 0; i < a.Length; i++)
             {
                 if (a[i] == "--defs" && i + 1 < a.Length) defs = a[++i];
+                else if (a[i] == "--clips" && i + 1 < a.Length) clipsFile = a[++i];
                 else if (a[i] == "--rig" && i + 1 < a.Length) which = a[++i];
                 else throw new ArgumentException("unknown argument " + a[i]);
             }
@@ -225,8 +228,9 @@ namespace BTTYSim
             {
                 if (which != "all" && which != id) continue;
                 rigs.Value.TryRig(id, out var rig);
-                var clips = ClipDb.LoadFromFiles(rig, Path.Combine(defs, "clips", "humanoid.clips.json"));
+                var clips = ClipDb.LoadFromFiles(rig, clipsFile ?? Path.Combine(defs, "clips", "humanoid.clips.json"));
                 if (!clips.Ok) { foreach (var d in clips.Diagnostics) Console.Error.WriteLine(d); return 1; }
+                foreach (var d in clips.Diagnostics) Console.WriteLine("   " + d);
                 clips.Value.TryClip("walk", out var walk);
                 var harness = new LocomotionHarness(rig, walk);
                 Console.WriteLine($"== {id}: walk clip cycle {harness.Contacts.Cycle:0.00} s, planted {harness.Contacts.PlantedFractionLeft:P0} / {harness.Contacts.PlantedFractionRight:P0}, " +
@@ -240,6 +244,38 @@ namespace BTTYSim
                 Console.Write(LocomotionHarness.Table(all));
                 Console.WriteLine("(distances in centimetres at human scale, 60 cm to the world unit; accel is hip height acceleration in units/s^2; stretch is the largest leg bone length change)");
             }
+            return 0;
+        }
+
+        static int GaitCommand(string[] a)
+        {
+            string defs = null, rigId = "humanoid", outFile = null; var o = new GaitOptions();
+            for (int i = 0; i < a.Length; i++)
+            {
+                switch (a[i])
+                {
+                    case "--defs": defs = a[++i]; break;
+                    case "--rig": rigId = a[++i]; break;
+                    case "--speed": o.Speed = float.Parse(a[++i], System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--duty": o.Duty = float.Parse(a[++i], System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--out": outFile = a[++i]; break;
+                    default: throw new ArgumentException("unknown argument " + a[i]);
+                }
+            }
+            if (defs == null)
+            {
+                var dir = AppContext.BaseDirectory;
+                while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json"))) dir = Path.GetDirectoryName(dir);
+                if (dir == null) throw new ArgumentException("could not find Demos/Defs; pass --defs DIR");
+                defs = Path.Combine(dir, "Demos", "Defs");
+            }
+            var rigs = RigDb.LoadFromFiles(Path.Combine(defs, "rigs", "humanoid.json"), Path.Combine(defs, "rigs", "child.json"));
+            if (!rigs.Ok) { foreach (var d in rigs.Diagnostics) Console.Error.WriteLine(d); return 1; }
+            if (!rigs.Value.TryRig(rigId, out var rig)) throw new ArgumentException("no rig " + rigId);
+            var entry = GaitGenerator.Generate(rig, o, out float amplitude, out float natural);
+            Console.WriteLine($"// {rigId}: cycle {entry.Duration:0.00} s, thigh swing {amplitude:0.0} degrees either side of {0.15f * amplitude:0.0}, natural speed {natural:0.000} (asked {o.Speed:0.00}), each foot down {o.Duty:P0} of the cycle");
+            if (outFile != null) { File.WriteAllText(outFile, GaitGenerator.ToJson(entry, wrapFile: false).Insert(0, "{ \"clips\": [\n").TrimEnd() + "\n] }\n"); Console.WriteLine("// wrote " + outFile); }
+            else Console.WriteLine(GaitGenerator.ToJson(entry));
             return 0;
         }
 

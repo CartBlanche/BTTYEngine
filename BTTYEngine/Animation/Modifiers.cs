@@ -60,19 +60,22 @@ namespace BTTYEngine.Animation
 
     /// <summary>
     /// A limp on one side, locked to the walk: that leg swings less, the hip drops towards it and the body tips as that foot takes weight. It reads
-    /// the locomotion phase, so it lines up with whatever walk is underneath. Written against a walk whose hip swing is <see cref="ReferenceSwing"/> radians.
+    /// the locomotion phase, so it lines up with whatever walk is underneath. Written against a walk whose left hip swings as -ReferenceSwing x sin(2 pi (phase + PhaseOffset)):
+    /// the defaults fit the generated walk (<see cref="GaitGenerator"/>, a cosine of the phase, about 0.39 radians); the original sine walk was 0.65 radians and offset 0.
     /// </summary>
     public class LimpModifier : ProceduralModifier
     {
         public bool Left { get; set; } = true;
-        public float ReferenceSwing { get; set; } = 0.65f;
+        public float ReferenceSwing { get; set; } = 0.39f;
+        /// <summary>How far, as a fraction of the cycle, the walk's hip swing is ahead of a plain sine of the phase (0.25 for a cosine).</summary>
+        public float PhaseOffset { get; set; } = 0.25f;
         /// <summary>0 to 1; how much of the injured leg's swing is lost.</summary>
         public float Severity { get; set; } = 0.6f;
         public LimpModifier(Skeleton rig) : base(rig) { }
         public override void Evaluate(float time, float phase, Pose pose)
         {
             pose.Reset();
-            float s = MathF.Sin(MathF.PI * 2f * phase);            // the walk's own swing signal: the left hip swings by -ReferenceSwing * s
+            float s = MathF.Sin(MathF.PI * 2f * (phase + PhaseOffset));            // the walk's own swing signal: the left hip swings by -ReferenceSwing * s
             float side = Left ? 1f : -1f;
             // Take back part of the injured leg's swing: the left hip is -A s, the right +A s, so the correction is +/- k A s.
             Rotate(pose, Left ? "hipL" : "hipR", side * Severity * 0.7f * ReferenceSwing * s);
