@@ -261,6 +261,8 @@ namespace BTTYEngine.Animation
             return list;
         }
 
+        static float KneeFlex(Matrix[] j, int hip, int knee, int ankle) => MathHelper.ToDegrees(MathF.Acos(Math.Clamp(Vector3.Dot(Vector3.Normalize(j[knee].Translation - j[hip].Translation), Vector3.Normalize(j[ankle].Translation - j[knee].Translation)), -1f, 1f)));
+
         static float GroundAt(IGroundProbe g, float x, float z) => g.TryGround(x, z, 1e4f, -1e4f, out var h) ? h.Height : 0f;
 
         public FootReport Run(FootScenario sc, IFootSolver solver)
@@ -322,7 +324,7 @@ namespace BTTYEngine.Animation
                         if (above < 0f && measuring) { if (-above > r.PenetrationMax && Trace != null) Trace($"worst pen so far at frame {f} foot {(foot == 0 ? 'L' : 'R')} point {p} {FootReport.Cm(-above):0.0} cm planted {(Contacts.Planted(foot == 0, layer.Time) ? 1 : 0)}"); r.PenetrationMax = Math.Max(r.PenetrationMax, -above); }
                     }
                     if (measuring && minAbove < -0.002f / 0.6f) r.FramesPenetrating++;
-                    if (Trace != null) { var pts = new float[3]; for (int p2 = 0; p2 < 3; p2++) { var w2 = Vector3.Transform(footPoints[p2], j); pts[p2] = FootReport.Cm(w2.Y - GroundAt(sc.Ground, w2.X, w2.Z)); } Trace($"f{f} {(foot == 0 ? 'L' : 'R')} planted {(Contacts.Planted(foot == 0, layer.Time) ? 1 : 0)} sole/toe/heel cm above {pts[0]:0.0} {pts[1]:0.0} {pts[2]:0.0} ankle {j.Translation.X:0.00},{j.Translation.Y:0.00} g {GroundAt(sc.Ground, j.Translation.X, j.Translation.Z):0.00} fwd {j.Forward.X:0.00},{j.Forward.Z:0.00}"); }
+                    if (Trace != null) { var pts = new float[3]; for (int p2 = 0; p2 < 3; p2++) { var w2 = Vector3.Transform(footPoints[p2], j); pts[p2] = FootReport.Cm(w2.Y - GroundAt(sc.Ground, w2.X, w2.Z)); } Trace($"f{f} {(foot == 0 ? 'L' : 'R')} planted {(Contacts.Planted(foot == 0, layer.Time) ? 1 : 0)} sole/toe/heel cm above {pts[0]:0.0} {pts[1]:0.0} {pts[2]:0.0} ankle {j.Translation.X:0.00},{j.Translation.Y:0.00} g {GroundAt(sc.Ground, j.Translation.X, j.Translation.Z):0.00} fwd {j.Forward.X:0.00},{j.Forward.Z:0.00} hipxy {joints[foot == 0 ? hipL : hipR].Translation.X:0.000},{joints[foot == 0 ? hipL : hipR].Translation.Y:0.000} knee {KneeFlex(joints, foot == 0 ? hipL : hipR, foot == 0 ? kneeL : kneeR, foot == 0 ? ankleL : ankleR):0.0}"); }
                     float soleAbove = sole.Y - GroundAt(sc.Ground, sole.X, sole.Z);
 
                     bool planted = Contacts.Planted(foot == 0, layer.Time);
