@@ -189,6 +189,9 @@ namespace BTTYEngine.Animation
             var fwd = Vector3.TransformNormal(Vector3.UnitZ, root); fwd.Y = 0f; fwd.Normalize();
             var vel = frame.RootVelocity; vel.Y = 0f;
 
+            // How high the clip carries the hips above the ground its root stands on (it bobs a little as it walks): what a foot on any surface asks the hips to keep to. Taken from
+            // the clip as it plays, not from a foot's touchdown (the lowest moment of the bob), so a walk on the flat is the clip's own, not a crouch.
+            float clipHipsRel = hips0 - GroundAt(ground, root.Translation.X, root.Translation.Z);
             var a0 = new Vector3[2]; var target = new Vector3[2]; var hipPos = new Vector3[2];
             for (int f = 0; f < 2; f++) { a0[f] = scratch[_ankle[f]].Translation; hipPos[f] = scratch[_hip[f]].Translation; }
 
@@ -261,7 +264,7 @@ namespace BTTYEngine.Animation
 
                 // The height the hips want from this foot: a held foot asks for its lock height plus the clip's own hip-to-ankle height; a foot about to land
                 // asks, increasingly as it nears, for the height its landing will need.
-                st.HoldW = hold; st.DesireNow = st.Lock.Y + st.HipToAnkle;
+                st.HoldW = hold; st.DesireNow = st.LockSurface + clipHipsRel;
                 if (!st.HasLanding) st.Beta = 0f;
             }
             UpdateApproach(frame, ground, fwd, vel);
@@ -287,7 +290,7 @@ namespace BTTYEngine.Animation
                 var st = _foot[f];
                 float hw = st.HoldW * st.HoldW;
                 if (hw > 0.001f) { holdNum += hw * st.DesireNow; holdDen += hw; }
-                if (!st.Planted && st.HasLanding && st.Beta > leadBeta) { lead = true; leadBeta = st.Beta; leadDesire = st.Landing.Y + st.Vert1; }
+                if (!st.Planted && st.HasLanding && st.Beta > leadBeta) { lead = true; leadBeta = st.Beta; leadDesire = st.LandSurface + clipHipsRel; }
             }
             if (holdDen > 0.001f && lead) { num = Mathf(holdNum / holdDen, leadDesire, leadBeta); den = 1f; }
             else if (holdDen > 0.001f) { num = holdNum / holdDen; den = 1f; }
@@ -299,7 +302,7 @@ namespace BTTYEngine.Animation
             {
                 var st = _foot[f];
                 if (!st.Planted || !st.HasLock) continue;
-                float capLen = legLen * 0.99f;
+                float capLen = _legLengthRig * scale * 0.999f;
                 float dxz = Math.Min(new Vector2(st.Lock.X - hipPos[f].X, st.Lock.Z - hipPos[f].Z).Length(), capLen * 0.9f);
                 cap = Math.Min(cap, st.Lock.Y + st.Raise + MathF.Sqrt(capLen * capLen - dxz * dxz) + (hips0 - hipPos[f].Y));
             }
