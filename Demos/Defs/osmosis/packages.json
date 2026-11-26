@@ -82,7 +82,9 @@
       "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
       "evictionRules": { "lingerSeconds": 0.3, "hardEvictDistance": 4.0 },
       "capabilities": [
-        { "capabilityId": "tool.light", "animationTags": ["carry_torch"], "ikHints": { "rightHand": "grip_r" } }
+        { "capabilityId": "tool.light", "animationTags": ["carry_torch"], "ikHints": { "rightHand": "grip_r" } },
+        // Using the torch: touch the flame to what is ahead (the pose is the game's; this grants it, and gives it its own group so it does not block tool.light).
+        { "capabilityId": "tool.ignite", "conflictGroup": "tool.ignite", "inputHints": ["fire"] }
       ]
     },
     {

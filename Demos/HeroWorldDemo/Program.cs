@@ -49,7 +49,7 @@ namespace HeroWorldDemo
         sealed class Item
         {
             public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun;
-            public bool TwoHanded; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
+            public Vector3? UseCells; public float UsePitch; public bool TwoHanded; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
@@ -60,8 +60,14 @@ namespace HeroWorldDemo
         // Picking up is a reach, not a teleport: walk up to the item, reach for it (the lean, the knee bend and the arm depend on how high it is), take it when the
         // hand arrives, then straighten up with it.
         enum PickPhase { None, Approach, Reach, Retract }
+        // Putting something down is the pick-up in reverse: lean and crouch towards the ground with the item in the hands, let go at the bottom, straighten up.
+        // Only a throw tumbles; a drop never spins.
+        enum PlacePhase { None, Lower, Retract }
+        PlacePhase _placePhase; float _placeT, _placeDuration;
+        bool _placing => _placePhase != PlacePhase.None;
         PickPhase _pickPhase; Item _pickItem; float _pickT, _pickTimer, _reachW, _reachLean, _reachCrouch;
         bool _picking => _pickPhase >= PickPhase.Reach;
+        float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
         float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
         Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
         Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time;
@@ -316,6 +322,7 @@ namespace HeroWorldDemo
             AddItem("stick1", "tool.torch.stick", 8f, 12.5f, -0.95f, 0f, false, VoxelPart.Box("stick", 1, 1, 10, new Color(120, 82, 48), new Vector3(0, 0, 2),
                 new[] { (0, 0, 9, new Color(45, 38, 34)), (0, 0, 8, new Color(70, 52, 38)) }),
                 ("grip_r", new Vector3(0, 0, 0)));
+            { var stick = _items[_items.Count - 1]; stick.HoldCells = new Vector3(3.5f, 2.5f, 6.5f); stick.Pitch = -0.38f; stick.UseCells = new Vector3(3f, -2.5f, 9f); stick.UsePitch = 1.2f; }     // carried forward at the waist, tip up a little; used, it dips to touch the ground ahead
             var grenadePart = VoxelPart.Box("grenade", 3, 4, 3, new Color(70, 92, 58), new Vector3(1, 1, 1), new[] { (1, 3, 1, new Color(190, 190, 195)) });
             for (int g = 0; g < 3; g++)
             {
@@ -639,8 +646,11 @@ namespace HeroWorldDemo
                 float e = Ease(_sitS); var sp = StandPoint; var seat = SeatPos;
                 _pos = new Vector3(MathHelper.Lerp(sp.X, seat.X, e), MathHelper.Lerp(sp.Y, seat.Y, e), MathHelper.Lerp(sp.Z, seat.Z, e));
             }
-            if (_dropAt >= 0 && _frame == _dropAt && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
-            if (Pressed(Keys.G) && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
+            if ((Pressed(Keys.G) || (_dropAt >= 0 && _frame == _dropAt)) && _held != null && !_sitting && !_picking && !_placing)
+            {
+                bool heavy = _held.TwoHanded;
+                _reachLean = heavy ? 0.85f : 0.75f; _reachCrouch = 1f; _placePhase = PlacePhase.Lower; _placeT = 0f; _placeDuration = heavy ? 0.55f : 0.35f;
+            }
 
             // The reach sequence.
             switch (_pickPhase)
@@ -672,7 +682,20 @@ namespace HeroWorldDemo
                     if (_pickT >= 1f) { _pickPhase = PickPhase.None; _reachW = 0f; }
                     break;
             }
-            if (_picking) move = Vector2.Zero;                                     // committed to the reach
+            // The put-down sequence.
+            switch (_placePhase)
+            {
+                case PlacePhase.Lower:
+                    _placeT += dt / _placeDuration; _reachW = Ease(Math.Min(1f, _placeT));
+                    if (_held == null) _placePhase = PlacePhase.None;
+                    else if (_placeT >= 1f) { var it = _held; Drop(); Say($"put down {it.Id}"); _placePhase = PlacePhase.Retract; _placeT = 0f; }
+                    break;
+                case PlacePhase.Retract:
+                    _placeT += dt / (_placeDuration * 0.7f); _reachW = 1f - Ease(Math.Min(1f, _placeT));
+                    if (_placeT >= 1f) { _placePhase = PlacePhase.None; _reachW = 0f; }
+                    break;
+            }
+            if (_picking || _placing) move = Vector2.Zero;                         // committed to the reach or the put-down
 
             // Aiming: while a gun is fired or a grenade held and thrown, the hero turns to the point on the terrain under the mouse and the gun tilts to it.
             var mouse = Mouse.GetState();
@@ -739,6 +762,8 @@ namespace HeroWorldDemo
             }
             _time += dt; _dt = dt;
             bool trigger = k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire;
+            bool using_ = trigger && _held != null && _held.UseCells.HasValue && Granted("tool.ignite") && !_sitting && !_picking && !_placing;
+            _useBlend += ((using_ ? 1f : 0f) - _useBlend) * Math.Min(1f, 8f * dt);
             if (trigger && _held != null && _held.Gun && !_reloading)
             {
                 if (_held.Ammo <= 0) { if (Pressed(Keys.Space) || (mouse.LeftButton == ButtonState.Pressed && _prevLeft == ButtonState.Released)) Say("empty: press R to reload"); }
@@ -877,7 +902,7 @@ namespace HeroWorldDemo
 
         // ---------------------------------------------------------------- throwing what is carried
 
-        sealed class Thrown { public Item It; public Vector3 Pos, Vel; public float Spin, Heading, Age; }
+        sealed class Thrown { public Item It; public Vector3 Pos, Vel; public float Spin, Heading, Age; public bool NoSpin; }
         readonly List<Thrown> _thrown = new List<Thrown>();
 
         Vector3 ThrowVelocity(Vector3 from)
@@ -913,7 +938,7 @@ namespace HeroWorldDemo
                 var t = _thrown[i]; t.Age += dt;
                 float surface = WaterSurfaceAt(t.Pos.X, t.Pos.Z);
                 bool ground = StepBall(ref t.Pos, ref t.Vel, t.It.BallRadius, dt, surface > 0f && t.Pos.Y < surface ? 3f : 0f, 0.3f);
-                if (!ground) t.Spin += 9f * dt;
+                if (!ground && !t.NoSpin) t.Spin += 9f * dt;
                 else { float kf = MathF.Exp(-4f * dt); t.Vel = new Vector3(t.Vel.X * kf, t.Vel.Y, t.Vel.Z * kf); t.Spin += (MathF.Round(t.Spin / MathF.PI) * MathF.PI - t.Spin) * Math.Min(1f, 8f * dt); }
                 t.It.Source.X = t.Pos.X; t.It.Source.Y = t.Pos.Y; t.It.Source.Z = t.Pos.Z;
                 if ((ground && t.Vel.LengthSquared() < 0.36f) || t.Age > 8f)
@@ -1091,7 +1116,7 @@ namespace HeroWorldDemo
             var tip = TorchTip();
             if (!_torchLit)
             {
-                if (_held?.Id == "stick1" && Vector2.Distance(new Vector2(tip.X, tip.Z), new Vector2(CampPos.X, CampPos.Z)) < 1.1f && tip.Y < CampPos.Y + 2.8f && tip.Y > CampPos.Y - 0.3f) { _torchLit = true; _torchFuel = TorchBurnSeconds; Say("the torch catches"); }
+                if (_held?.Id == "stick1" && Vector2.Distance(new Vector2(tip.X, tip.Z), new Vector2(CampPos.X, CampPos.Z)) < 1.1f && tip.Y < CampPos.Y + 2.8f && tip.Y > CampPos.Y - 0.7f) { _torchLit = true; _torchFuel = TorchBurnSeconds; Say("the torch catches"); }
             }
             else
             {
@@ -1245,7 +1270,7 @@ namespace HeroWorldDemo
             // A dropped item falls from the hands like anything else: it drops through the air, sinks through water (with drag) and settles on whatever is below.
             var start = new Vector3(x, _pos.Y + Math.Max(1.0f, it.BallRadius + 0.6f), z);
             it.Flying = true; it.Source.X = start.X; it.Source.Y = start.Y; it.Source.Z = start.Z;
-            _thrown.Add(new Thrown { It = it, Pos = start, Vel = new Vector3(MathF.Sin(_yaw) * 0.6f, 0.3f, MathF.Cos(_yaw) * 0.6f), Heading = _yaw });
+            _thrown.Add(new Thrown { It = it, Pos = start, Vel = new Vector3(MathF.Sin(_yaw) * 0.3f, 0f, MathF.Cos(_yaw) * 0.3f), Heading = _yaw, NoSpin = true });
             _flags.Add("handsFree");
         }
 
@@ -1319,7 +1344,9 @@ namespace HeroWorldDemo
             _rig.EvaluateJoints(_pose, root, _scratch);
             float f = _armCells / 10f;
             var origin = (it.HoldCells.HasValue ? it.HoldCells.Value * f : new Vector3(_shoulderRCells.X * 0.35f, _shoulderRCells.Y - 2f * f, 5f * f)) * Voxel.SIZE;
-            return Matrix.CreateRotationX(it.Pitch + (it.Gun ? _aimPitch : 0f)) * Matrix.CreateScale(f) * Matrix.CreateTranslation(origin) * _scratch[_spine];
+            float pitch = it.Pitch + (it.Gun ? _aimPitch : 0f);
+            if (it.UseCells.HasValue && _useBlend > 0.001f) { origin = Vector3.Lerp(origin, it.UseCells.Value * f * Voxel.SIZE, _useBlend); pitch = MathHelper.Lerp(pitch, it.UsePitch, _useBlend); }
+            return Matrix.CreateRotationX(pitch) * Matrix.CreateScale(f) * Matrix.CreateTranslation(origin) * _scratch[_spine];
         }
 
         Matrix Root => Matrix.CreateScale(Scale) * Matrix.CreateRotationY(_yaw) * Matrix.CreateTranslation(_pos);
@@ -1368,6 +1395,15 @@ namespace HeroWorldDemo
                 int sp = _spine;
                 _pose.Rotations[sp] = Quaternion.Normalize(Quaternion.Concatenate(_pose.Rotations[sp], Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.34f * MathF.Sin(MathF.PI * e))));
             }
+            if (_useBlend > 0.001f && _held != null && _held.UseCells.HasValue)
+            {
+                // Touching the torch to the ground: a lean and a little bend of the knees to get it down there.
+                float u = _useBlend;
+                void BendU(string joint, float angle) { int j = _rig.IndexOf(joint); _pose.Rotations[j] = Quaternion.Normalize(Quaternion.Concatenate(_pose.Rotations[j], Quaternion.CreateFromAxisAngle(Vector3.UnitX, angle))); }
+                BendU("spine", 0.38f * u); BendU("neck", -0.2f * u);
+                foreach (var side in new[] { "L", "R" }) { BendU("hip" + side, -0.45f * u); BendU("knee" + side, 0.9f * u); BendU("ankle" + side, -0.42f * u); }
+                _pose.RootTranslation += new Vector3(0, -0.5f * u, 0);
+            }
             if (_burden > 0.001f)
             {
                 // Carrying something heavy: the knees bend, the hips go forward a little and the ankles tilt to keep the feet flat, and the body drops to match
@@ -1379,9 +1415,9 @@ namespace HeroWorldDemo
                 }
                 _pose.RootTranslation += new Vector3(0, -0.36f * _burden, 0);
             }
-            if (_picking && _pickItem != null && _reachW > 0.001f)
+            if ((_picking && _pickItem != null || _placing) && _reachW > 0.001f)
             {
-                // Reaching: the spine leans in proportion to how far down the item is; the knees bend only when it is low (a table-height item gets the lean and the
+                // Reaching or putting down: the spine leans in proportion to how far down the item is; the knees bend only when it is low (a table-height item gets the lean and the
                 // arm but no crouch); the head stays looking at the item; the body drops with the knees.
                 float lean = _reachLean * _reachW, crouch = _reachCrouch * _reachW;
                 void Bend(string joint, float angle) { int j = _rig.IndexOf(joint); _pose.Rotations[j] = Quaternion.Normalize(Quaternion.Concatenate(_pose.Rotations[j], Quaternion.CreateFromAxisAngle(Vector3.UnitX, angle))); }
