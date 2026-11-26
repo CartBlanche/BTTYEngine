@@ -68,7 +68,7 @@ namespace HeroWorldDemo
         PickPhase _pickPhase; Item _pickItem; float _pickT, _pickTimer, _reachW, _reachLean, _reachCrouch;
         bool _picking => _pickPhase >= PickPhase.Reach;
         float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
-        bool _footLock; float _curSpeed;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
+        bool _footLock; float _curSpeed; Vector3 _rootVel;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
         IGroundProbe _probe; readonly IContactSource _standing = new BothFeetPlanted();
         float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
         Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
@@ -108,7 +108,7 @@ namespace HeroWorldDemo
             public TwoBoneIk LegL, LegR; public Matrix[] Joints, Parts, Scratch; public Pose Pose; public float AnkleRest;   // ankle height above the sole, rig units
             public int Spine; public Vector3 ShoulderRCells; public float ArmCells; public float[] Wet;
             public TwoBoneIk ArmR, ArmL; public float ShoulderH, ArmLen;      // reach: the arms' IK chains, the shoulder's height above the root and an arm's length, in world units
-            public FootLockSolver FootSolver; public ClipContacts WalkContacts;      // the stairs foot placement (S1): plant and lock
+            public IFootSolver FootSolver; public ClipContacts WalkContacts; public AnimationClip WalkClip;      // the stairs foot placement (stepping, S2)
             public AnimLayer Reload; public OneShotSource ReloadSource; public float ThighLen, PelvisDrop;      // thigh length, and how far the pelvis part's underside is below the hip joint, both in world units at the hero's scale
         }
         readonly RigBatcher _batcher = new RigBatcher();
@@ -205,7 +205,7 @@ namespace HeroWorldDemo
             a.ShoulderRCells = rig.Joints[sh].Offset / Voxel.SIZE;
             a.ArmCells = (Math.Abs(rig.Joints[rig.IndexOf("elbowR")].Offset.Y) + Math.Abs(rig.Joints[rig.IndexOf("handR")].Offset.Y)) / Voxel.SIZE;
             a.LegL = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL"); a.LegR = new TwoBoneIk(rig, "hipR", "kneeR", "ankleR");
-            a.WalkContacts = ClipContacts.Analyse(rig, walk, Scale); a.FootSolver = new FootLockSolver(rig);
+            a.WalkContacts = ClipContacts.Analyse(rig, walk, Scale); a.WalkClip = walk; a.FootSolver = new FootStepSolver(rig);
             a.Wet = new float[rig.Parts.Count];
             a.ThighLen = Math.Abs(rig.Joints[rig.IndexOf("kneeL")].Offset.Y) * Scale;
             a.PelvisDrop = (rig.Parts[rig.Joints[rig.IndexOf("hips")].Part].Pivot.Y + 0.5f) * Voxel.SIZE * Scale;
@@ -622,7 +622,7 @@ namespace HeroWorldDemo
             if (_walkDir != Vector2.Zero) move = _walkDir;
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
-            if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot lock on" : "foot lock off"); }
+            if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot placement on (stepping)" : "foot placement off"); }
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitPhase == SitPhase.Seated) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.Back) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (_held != null && _held.Gun && (Pressed(Keys.R) || (_reloadAt >= 0 && _frame == _reloadAt)))
@@ -744,7 +744,7 @@ namespace HeroWorldDemo
             _aimTarget = aimAt;
             bool aiming = aimAt.HasValue;
 
-            _moving = false;
+            _moving = false; var posBefore = _pos;
             if (!_sitting && move != Vector2.Zero)
             {
                 move.Normalize();
@@ -765,6 +765,7 @@ namespace HeroWorldDemo
                     else _moving = false;
                 }
             }
+            _rootVel = dt > 0f ? new Vector3((_pos.X - posBefore.X) / dt, 0f, (_pos.Z - posBefore.Z) / dt) : Vector3.Zero;
             if (aimAt.HasValue && !_sitting)
             {
                 var to = aimAt.Value - _pos;
@@ -1469,7 +1470,7 @@ namespace HeroWorldDemo
             {
                 // Plant and lock: while walking the contacts come from the walk clip's own data at the walk layer's time; standing still, both feet are planted.
                 var contacts = _moving ? (IContactSource)Me.WalkContacts : _standing;
-                Me.FootSolver.Apply(_pose, new FootFrame(root, _probe, Scale, _dt, _walk.Time, _walk.TimeScale, contacts), _scratch);
+                Me.FootSolver.Apply(_pose, new FootFrame(root, _probe, Scale, _dt, _walk.Time, _walk.TimeScale, contacts, Me.WalkClip, _rootVel), _scratch);
             }
             else { if (_footLock) Me.FootSolver.Reset(); PlantFeet(root); }
             if (_picking && _pickItem != null && _reachW > 0.001f)
