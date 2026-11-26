@@ -8,7 +8,7 @@
   ],
   // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them.
   // Weapons set requiresContact: they grant their capabilities only while the character is holding them (picking up and dropping are baseline abilities).
-  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated" ],
+  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet" ],
 
   "packages": [
     {

@@ -5,6 +5,11 @@ using BTTYDemoHost;
 using BTTYEngine;
 using System.Linq;
 using BTTYEngine.Animation;
+using BTTYEngine.Chemistry;
+using BTTYEngine.Defs;
+using BTTYEngine.Diagnostics;
+using BTTYEngine.Fluids;
+using BTTYEngine.Sim;
 using BTTYEngine.Osmosis;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -32,7 +37,10 @@ namespace HeroWorldDemo
         const float Scale = 0.22f;            // rig units to world
         const float Speed = 2.4f;             // world units per second
         const float MaxStep = Voxel.SIZE * 1.05f;   // the tallest ledge the hero walks up: one voxel
-        const int PlateauX = 30, PlateauZ0 = 22, PlateauZ1 = 42, PlateauTop = 3;   // voxel indices
+        const int GroundTop = 3;                   // the ground is four voxels thick so a stream can be carved into it
+        const int PlateauX = 30, PlateauZ0 = 22, PlateauZ1 = 42, PlateauTop = GroundTop + 3;   // voxel indices
+        const int StreamX = 8, StreamHalfWidth = 4;   // the stream runs north to south (along z) through the west side
+        const float CrateRadius = 0.4f;
         const int ChairX = 38, ChairZ = 32;                                         // seat centre voxel; the chair faces west (-X)
 
         sealed class Item
@@ -47,6 +55,19 @@ namespace HeroWorldDemo
         Item _held; Matrix _heldWorld; double _time; int _spine; Vector3 _shoulderRCells; float _armCells;
         const float PickupReach = 1.3f;
 
+        sealed class Crate { public ChemistryBody Body; public Vector3 Vel; }
+        DefinitionDb _defs; FluidSim _fluid; FluidMesh _mesh; ChemistrySim _chem;
+        readonly List<Crate> _crates = new List<Crate>();
+        Vector3[] _crateSamples; int _frame;
+        VertexPositionNormalColor[] _bodyVerts = new VertexPositionNormalColor[32 * 24];
+        short[] _bodyIdx = new short[32 * 36];
+        float _waterDepth;                                           // water at the hero's feet, world units
+        // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
+        // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
+        float[] _wet; float _dt = 1f / 60f, _dripCarry; readonly SimRng _rng = SimRng.ForStream(5, "drips");
+        const float DryTime = 30f;                                   // seconds for a soaked part to dry completely
+        float AverageWet() { float t = 0; foreach (var w in _wet) t += w; return t / _wet.Length; }
+
         Skeleton _rig; Animator _anim; AnimLayer _idle, _walk, _sit;
         TwoBoneIk _legL, _legR;
         Matrix[] _joints, _parts, _scratch; Pose _pose;
@@ -58,7 +79,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        bool _startSeated, _auto, _autoFire; string _startHold;
+        float[] _camArgs; bool _camFixed, _wade, _waterReport; bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -68,13 +89,52 @@ namespace HeroWorldDemo
         protected override bool HandleArg(string arg, Func<string> next)
         {
             if (arg == "--sit") { _startSeated = true; return true; }              // start in the chair (for screenshots)
+            if (arg == "--water-report") { _waterReport = true; return true; }     // print water levels along the stream after the warm-up
+            if (arg == "--wade") { _wade = true; return true; }                    // start on the east bank and walk west through the stream (for screenshots)
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
+            if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z
             if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
             if (arg == "--auto") { _auto = true; return true; }                    // walk east towards the stairs and up them (for screenshots)
             return false;
         }
 
         // ---------------------------------------------------------------- scene
+
+        void LoadDefinitions()
+        {
+            string defs = Path.Combine(AppContext.BaseDirectory, "Defs");
+            var loaded = DefinitionDb.LoadFromFiles(Directory.GetFiles(defs, "*.json").OrderBy(f => f, StringComparer.Ordinal).ToArray());
+            var diags = new List<Diagnostic>(loaded.Diagnostics);
+            if (loaded.Value != null) diags.AddRange(ChemistryRules.Validate(loaded.Value));
+            if (loaded.Value == null || diags.Any(d => d.Severity == Severity.Error))
+                throw new InvalidDataException("Definitions are invalid:\n" + string.Join("\n", diags));
+            _defs = loaded.Value;
+        }
+
+        // Bed height (voxel index of the topmost solid voxel) of the stream at a column: a V-shaped channel, one voxel higher in the north half so the
+        // water steps down halfway along and keeps flowing.
+        static int StreamBed(int x, int z)
+        {
+            int d = Math.Abs(x - StreamX);
+            if (d > StreamHalfWidth) return GroundTop;
+            int bed = Math.Min(GroundTop, Math.Max(0, d - 1));
+            return z < 24 ? Math.Min(GroundTop, bed + 1) : bed;
+        }
+
+        void StartStream()
+        {
+            _fluid.ClearSources(); _fluid.ClearDrains();
+            _fluid.AddSource(StreamX, StreamBed(StreamX, 2) + 1, 2, 330);
+            _fluid.AddDrain(StreamX, StreamBed(StreamX, 46) + 1, 46);
+            _defs.TryMaterial("wood", out var wood);
+            foreach (var (vx, vz) in new[] { (7, 8), (9, 14), (8, 20) })
+            {
+                var pos = new Vector3(vx * Voxel.SIZE, (StreamBed(vx, vz) + 2) * Voxel.SIZE, vz * Voxel.SIZE);
+                var body = new ChemistryBody(pos, CrateRadius, wood.Id);
+                _chem.AddBody(body);
+                _crates.Add(new Crate { Body = body });
+            }
+        }
 
         protected override void InitializeDemo()
         {
@@ -105,12 +165,30 @@ namespace HeroWorldDemo
             _shoulderRCells = _rig.Joints[sh].Offset / Voxel.SIZE;
             _armCells = (Math.Abs(_rig.Joints[_rig.IndexOf("elbowR")].Offset.Y) + Math.Abs(_rig.Joints[_rig.IndexOf("handR")].Offset.Y)) / Voxel.SIZE;
             _legL = new TwoBoneIk(_rig, "hipL", "kneeL", "ankleL"); _legR = new TwoBoneIk(_rig, "hipR", "kneeR", "ankleR");
+            _wet = new float[_rig.Parts.Count];
             _joints = new Matrix[_rig.JointCount]; _parts = new Matrix[_rig.Parts.Count]; _scratch = new Matrix[_rig.JointCount]; _pose = _rig.NewPose();
             _rig.EvaluateJoints(_rig.NewPose(), Matrix.Identity, _scratch);
             _ankleRest = _scratch[_rig.IndexOf("ankleL")].Translation.Y;
 
             World.AmbientColor = new Color(170, 170, 190); World.SunColor = new Color(220, 210, 185);
             BuildScene();
+            LoadDefinitions();
+            _fluid = new FluidSim(World, Telemetry);
+            if (_defs.TryFluid("water", out var water)) _fluid.ApplyProfile(water);
+            _mesh = new FluidMesh { ShallowColor = new Color(70, 170, 255, 190), DeepColor = new Color(10, 90, 230, 230) };
+            _chem = new ChemistrySim(World, _defs, Telemetry) { Fluid = _fluid };
+            _crateSamples = FluidCoupler.BoxSamples(new Vector3(CrateRadius), 5);
+            Clock.Add(_fluid);          // water first, then chemistry reads it
+            Clock.Add(_chem);
+            StartStream();
+            for (int i = 0; i < 1200; i++) Clock.Advance(1.0 / 60.0);        // 20 s: let the stream fill and flow before the player arrives
+            if (_waterReport)
+                for (int z = 0; z < 48; z += 2)
+                {
+                    var sb = new System.Text.StringBuilder($"z{z,2} bed {StreamBed(StreamX, z)}:");
+                    for (int dx = -5; dx <= 5; dx++) { int tot = 0; for (int y = 0; y < 10; y++) tot += _fluid.Level(StreamX + dx, y, z); sb.Append($" {tot * 100 / FluidSim.MaxLevel,4}"); }
+                    Console.WriteLine(sb);
+                }
 
             AddItem("pistol1", "weapon.pistol.basic", 11f, 18f, 0f, 5f, true, VoxelPart.Box("pistol", 1, 3, 5, new Color(70, 72, 80), new Vector3(0, 2, 0)),
                 ("grip_r", new Vector3(0, 0, 0)), ("support_l", new Vector3(0, -0.5f, 1.5f)));
@@ -121,11 +199,13 @@ namespace HeroWorldDemo
                 new[] { (0, 0, 9, new Color(45, 38, 34)), (0, 0, 8, new Color(70, 52, 38)) }),
                 ("grip_r", new Vector3(0, 0, 0)));
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
-            _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2; _lastGround = _pos.Y;
+            _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2;
+            if (_wade) { _pos = new Vector3(7.2f, HeightAt(7.2f, 15f), 15f); _yaw = -MathF.PI / 2; } _lastGround = _pos.Y;
             if (_startHold != null) { var it = _items.FirstOrDefault(i => i.Id == _startHold); if (it != null) Take(it); }
             if (_startSeated) Sit();
             Camera.ZoomInKey = Keys.Z; Camera.ZoomOutKey = Keys.X;       // W and S walk here
             Camera.Target = _pos + new Vector3(0, 1.2f, 0); Camera.Distance = 15f; Camera.Yaw = -2.2f; Camera.Pitch = 0.6f;
+            if (_camArgs != null) { Camera.Yaw = _camArgs[0]; Camera.Pitch = _camArgs[1]; Camera.Distance = _camArgs[2]; Camera.Target = new Vector3(_camArgs[3], 1f, _camArgs[4]); _camFixed = true; }
         }
 
         void AddItem(string id, string package, float x, float z, float pitch, float muzzle, bool gun, VoxelPart part, params (string, Vector3)[] sockets)
@@ -143,15 +223,17 @@ namespace HeroWorldDemo
             for (int x = 0; x < 48; x++) for (int z = 0; z < 48; z++)
             {
                 int j = rng.Next(-8, 9);
-                Put(x, 0, z, new Color(88 + j, 140 + j, 70 + j), new Color(120, 90, 60));
+                int bedTop = StreamBed(x, z);
+                for (int y = 0; y <= bedTop; y++)
+                    Put(x, y, z, y == bedTop ? (bedTop < GroundTop ? new Color(150 + j, 130 + j, 95 + j) : new Color(88 + j, 140 + j, 70 + j)) : new Color(120, 90, 60), new Color(120, 90, 60));
             }
             // A plateau reached by stairs on its west side: two steps of two voxels' depth, then the top.
             for (int x = PlateauX; x < 46; x++) for (int z = PlateauZ0; z < PlateauZ1; z++)
-                for (int y = 1; y <= PlateauTop; y++)
+                for (int y = GroundTop + 1; y <= PlateauTop; y++)
                     Put(x, y, z, y == PlateauTop ? new Color(165, 160, 150) : new Color(120, 112, 100));
             for (int s = 1; s <= 2; s++)
                 for (int x = PlateauX - 2 * (3 - s); x < PlateauX - 2 * (3 - s) + 2; x++) for (int z = 28; z < 36; z++)
-                    for (int y = 1; y <= s; y++) Put(x, y, z, y == s ? new Color(175, 170, 158) : new Color(125, 118, 105));
+                    for (int y = GroundTop + 1; y <= GroundTop + s; y++) Put(x, y, z, y == GroundTop + s ? new Color(175, 170, 158) : new Color(125, 118, 105));
             // A chair: a seat one voxel high and two deep (shorter than the thighs, so the knees clear the front edge), a three-voxel back, facing west.
             var wood = new Color(130, 85, 50); var cushion = new Color(170, 50, 50);
             int top = PlateauTop;
@@ -213,6 +295,7 @@ namespace HeroWorldDemo
             if (k.IsKeyDown(Keys.D)) move += right; if (k.IsKeyDown(Keys.A)) move -= right;
 
             if (_auto) move = new Vector2(1f, 0f);
+            if (_wade) move = new Vector2(-1f, 0f);
             if (Pressed(Keys.F))
             {
                 var near = _items.OrderBy(Dist).First();
@@ -238,12 +321,25 @@ namespace HeroWorldDemo
                 if (MathF.Abs(diff) < 1.2f)
                 {
                     _moving = true;
-                    var step = move * Speed * dt;
+                    float surface = WaterSurfaceAt(_pos.X, _pos.Z);
+                    _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - _lastGround);
+                    var step = move * Speed * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * dt;      // wading is slower the deeper it gets
                     // Try the full move, then each axis alone so the hero slides along walls.
                     if (Walkable(_pos.X + step.X, _pos.Z + step.Y, _lastGround)) { _pos.X += step.X; _pos.Z += step.Y; }
                     else if (Walkable(_pos.X + step.X, _pos.Z, _lastGround)) _pos.X += step.X;
                     else if (Walkable(_pos.X, _pos.Z + step.Y, _lastGround)) _pos.Z += step.Y;
                     else _moving = false;
+                }
+            }
+            {
+                float surface = WaterSurfaceAt(_pos.X, _pos.Z);
+                _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - HeightAt(_pos.X, _pos.Z));
+                if (_waterDepth > 0.4f && !_sitting)
+                {
+                    // The current carries the hero a little once the water is deeper than the knee.
+                    var cur = _fluid.CurrentAt((int)MathF.Round(_pos.X / Voxel.SIZE), (int)MathF.Round(_pos.Y / Voxel.SIZE) + 1, (int)MathF.Round(_pos.Z / Voxel.SIZE));
+                    var drift = new Vector2(cur.X, cur.Z) * 0.35f * dt;
+                    if (Walkable(_pos.X + drift.X, _pos.Z + drift.Y, _lastGround)) { _pos.X += drift.X; _pos.Z += drift.Y; }
                 }
             }
             if (!_sitting)
@@ -252,7 +348,7 @@ namespace HeroWorldDemo
                 _lastGround = ground;
                 _pos.Y += (ground - _pos.Y) * Math.Min(1f, 14f * dt);       // the body eases up or down steps
             }
-            _time += dt;
+            _time += dt; _dt = dt;
             if ((k.IsKeyDown(Keys.Space) || _autoFire) && _held != null && _held.Gun && _cooldowns.TryUse("weapon.fire", _time)) Fire();
             _prev = k;
             if (_messageTicks > 0) _messageTicks--;
@@ -262,7 +358,54 @@ namespace HeroWorldDemo
 
             _idle.Enabled = !_moving && !_sitting; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting;
             _anim.Update(dt);
-            Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
+            if (!_camFixed) Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
+            UpdateCrates(dt);
+            if (++_frame % 2 == 0) _mesh.Update(_fluid);
+        }
+
+        // Surface of the water in the column under a world position, or -1 when there is none.
+        float WaterSurfaceAt(float wx, float wz)
+        {
+            int ix = (int)MathF.Round(wx / Voxel.SIZE), iz = (int)MathF.Round(wz / Voxel.SIZE);
+            for (int y = 31; y >= 0; y--)
+            {
+                int level = _fluid.Level(ix, y, iz);
+                if (level > 0) return (y - 0.5f) * Voxel.SIZE + level / (float)FluidSim.MaxLevel * Voxel.SIZE;
+                if (World.GetVoxel(ix, y, iz).Active) break;
+            }
+            return -1f;
+        }
+
+        // Crates: gravity, buoyancy and drag from the water (a toy integrator, not BEPU), carried by the current and resting on the terrain.
+        void UpdateCrates(float dt)
+        {
+            foreach (var c in _crates)
+            {
+                var b = c.Body;
+                if (b.Burnt) continue;
+                float volume = 8f * CrateRadius * CrateRadius * CrateRadius, mass = 600f * volume;
+                var f = FluidCoupler.Evaluate(_fluid, b.Position, c.Vel, Vector3.Zero, _crateSamples, volume, mass);
+                c.Vel += (new Vector3(0f, -FluidCoupler.Gravity, 0f) + (f.Buoyancy + f.Drag) / mass) * dt;
+                var pos = b.Position + c.Vel * dt;
+                bool ground = false;
+                for (int pass = 0; pass < 2; pass++)
+                    for (int axis = 0; axis < 6; axis++)
+                    {
+                        int sign = (axis & 1) == 0 ? 1 : -1, a = axis >> 1;
+                        float[] cc = { pos.X, pos.Y, pos.Z }; cc[a] += sign * CrateRadius;
+                        int vx = (int)MathF.Round(cc[0] / Voxel.SIZE), vy = (int)MathF.Round(cc[1] / Voxel.SIZE), vz = (int)MathF.Round(cc[2] / Voxel.SIZE);
+                        if (vx < 0 || vy < 0 || vz < 0 || vx >= World.X_SIZE || vy >= World.Y_SIZE || vz >= World.Z_SIZE || !World.GetVoxel(vx, vy, vz).Active) continue;
+                        int[] v = { vx, vy, vz };
+                        float face = v[a] * Voxel.SIZE - sign * Voxel.HALF_SIZE, pen = (cc[a] - face) * sign;
+                        if (pen <= 0f) continue;
+                        float[] pp = { pos.X, pos.Y, pos.Z }, vv = { c.Vel.X, c.Vel.Y, c.Vel.Z };
+                        pp[a] -= sign * pen; if (vv[a] * sign > 0f) vv[a] = 0f;
+                        if (a == 1 && sign < 0) ground = true;
+                        pos = new Vector3(pp[0], pp[1], pp[2]); c.Vel = new Vector3(vv[0], vv[1], vv[2]);
+                    }
+                if (ground) { float kf = MathF.Exp(-2.5f * dt); c.Vel = new Vector3(c.Vel.X * kf, c.Vel.Y, c.Vel.Z * kf); }
+                b.Position = pos;
+            }
         }
 
         void Say(string text) { _message = text; _messageTicks = 90; }
@@ -349,21 +492,71 @@ namespace HeroWorldDemo
                 return Vector3.Transform(cells * Voxel.SIZE, _heldWorld);
             }, _scratch);
             _rig.Evaluate(_pose, root, _joints, _parts);
-            _batcher.Begin(); _batcher.Add(_rig, _parts);
-            VoxelFx.SetTint(Vector3.One);
-            VoxelFx.Apply(Matrix.Identity, Camera.ViewMatrix, Camera.ProjectionMatrix);
-            for (int b = 0; b < _batcher.BatchCount; b++)
+            UpdateWetness();
+            _flags.Remove("wet"); if (AverageWet() > 0.3f) _flags.Add("wet");
+            // One draw per part so each can carry its own wetness tint (darker and bluer as it soaks).
+            for (int p = 0; p < _rig.Parts.Count; p++)
             {
-                var batch = _batcher.Batches[b];
-                if (batch.VertexCount == 0) continue;
-                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, batch.Vertices, 0, batch.VertexCount, batch.Indices, 0, batch.QuadCount * 2);
+                float w = _wet[p];
+                VoxelFx.SetTint(Vector3.Lerp(Vector3.One, new Vector3(0.50f, 0.58f, 0.78f), w));
+                VoxelFx.Apply(_parts[p], Camera.ViewMatrix, Camera.ProjectionMatrix);
+                var part = _rig.Parts[p];
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, part.Vertices, 0, part.VertexCount, part.Indices, 0, part.Indices.Length / 3);
             }
+            VoxelFx.SetTint(Vector3.One);
             foreach (var it in _items)
             {
                 Matrix world = it == _held ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * _heldWorld
                     : Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationY(0.6f) * Matrix.CreateTranslation(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + 0.07f, it.Source.Z);
                 VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
                 GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, it.Part.Vertices, 0, it.Part.VertexCount, it.Part.Indices, 0, it.Part.Indices.Length / 3);
+            }
+            int n = 0;
+            foreach (var c in _crates) if (!c.Body.Burnt && n < 30) ParticleCube.Create(ref _bodyVerts, ref _bodyIdx, c.Body.Position, n++, CrateRadius, new Color(150, 98, 48));
+            if (n > 0)
+            {
+                VoxelFx.SetTint(Vector3.One);
+                VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _bodyVerts, 0, n * 24, _bodyIdx, 0, n * 12);
+            }
+            if (_mesh.BatchCount > 0)
+            {
+                var old = GraphicsDevice.BlendState;
+                GraphicsDevice.BlendState = BlendState.NonPremultiplied;
+                VoxelFx.SetTint(Vector3.One);
+                VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                for (int i = 0; i < _mesh.BatchCount; i++)
+                {
+                    var bt = _mesh.Batches[i];
+                    if (bt.VertexCount > 0) GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, bt.Vertices, 0, bt.VertexCount, bt.Indices, 0, bt.QuadCount * 2);
+                }
+                GraphicsDevice.BlendState = old;
+            }
+        }
+
+        // Raises the wetness of every part with a sample point under the water, dries the rest, and lets wet parts drip.
+        void UpdateWetness()
+        {
+            float dt = _dt;
+            for (int p = 0; p < _rig.Parts.Count; p++)
+            {
+                var part = _rig.Parts[p];
+                var size = new Vector3(part.SizeX, part.SizeY, part.SizeZ) * Voxel.SIZE;
+                int under = 0;
+                for (int k = 0; k < 3; k++)
+                {
+                    var pt = Vector3.Transform(new Vector3(size.X * 0.5f, size.Y * (0.15f + 0.35f * k), size.Z * 0.5f), _parts[p]);
+                    float surface = WaterSurfaceAt(pt.X, pt.Z);
+                    if (surface > 0f && pt.Y < surface) under++;
+                }
+                if (under > 0) _wet[p] = Math.Min(1f, _wet[p] + (0.35f + 0.65f * under / 3f) * 2.5f * dt);
+                else _wet[p] = Math.Max(0f, _wet[p] - dt / DryTime);
+                // Drips: the wetter the part, the more often a drop falls from its lower end.
+                if (_wet[p] > 0.25f && under == 0 && _rng.NextFloat() < _wet[p] * 3f * dt)
+                {
+                    var at = Vector3.Transform(new Vector3(size.X * 0.5f, 0.05f, size.Z * 0.5f), _parts[p]);
+                    Particles.Spawn(at, new Vector3(0f, -0.2f, 0f), 0.07f, new Color(120, 175, 255), 700, true);
+                }
             }
         }
 
@@ -380,6 +573,7 @@ namespace HeroWorldDemo
             yield return "HERO WORLD (phase 2: items and Osmosis)";
             yield return _sitting ? "sitting (F or move to stand)" : Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? "walking" : "standing";
             yield return _held != null ? $"holding {_held.Id}" : "hands free";
+            yield return $"water {_waterDepth:0.00}  wetness {AverageWet():0.00}{(_flags.Contains("wet") ? " (wet)" : "")}";
             if (_messageTicks > 0) yield return _message;
             yield return "granted:";
             var res = _osmosis.Resolved.Grants;

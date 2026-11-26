@@ -16,6 +16,7 @@
       <Link>Content\Demos.mgcb</Link>
       <Platform>DesktopGL</Platform>
     </MonoGameContentReference>
+    <None Include="..\Defs\*.json" Link="Defs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Defs\rigs\*.json" Link="Defs\rigs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Defs\clips\*.json" Link="Defs\clips\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Defs\osmosis\*.json" Link="Defs\osmosis\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
