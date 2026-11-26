@@ -15,7 +15,7 @@ namespace BTTYEngine.Animation
     {
         sealed class FootState
         {
-            public bool Planted, HasLock, HasLanding, HadLanding; public float Raise, HeelPitch, SwingPitch, LandPitch, Since; public float HipToAnkle; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
+            public bool Planted, HasLock, HasLanding, HadLanding, TooBig; public float Raise, HeelPitch, SwingPitch, LandPitch, Since; public float HipToAnkle; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
         }
 
         readonly Skeleton _rig;
@@ -153,6 +153,9 @@ namespace BTTYEngine.Animation
                     float lx = hipsPos0.X + vel.X * until + pW.X, lz = hipsPos0.Z + vel.Z * until + pW.Z;
                     float surf = Surface(lx, lz);
                     st.Landing = new Vector3(lx, surf + restW, lz); st.LandSurface = surf; st.Vert1 = -pW.Y; st.HasLanding = true;
+                    // A step the leg cannot make is reached for without the toe-down pitch and heel play (a leg folded to the limit with the foot also being turned a long way
+                    // twists); the foot goes where it can, and the flag tells the game.
+                    st.TooBig = _foot[1 - f].HasLock && _foot[1 - f].Planted && MathF.Abs(_foot[1 - f].LockSurface - surf) > MaxStep(scale) * 1.1f;
                     st.Beta = Smooth(1f - until / LeadSeconds);
                     // The tallest the hips may be when this foot lands, for its leg to reach: a ceiling that tightens as the touchdown nears, so the body is already coming
                     // down (or has already come up) when the foot arrives, instead of being snapped there.
@@ -175,12 +178,13 @@ namespace BTTYEngine.Animation
             {
                 var st = _foot[f]; var other = _foot[1 - f];
                 float k = st.Planted && st.HasLock && !float.IsInfinity(other.Until) ? Smooth(1f - other.Until / HeelOffSeconds) : 0f;
-                st.Raise = HeelOffRise * k; st.HeelPitch = HeelOffPitch * k;
-                if (st.Planted && st.LandPitch > 3f)
+                bool simple = other.TooBig || st.TooBig;
+                st.Raise = simple ? 0f : HeelOffRise * k; st.HeelPitch = simple ? 0f : HeelOffPitch * k;
+                if (st.Planted && st.LandPitch > 3f && !simple)
                 {
                     // Landed toes first: the toes carry the weight while the heel rolls down, so the ankle starts higher and settles to its rest height.
                     float cur = st.LandPitch * (1f - Smooth(st.Since / HeelRollSeconds)), rad = MathHelper.ToRadians(cur);
-                    st.HeelPitch += cur; st.Raise += restW * (MathF.Cos(rad) - 1f) + toeW * MathF.Sin(rad);
+                    st.HeelPitch = Math.Min(st.HeelPitch + cur, 50f); st.Raise += restW * (MathF.Cos(rad) - 1f) + toeW * MathF.Sin(rad);
                 }
                 if (st.Planted && st.HasLock) target[f] = new Vector3(target[f].X, st.Lock.Y + st.Raise, target[f].Z);
             }
@@ -262,7 +266,7 @@ namespace BTTYEngine.Animation
                 {
                     // Stepping down: point the toes at the step below as the foot comes to it.
                     float drop = _foot[1 - f].HasLock ? _foot[1 - f].LockSurface - st.LandSurface : 0f;
-                    if (drop > 0.02f) { pitch = Math.Min(drop / 0.5f * DescentPitchDegrees, 45f) * Smooth(1f - st.Until / 0.25f); weight = 1f; }
+                    if (drop > 0.02f && !st.TooBig) { pitch = Math.Min(drop / 0.5f * DescentPitchDegrees, 45f) * Smooth(1f - st.Until / 0.25f); weight = 1f; }
                 }
                 SetFootPitch(pose, root, scratch, f, rootRot, MathHelper.ToRadians(pitch), weight);
             }
@@ -295,7 +299,7 @@ namespace BTTYEngine.Animation
                     var pole = scratch[_hip[f]].Translation + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
                     _leg[f].Solve(pose, root, j.Translation + new Vector3(0f, need + 0.002f, 0f), pole, 1f, scratch);
                     float pitch = st.Planted ? st.HeelPitch : 0f;
-                    if (!st.Planted && st.HasLanding) { float drop = _foot[1 - f].HasLock ? _foot[1 - f].LockSurface - st.LandSurface : 0f; if (drop > 0.02f) pitch = Math.Min(drop / 0.5f * DescentPitchDegrees, 45f) * Smooth(1f - st.Until / 0.25f); }
+                    if (!st.Planted && st.HasLanding) { float drop = _foot[1 - f].HasLock ? _foot[1 - f].LockSurface - st.LandSurface : 0f; if (drop > 0.02f && !st.TooBig) pitch = Math.Min(drop / 0.5f * DescentPitchDegrees, 45f) * Smooth(1f - st.Until / 0.25f); }
                     SetFootPitch(pose, root, scratch, f, rootRot, MathHelper.ToRadians(pitch), Math.Max(st.W, SwingFlatten));
                 }
             }
