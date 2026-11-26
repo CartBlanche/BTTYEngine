@@ -39,22 +39,35 @@ namespace HeroWorldDemo
         const float MaxStep = Voxel.SIZE * 1.05f;   // the tallest ledge the hero walks up: one voxel
         const int GroundTop = 3;                   // the ground is four voxels thick so a stream can be carved into it
         const int PlateauX = 30, PlateauZ0 = 22, PlateauZ1 = 42, PlateauTop = GroundTop + 3;   // voxel indices
+        const int CampX = 20, CampZ = 24;                       // the campfire (voxel indices), on the grass between the start and the stairs
         const int StreamX = 8, StreamHalfWidth = 4;   // the stream runs north to south (along z) through the west side
         const float CrateRadius = 0.4f;
         const int ChairX = 38, ChairZ = 32;                                         // seat centre voxel; the chair faces west (-X)
 
         sealed class Item
         {
-            public string Id; public VoxelPart Part; public SourceInstance Source; public float Pitch; public float Muzzle; public bool Gun;
+            public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public float Pitch; public float Muzzle; public bool Gun;
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
         OsmosisRuntime _osmosis; OsmosisDb _db; OsmosisAnimationBridge _bridge; CapabilityCooldowns _cooldowns;
         readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree", "standing" };
         readonly List<Item> _items = new List<Item>();
-        Item _held; Matrix _heldWorld; double _time; int _spine; Vector3 _shoulderRCells; float _armCells;
+        Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time; int _spine; Vector3 _shoulderRCells; float _armCells;
         const float PickupReach = 1.3f;
 
+        sealed class FireVisualSystem : ISimSystem
+        {
+            readonly HeroWorldDemoGame _g;
+            public FireVisualSystem(HeroWorldDemoGame g) { _g = g; }
+            public string Name => "fire-visual"; public int Divisor => 1;
+            public void Step(in SimStep step) => _g._fire.Update(step.Dt * 1000.0, _g.Particles);
+        }
+
+        FireManager _fire; FireVisualAdapter _adapter; VoxelTint _tint;
+        FireEmitter _campEmitter, _torchEmitter;
+        static Vector3 CampPos => new Vector3(CampX * Voxel.SIZE, (GroundTop + 1) * Voxel.SIZE + Voxel.HALF_SIZE, CampZ * Voxel.SIZE);
+        bool _torchLit; float _torchFuel; double _nextIgnite; const float TorchBurnSeconds = 90f;
         sealed class Crate { public ChemistryBody Body; public Vector3 Vel; }
         DefinitionDb _defs; FluidSim _fluid; FluidMesh _mesh; ChemistrySim _chem;
         readonly List<Crate> _crates = new List<Crate>();
@@ -79,7 +92,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float[] _camArgs; bool _camFixed, _wade, _waterReport; bool _startSeated, _auto, _autoFire; string _startHold;
+        float[] _camArgs; int _dropAt = -1, _resetAt = -1, _warmup = 1200; bool _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -90,6 +103,13 @@ namespace HeroWorldDemo
         {
             if (arg == "--sit") { _startSeated = true; return true; }              // start in the chair (for screenshots)
             if (arg == "--water-report") { _waterReport = true; return true; }     // print water levels along the stream after the warm-up
+            if (arg == "--at") { var c = next().Split(','); _atX = float.Parse(c[0], System.Globalization.CultureInfo.InvariantCulture); _atZ = float.Parse(c[1], System.Globalization.CultureInfo.InvariantCulture); return true; }   // start position x,z (world units)
+            if (arg == "--walk") { var c = next().Split(','); _walkDir = new Vector2(float.Parse(c[0], System.Globalization.CultureInfo.InvariantCulture), float.Parse(c[1], System.Globalization.CultureInfo.InvariantCulture)); return true; }   // keep walking in this world direction (for screenshots)
+            if (arg == "--drop-at") { _dropAt = int.Parse(next()); return true; }   // drop the held item at this frame (for screenshots)
+            if (arg == "--reset-at") { _resetAt = int.Parse(next()); return true; }   // reset the world at this frame (for screenshots)
+            if (arg == "--warmup") { _warmup = int.Parse(next()); return true; }     // warm-up ticks (default 1200)
+            if (arg == "--lit") { _startLit = true; return true; }                // start with the torch lit
+            if (arg == "--wet") { _startWet = true; return true; }                // start soaked (to watch the drying)
             if (arg == "--wade") { _wade = true; return true; }                    // start on the east bank and walk west through the stream (for screenshots)
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
             if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z[,y]
@@ -124,8 +144,9 @@ namespace HeroWorldDemo
         void StartStream()
         {
             _fluid.ClearSources(); _fluid.ClearDrains();
-            _fluid.AddSource(StreamX, StreamBed(StreamX, 2) + 1, 2, 330);
-            _fluid.AddDrain(StreamX, StreamBed(StreamX, 46) + 1, 46);
+            _fluid.AddSource(StreamX, StreamBed(StreamX, 2) + 1, 2, 200);
+            for (int dx = -StreamHalfWidth + 1; dx <= StreamHalfWidth - 1; dx++)                 // drains across the whole channel at the south end, so it never floods
+                for (int z = 45; z <= 47; z++) _fluid.AddDrain(StreamX + dx, StreamBed(StreamX + dx, z) + 1, z);
             _defs.TryMaterial("wood", out var wood);
             foreach (var (vx, vz) in new[] { (7, 8), (9, 14), (8, 20) })
             {
@@ -174,8 +195,8 @@ namespace HeroWorldDemo
             _ankleRest = _scratch[_rig.IndexOf("ankleL")].Translation.Y;
 
             World.AmbientColor = new Color(170, 170, 190); World.SunColor = new Color(220, 210, 185);
-            BuildScene();
             LoadDefinitions();
+            BuildScene();
             _fluid = new FluidSim(World, Telemetry);
             if (_defs.TryFluid("water", out var water)) _fluid.ApplyProfile(water);
             _mesh = new FluidMesh { ShallowColor = new Color(70, 170, 255, 190), DeepColor = new Color(10, 90, 230, 230) };
@@ -183,13 +204,23 @@ namespace HeroWorldDemo
             _crateSamples = FluidCoupler.BoxSamples(new Vector3(CrateRadius), 5);
             Clock.Add(_fluid);          // water first, then chemistry reads it
             Clock.Add(_chem);
+            _fire = new FireManager(Seed, setAsInstance: false); _adapter = new FireVisualAdapter(); _tint = new VoxelTint();
+            _chem.BurningChanged += (x, y, z, on) => _tint.Burning(World, x, y, z, on);
+            _chem.CoatingChanged += (x, y, z, wet, soaked) => _tint.Coating(World, x, y, z, wet, soaked);
+            _chem.Steam += OnSteam;
+            Clock.Add(new FireVisualSystem(this));
+            _campEmitter = _fire.AddEmitter(3, 5, 3, CampPos);
+            _campEmitter.CellWidth = _campEmitter.CellHeight = _campEmitter.LayerSpacing = 0.17f;
+            _campEmitter.ParticleScale = 0.19f; _campEmitter.ParticleSpawnRate = 55f; _campEmitter.MaxParticlesPerFrame = 5;
+            _campEmitter.LightRadius = 11f; _campEmitter.LightRadiusOverdrive = 6f; _campEmitter.LightIntensity = 0.7f; _campEmitter.LightIntensityOverdrive = 0.5f;
+            _campEmitter.SourceStrength = 1f;
             StartStream();
-            for (int i = 0; i < 1200; i++) Clock.Advance(1.0 / 60.0);        // 20 s: let the stream fill and flow before the player arrives
+            for (int i = 0; i < _warmup; i++) Clock.Advance(1.0 / 60.0);        // 20 s: let the stream fill and flow before the player arrives
             if (_waterReport)
                 for (int z = 0; z < 48; z += 2)
                 {
                     var sb = new System.Text.StringBuilder($"z{z,2} bed {StreamBed(StreamX, z)}:");
-                    for (int dx = -5; dx <= 5; dx++) { int tot = 0; for (int y = 0; y < 10; y++) tot += _fluid.Level(StreamX + dx, y, z); sb.Append($" {tot * 100 / FluidSim.MaxLevel,4}"); }
+                    for (int dx = -5; dx <= 16; dx++) { int tot = 0; for (int y = 0; y < 10; y++) tot += _fluid.Level(StreamX + dx, y, z); sb.Append($" {tot * 100 / FluidSim.MaxLevel,4}"); }
                     Console.WriteLine(sb);
                 }
 
@@ -204,6 +235,9 @@ namespace HeroWorldDemo
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2;
             if (_wade) { _pos = new Vector3(7.2f, HeightAt(7.2f, 15f), 15f); _yaw = -MathF.PI / 2; } _lastGround = _pos.Y;
+            if (!float.IsNaN(_atX)) { _pos = new Vector3(_atX, HeightAt(_atX, _atZ), _atZ); _lastGround = _pos.Y; }
+            if (_startWet) Array.Fill(_wet, 1f);
+            if (_startLit) { _torchLit = true; _torchFuel = TorchBurnSeconds; }
             if (_startHold != null) { var it = _items.FirstOrDefault(i => i.Id == _startHold); if (it != null) Take(it); }
             if (_startSeated) Sit();
             Camera.ZoomInKey = Keys.Z; Camera.ZoomOutKey = Keys.X;       // W and S walk here
@@ -214,11 +248,15 @@ namespace HeroWorldDemo
         void AddItem(string id, string package, float x, float z, float pitch, float muzzle, bool gun, VoxelPart part, params (string, Vector3)[] sockets)
         {
             var src = _osmosis.AddSource(id, package, x, HeightAt(x, z) + 0.1f, z);
-            _items.Add(new Item { Id = id, Part = part, Source = src, Pitch = pitch, Muzzle = muzzle, Gun = gun, Sockets = sockets.ToDictionary(t => t.Item1, t => t.Item2) });
+            _items.Add(new Item { HomeX = x, HomeZ = z, Id = id, Part = part, Source = src, Pitch = pitch, Muzzle = muzzle, Gun = gun, Sockets = sockets.ToDictionary(t => t.Item1, t => t.Item2) });
         }
 
-        void Put(int x, int y, int z, Color top, Color? side = null) =>
-            World.SetVoxel(x, y, z, true, 1, VoxelType.Ground, top, side ?? top * 0.75f);
+        void Put(int x, int y, int z, Color top, Color? side = null, string material = null)
+        {
+            byte id = 0;
+            if (material != null && _defs.TryMaterial(material, out var m)) id = m.Id;
+            World.SetVoxel(x, y, z, true, 1, VoxelType.Ground, top, side ?? top * 0.75f, id);
+        }
 
         void BuildScene()
         {
@@ -228,27 +266,33 @@ namespace HeroWorldDemo
                 int j = rng.Next(-8, 9);
                 int bedTop = StreamBed(x, z);
                 for (int y = 0; y <= bedTop; y++)
-                    Put(x, y, z, y == bedTop ? (bedTop < GroundTop ? new Color(150 + j, 130 + j, 95 + j) : new Color(88 + j, 140 + j, 70 + j)) : new Color(120, 90, 60), new Color(120, 90, 60));
+                    Put(x, y, z, y == bedTop ? (bedTop < GroundTop ? new Color(150 + j, 130 + j, 95 + j) : new Color(88 + j, 140 + j, 70 + j)) : new Color(120, 90, 60), new Color(120, 90, 60),
+                        y == bedTop && bedTop == GroundTop ? "grass" : "dirt");
             }
             // A plateau reached by stairs on its west side: two steps of two voxels' depth, then the top.
             for (int x = PlateauX; x < 46; x++) for (int z = PlateauZ0; z < PlateauZ1; z++)
                 for (int y = GroundTop + 1; y <= PlateauTop; y++)
-                    Put(x, y, z, y == PlateauTop ? new Color(165, 160, 150) : new Color(120, 112, 100));
+                    Put(x, y, z, y == PlateauTop ? new Color(165, 160, 150) : new Color(120, 112, 100), null, "stone");
             for (int s = 1; s <= 2; s++)
                 for (int x = PlateauX - 2 * (3 - s); x < PlateauX - 2 * (3 - s) + 2; x++) for (int z = 28; z < 36; z++)
-                    for (int y = GroundTop + 1; y <= GroundTop + s; y++) Put(x, y, z, y == GroundTop + s ? new Color(175, 170, 158) : new Color(125, 118, 105));
+                    for (int y = GroundTop + 1; y <= GroundTop + s; y++) Put(x, y, z, y == GroundTop + s ? new Color(175, 170, 158) : new Color(125, 118, 105), null, "stone");
+            // A campfire: a 5 x 5 stone pad (so the grass round it does not catch) with crossed logs. The logs are not a flammable material: the fire is
+            // a permanent heat source, not a burning voxel, so it never burns out. A real fuel and burn-out model is a later step.
+            for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) Put(CampX + dx, GroundTop, CampZ + dz, new Color(150, 148, 140), new Color(110, 108, 100), "stone");
+            var log = new Color(96, 62, 34);
+            for (int d = -1; d <= 1; d++) { Put(CampX + d, GroundTop + 1, CampZ, log); Put(CampX, GroundTop + 1, CampZ + d, log); _blocked.Add((CampX + d, CampZ)); _blocked.Add((CampX, CampZ + d)); }
             // A chair: a seat one voxel high and two deep (shorter than the thighs, so the knees clear the front edge), a three-voxel back, facing west.
             var wood = new Color(130, 85, 50); var cushion = new Color(170, 50, 50);
             int top = PlateauTop;
             for (int dx = 0; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
             {
-                Put(ChairX + dx, top + 1, ChairZ + dz, cushion, wood);
+                Put(ChairX + dx, top + 1, ChairZ + dz, cushion, wood, "wood");
                 _blocked.Add((ChairX + dx, ChairZ + dz));
             }
             for (int dz = -1; dz <= 1; dz++)
             {
                 _blocked.Add((ChairX + 2, ChairZ + dz));
-                for (int y = top + 1; y <= top + 4; y++) Put(ChairX + 2, y, ChairZ + dz, wood);
+                for (int y = top + 1; y <= top + 4; y++) Put(ChairX + 2, y, ChairZ + dz, wood, null, "wood");
             }
         }
 
@@ -299,6 +343,8 @@ namespace HeroWorldDemo
 
             if (_auto) move = new Vector2(1f, 0f);
             if (_wade) move = new Vector2(-1f, 0f);
+            if (_walkDir != Vector2.Zero) move = _walkDir;
+            if (Pressed(Keys.R) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (Pressed(Keys.F))
             {
                 var near = _items.OrderBy(Dist).First();
@@ -312,6 +358,7 @@ namespace HeroWorldDemo
                 else Say("nothing to use here");
             }
             else if (_sitting && move != Vector2.Zero) { Stand(); }
+            if (_dropAt >= 0 && _frame == _dropAt && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
             if (Pressed(Keys.G) && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
 
             _moving = false;
@@ -363,8 +410,93 @@ namespace HeroWorldDemo
             _anim.Update(dt);
             if (!_camFixed) Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
             UpdateCrates(dt);
+            UpdateTorch(dt);
+            _adapter.Update(_chem, _fire);
             if (++_frame % 2 == 0) _mesh.Update(_fluid);
         }
+
+        // Rebuilds everything: terrain (burnt grass, a burnt chair), water, crates, items, torch, wetness and the hero.
+        void ResetWorld()
+        {
+            if (_sitting) { _sitting = false; _flags.Remove("seated"); _flags.Add("standing"); }
+            _held = null; _flags.Add("handsFree");
+            for (int x = 0; x < 48; x++) for (int y = 0; y < 32; y++) for (int z = 0; z < 48; z++)
+                if (World.GetVoxel(x, y, z).Active) World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0);
+            _tint.Clear(); _adapter.Clear(_fire); _fire.Reset();
+            if (_torchEmitter != null) { _fire.RemoveEmitter(_torchEmitter); _torchEmitter = null; }
+            _torchLit = false;
+            foreach (var b in new List<ChemistryBody>(_chem.Bodies)) _chem.RemoveBody(b);
+            _chem.Reset(); _fluid.Reset(); _crates.Clear();
+            _blocked.Clear(); BuildScene(); World.UpdateWorldMeshes();
+            StartStream();
+            for (int i = 0; i < 1200; i++) Clock.Advance(1.0 / 60.0);
+            foreach (var it in _items) { it.Source.X = it.HomeX; it.Source.Z = it.HomeZ; it.Source.Y = HeightAt(it.HomeX, it.HomeZ) + 0.1f; }
+            Array.Clear(_wet, 0, _wet.Length);
+            _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2; _lastGround = _pos.Y;
+        }
+
+        int _steamCounter;
+        void OnSteam(int x, int y, int z)
+        {
+            if (++_steamCounter % 3 != 0) return;
+            Particles.Spawn(new Vector3((x + 0.5f) * Voxel.SIZE, (y + 1.2f) * Voxel.SIZE, (z + 0.5f) * Voxel.SIZE), new Vector3(0f, 0.035f, 0f), 0.4f, new Color(215, 220, 230), 1100, false);
+        }
+
+        protected override void RegisterLights(VoxelWorld world)
+        {
+            _campEmitter?.RegisterPointLight(world);
+            _torchEmitter?.RegisterPointLight(world);
+            _adapter.RegisterPointLights(world);
+        }
+
+        // Where the held (or dropped) stick's free end is, in the world.
+        Vector3 TorchTip()
+        {
+            var it = _items.First(i => i.Id == "stick1");
+            if (it == _held) return Vector3.Transform(new Vector3(0, 0, 10.5f) * Voxel.SIZE, _heldWorld);
+            return new Vector3(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + 0.1f, it.Source.Z) + new Vector3(MathF.Sin(0.6f), 0f, MathF.Cos(0.6f)) * 0.8f;
+        }
+
+        // The torch lights from the campfire, burns for a while, goes out in water, and sets fire to whatever flammable thing its flame touches.
+        void UpdateTorch(float dt)
+        {
+            if (_held != null && !_heldWorldValid) return;      // the held item's frame is built during the first draw
+            var tip = TorchTip();
+            if (!_torchLit)
+            {
+                if (_held?.Id == "stick1" && Vector2.Distance(new Vector2(tip.X, tip.Z), new Vector2(CampPos.X, CampPos.Z)) < 1.1f && tip.Y < CampPos.Y + 2.8f && tip.Y > CampPos.Y - 0.3f) { _torchLit = true; _torchFuel = TorchBurnSeconds; Say("the torch catches"); }
+            }
+            else
+            {
+                _torchFuel -= dt;
+                float surface = WaterSurfaceAt(tip.X, tip.Z);
+                if (surface > 0f && tip.Y < surface) { _torchLit = false; Say("the water puts the torch out"); }
+                else if (_torchFuel <= 0f) { _torchLit = false; Say("the torch burns out"); }
+            }
+            if (_torchLit && _torchEmitter == null)
+            {
+                _torchEmitter = _fire.AddEmitter(3, 4, 3, tip);
+                _torchEmitter.CellWidth = _torchEmitter.CellHeight = _torchEmitter.LayerSpacing = 0.085f;
+                _torchEmitter.ParticleScale = 0.1f; _torchEmitter.ParticleSpawnRate = 45f; _torchEmitter.MaxParticlesPerFrame = 4;
+                _torchEmitter.LightRadius = 7f; _torchEmitter.LightRadiusOverdrive = 4f; _torchEmitter.LightIntensity = 0.5f; _torchEmitter.LightIntensityOverdrive = 0.4f;
+                _torchEmitter.SourceStrength = 0.8f;
+            }
+            else if (!_torchLit && _torchEmitter != null) { _fire.RemoveEmitter(_torchEmitter); _torchEmitter = null; }
+            if (_torchEmitter != null)
+            {
+                _torchEmitter.Position = tip;
+                if (_time >= _nextIgnite)
+                {
+                    _nextIgnite = _time + 0.15;
+                    int ix = (int)MathF.Round(tip.X / Voxel.SIZE), iy = (int)MathF.Round(tip.Y / Voxel.SIZE), iz = (int)MathF.Round(tip.Z / Voxel.SIZE);
+                    for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 0; dy++) for (int dz = -1; dz <= 1; dz++) _chem.Apply("fire", ix + dx, iy + dy, iz + dz);
+                    foreach (var c in _crates) if (!c.Body.Burnt && Vector3.Distance(c.Body.Position, tip) < CrateRadius + 0.25f) _chem.ApplyToBody("fire", c.Body);
+                }
+            }
+        }
+
+        // Heat from the campfire at a point: 1 beside it, fading to 0 about three units away. Used to dry the hero.
+        static float HeatAt(Vector3 p) => MathHelper.Clamp(1f - Vector3.Distance(p, CampPos) / 3f, 0f, 1f);
 
         // Surface of the water in the column under a world position, or -1 when there is none.
         float WaterSurfaceAt(float wx, float wz)
@@ -416,7 +548,7 @@ namespace HeroWorldDemo
 
         void Take(Item it)
         {
-            _held = it; it.Source.X = _pos.X; it.Source.Y = _pos.Y; it.Source.Z = _pos.Z; _flags.Remove("handsFree");
+            _held = it; _heldWorldValid = false; it.Source.X = _pos.X; it.Source.Y = _pos.Y; it.Source.Z = _pos.Z; _flags.Remove("handsFree");
         }
 
         void Drop()
@@ -488,7 +620,7 @@ namespace HeroWorldDemo
                 // The feet rest on the floor below the seat, not on the seat itself: plant against the floor of the plateau.
             }
             PlantFeet(root);
-            if (_held != null) _heldWorld = HeldFrame(_held, root);
+            if (_held != null) { _heldWorld = HeldFrame(_held, root); _heldWorldValid = true; }
             _bridge.SolveIk(_pose, root, name =>
             {
                 if (_held == null || !_held.Sockets.TryGetValue(name, out var cells)) return null;
@@ -515,7 +647,7 @@ namespace HeroWorldDemo
                 GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, it.Part.Vertices, 0, it.Part.VertexCount, it.Part.Indices, 0, it.Part.Indices.Length / 3);
             }
             int n = 0;
-            foreach (var c in _crates) if (!c.Body.Burnt && n < 30) ParticleCube.Create(ref _bodyVerts, ref _bodyIdx, c.Body.Position, n++, CrateRadius, new Color(150, 98, 48));
+            foreach (var c in _crates) if (!c.Body.Burnt && n < 30) ParticleCube.Create(ref _bodyVerts, ref _bodyIdx, c.Body.Position, n++, CrateRadius, c.Body.IsBurning ? new Color(255, 130, 40) : c.Body.Wet > 0 ? Color.Lerp(new Color(150, 98, 48), new Color(30, 60, 100), 0.4f * c.Body.Wet / 255f) : new Color(150, 98, 48));
             if (n > 0)
             {
                 VoxelFx.SetTint(Vector3.One);
@@ -553,7 +685,16 @@ namespace HeroWorldDemo
                     if (surface > 0f && pt.Y < surface) under++;
                 }
                 if (under > 0) _wet[p] = Math.Min(1f, _wet[p] + (0.35f + 0.65f * under / 3f) * 2.5f * dt);
-                else _wet[p] = Math.Max(0f, _wet[p] - dt / DryTime);
+                else
+                {
+                    float heat = HeatAt(Vector3.Transform(new Vector3(size.X * 0.5f, size.Y * 0.5f, size.Z * 0.5f), _parts[p]));
+                    _wet[p] = Math.Max(0f, _wet[p] - dt / DryTime * (1f + 9f * heat));       // up to ten times faster beside the fire
+                    if (heat > 0.15f && _wet[p] > 0.1f && _rng.NextFloat() < heat * 2.5f * dt)
+                    {
+                        var at = Vector3.Transform(new Vector3(size.X * 0.5f, size.Y * 0.5f, size.Z * 0.5f), _parts[p]);
+                        Particles.Spawn(at, new Vector3(0f, 0.04f, 0f), 0.2f, new Color(225, 230, 240), 900, false);      // steam rising off wet clothes
+                    }
+                }
                 // Drips: the wetter the part, the more often a drop falls from its lower end.
                 if (_wet[p] > 0.25f && under == 0 && _rng.NextFloat() < _wet[p] * 3f * dt)
                 {
@@ -569,6 +710,7 @@ namespace HeroWorldDemo
             yield return "F = Pick up / swap / sit";
             yield return "G = Drop";
             yield return "SPACE = Fire";
+            yield return "R = Reset world";
         }
 
         protected override IEnumerable<string> OverlayLines()
@@ -576,6 +718,7 @@ namespace HeroWorldDemo
             yield return "HERO WORLD (phase 2: items and Osmosis)";
             yield return _sitting ? "sitting (F or move to stand)" : Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? "walking" : "standing";
             yield return _held != null ? $"holding {_held.Id}" : "hands free";
+            yield return $"torch: {(_items.Any(i => i.Id == "stick1") && _torchLit ? $"lit ({_torchFuel:0}s)" : "unlit")}   fire cells {_adapter.ActiveEmitters}";
             yield return $"water {_waterDepth:0.00}  wetness {AverageWet():0.00}{(_flags.Contains("wet") ? " (wet)" : "")}";
             if (_messageTicks > 0) yield return _message;
             yield return "granted:";
