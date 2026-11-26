@@ -68,7 +68,7 @@ namespace HeroWorldDemo
         PickPhase _pickPhase; Item _pickItem; float _pickT, _pickTimer, _reachW, _reachLean, _reachCrouch;
         bool _picking => _pickPhase >= PickPhase.Reach;
         float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
-        bool _footLock; float _curSpeed; Vector3 _rootVel; readonly TerrainGrade _grade = new TerrainGrade();                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
+        bool _footLock = true; float _curSpeed; Vector3 _rootVel; readonly TerrainGrade _grade = new TerrainGrade();                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
         IGroundProbe _probe; readonly IContactSource _standing = new BothFeetPlanted();
         float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
         Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
@@ -175,7 +175,8 @@ namespace HeroWorldDemo
             if (arg == "--ammo") { _startAmmo = int.Parse(next()); return true; }      // rounds in the magazine at the start (for screenshots)
             if (arg == "--reload-at") { _reloadAt = int.Parse(next()); return true; }   // press reload at this frame (for screenshots)
             if (arg == "--press-f-at") { _pressFAt = Array.ConvertAll(next().Split(','), int.Parse); return true; }   // press F at these frames, e.g. 20,200 (for screenshots)
-            if (arg == "--foot-lock") { _footLock = true; return true; }           // plant and lock the feet (stairs stage S1); L toggles it
+            if (arg == "--foot-lock") { _footLock = true; return true; }           // foot placement (the stairs work) is the default; kept so old command lines work
+            if (arg == "--no-foot-lock") { _footLock = false; return true; }       // start with the old sink-only feet; L toggles
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
             if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z[,y]
             if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
@@ -627,7 +628,7 @@ namespace HeroWorldDemo
             if (_walkDir != Vector2.Zero) move = _walkDir;
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
-            if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot placement on (stepping)" : "foot placement off"); }
+            if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot placement on (stepping)" : "old foot placement (sink only)"); }
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitPhase == SitPhase.Seated) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.Back) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (_held != null && _held.Gun && (Pressed(Keys.R) || (_reloadAt >= 0 && _frame == _reloadAt)))
