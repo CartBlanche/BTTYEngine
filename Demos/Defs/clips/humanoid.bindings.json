@@ -7,7 +7,8 @@
     { "tag": "aim_pistol", "clip": "aim_pistol", "mode": "override", "mask": ["shoulderR", "shoulderL"], "blendSeconds": 0.25 },
     { "tag": "aim_rifle",  "clip": "aim_rifle",  "mode": "override", "mask": ["shoulderR", "shoulderL"], "blendSeconds": 0.3 },
     { "tag": "carry_torch", "clip": "carry_torch", "mode": "override", "mask": ["shoulderR"], "blendSeconds": 0.25 },
-    { "tag": "hold_grenade", "clip": "carry_torch", "mode": "override", "mask": ["shoulderR"], "blendSeconds": 0.25 }
+    { "tag": "hold_grenade", "clip": "carry_torch", "mode": "override", "mask": ["shoulderR"], "blendSeconds": 0.25 },
+    { "tag": "carry_heavy", "clip": "carry_heavy", "mode": "override", "mask": ["spine"], "blendSeconds": 0.4 }
   ],
   "ikSlots": [
     { "slot": "rightHand", "chain": ["shoulderR", "elbowR", "handR"], "blendSeconds": 0.2 },

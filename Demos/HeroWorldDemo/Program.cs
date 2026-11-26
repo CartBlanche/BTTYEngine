@@ -48,14 +48,15 @@ namespace HeroWorldDemo
 
         sealed class Item
         {
-            public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade; public float Pitch; public float Muzzle; public bool Gun;
+            public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun;
+            public bool Throwable = true; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
         OsmosisRuntime _osmosis; OsmosisDb _db; CapabilityCooldowns _cooldowns;
         readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree", "standing" };
         readonly List<Item> _items = new List<Item>();
-        Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft;
+        Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
         Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time;
         const float PickupReach = 1.3f;
 
@@ -80,7 +81,7 @@ namespace HeroWorldDemo
         float _waterDepth;                                           // water at the hero's feet, world units
         // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
-        float[] _wet => Me.Wet; float _dt = 1f / 60f, _dripCarry; readonly SimRng _rng = SimRng.ForStream(5, "drips");
+        float[] _wet => Me.Wet; float _dt = 1f / 60f; readonly SimRng _rng = SimRng.ForStream(5, "drips");
         const float DryTime = 30f;                                   // seconds for a soaked part to dry completely
         float AverageWet() { float t = 0; foreach (var w in _wet) t += w; return t / _wet.Length; }
 
@@ -120,7 +121,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
+        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -136,6 +137,7 @@ namespace HeroWorldDemo
             if (arg == "--drop-at") { _dropAt = int.Parse(next()); return true; }   // drop the held item at this frame (for screenshots)
             if (arg == "--reset-at") { _resetAt = int.Parse(next()); return true; }   // reset the world at this frame (for screenshots)
             if (arg == "--warmup") { _warmup = int.Parse(next()); return true; }     // warm-up ticks (default 1200)
+            if (arg == "--throw-item-at") { _throwItemAt = int.Parse(next()); return true; }   // throw the held item (not a grenade) at this frame (for screenshots)
             if (arg == "--throw-at") { _throwAt = int.Parse(next()); return true; }   // throw the held grenade at this frame (for screenshots)
             if (arg == "--face") { _faceYaw = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }   // start facing this yaw (radians)
             if (arg == "--trace") { _trace = true; return true; }                // print the hero's position every 10 frames
@@ -286,6 +288,16 @@ namespace HeroWorldDemo
                 AddItem("grenade" + (g + 1), "weapon.grenade.frag", 11.6f + 0.55f * g, 19.2f - 0.3f * g, 0f, 0f, false, grenadePart, ("grip_r", new Vector3(0, 0, 0)));
                 _items[_items.Count - 1].Grenade = true;
             }
+            // A large crate: carried in both hands against the chest, slows the hero, arches the back, cannot be thrown.
+            var crateMarks = new List<(int, int, int, Color)>();
+            for (int x = 0; x < 13; x++) for (int y = 0; y < 11; y++) for (int z = 0; z < 10; z++)
+            {
+                int edges = (x == 0 || x == 12 ? 1 : 0) + (y == 0 || y == 10 ? 1 : 0) + (z == 0 || z == 9 ? 1 : 0);
+                if (edges >= 2 || ((y == 4 || y == 6) && edges >= 1)) crateMarks.Add((x, y, z, new Color(108, 70, 36)));          // a frame and a band of battens
+            }
+            AddItem("bigcrate1", "carry.crate.large", 12.6f, 15f, 0f, 0f, false, VoxelPart.Box("bigcrate", 13, 11, 10, new Color(160, 106, 52), new Vector3(6, 5, 4.5f), crateMarks),
+                ("grip_r", new Vector3(6.8f, 0f, 0f)), ("grip_l", new Vector3(-6.8f, 0f, 0f)));
+            { var crate = _items[_items.Count - 1]; crate.Throwable = false; crate.RestLift = 5.5f * PropCell + 0.02f; crate.HoldCells = new Vector3(0f, 2.2f, 11.5f); crate.Pitch = 0.245f; }     // pitched forward to cancel the arched back
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2;
             if (_wade) { _pos = new Vector3(7.2f, HeightAt(7.2f, 15f), 15f); _yaw = -MathF.PI / 2; } _lastGround = _pos.Y;
@@ -355,6 +367,8 @@ namespace HeroWorldDemo
         static float PlateauSurface => PlateauTop * Voxel.SIZE + Voxel.HALF_SIZE;
         static Vector3 ThroneOrigin => new Vector3((ChairX - 0.5f) * Voxel.SIZE, PlateauSurface, ChairZ * Voxel.SIZE);
         readonly List<VoxelPart> _throneParts = new List<VoxelPart>();
+        readonly HashSet<long> _throneSolid = new HashSet<long>();     // every cell of the prop, so grenades, thrown things and bullets can hit it
+        static long TKey(int x, int y, int z) => ((long)(x + 1024) << 40) | ((long)(y + 1024) << 20) | (long)(z + 1024);
 
         static int Speckle(int x, int y, int z) { unchecked { int h = x * 73856093 ^ y * 19349663 ^ z * 83492791; h ^= h >> 13; h *= 1274126177; return (h ^ (h >> 16)) & 0x7fffffff; } }
         static Color ThroneDark(int x, int y, int z)
@@ -374,6 +388,7 @@ namespace HeroWorldDemo
         void BuildThroneProp()
         {
             var cells = new Dictionary<(int x, int y, int z), Color>();
+            _throneSolid.Clear();
             void Cell(int x, int y, int z) { cells[(x, y, z)] = ThroneDark(x, y, z); }
             void Box(int x0, int x1, int y0, int y1, int z0, int z1) { for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) Cell(x, y, z); }
             // Stamps a small round blob in the (z, y) plane, a few cells deep in x: one point of a spike.
@@ -437,6 +452,7 @@ namespace HeroWorldDemo
                 // The pivot is the prop's origin cell in this tile's own coordinates, so a tile draws in prop space with no extra offset.
                 _throneParts.Add(VoxelPart.FromVoxels($"throne{tx}{ty}{tz}", 32, 32, 32, voxels, new Vector3(ox - tx * 32, oy - ty * 32, oz - tz * 32)));
             }
+            foreach (var key in cells.Keys) _throneSolid.Add(TKey(key.x, key.y, key.z));
             Telemetry.Event("throne", $"{cells.Count} cells in {_throneParts.Count} tiles");
         }
 
@@ -504,11 +520,12 @@ namespace HeroWorldDemo
             if (_auto) move = new Vector2(1f, 0f);
             if (_wade) move = new Vector2(-1f, 0f);
             if (_walkDir != Vector2.Zero) move = _walkDir;
+            if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitting) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.R) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (Pressed(Keys.F))
             {
-                var near = _items.Where(i => !i.Spent).OrderBy(Dist).First();
+                var near = _items.Where(i => !i.Spent && !i.Flying).OrderBy(Dist).First();
                 if (!_sitting && Dist(near) <= PickupReach && near != _held)
                 {
                     if (_held != null) Drop();                                     // swapping: the held item goes down first
@@ -524,7 +541,8 @@ namespace HeroWorldDemo
 
             // Aiming: while a gun is fired or a grenade held and thrown, the hero turns to the point on the terrain under the mouse and the gun tilts to it.
             var mouse = Mouse.GetState();
-            bool wantsAim = _held != null && (_held.Gun || _held.Grenade) && (k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire);
+            bool throwKey = k.IsKeyDown(Keys.T) || mouse.RightButton == ButtonState.Pressed || (_throwItemAt >= 0 && _frame >= _throwItemAt - 3 && _frame <= _throwItemAt);
+            bool wantsAim = _held != null && (((_held.Gun || _held.Grenade) && (k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire)) || (throwKey && _held.Throwable));
             Vector3? aimAt = null;
             if (wantsAim)
             {
@@ -546,7 +564,7 @@ namespace HeroWorldDemo
                     _moving = true;
                     float surface = WaterSurfaceAt(_pos.X, _pos.Z);
                     _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - _lastGround);
-                    var step = move * Speed * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * dt;      // wading is slower the deeper it gets
+                    var step = move * Speed * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f) * dt;      // wading is slower the deeper it gets
                     // Try the full move, then each axis alone so the hero slides along walls.
                     if (Walkable(_pos.X + step.X, _pos.Z + step.Y, _lastGround)) { _pos.X += step.X; _pos.Z += step.Y; }
                     else if (Walkable(_pos.X + step.X, _pos.Z, _lastGround)) _pos.X += step.X;
@@ -588,8 +606,14 @@ namespace HeroWorldDemo
             if ((k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire) && _held != null && _held.Gun && _cooldowns.TryUse("weapon.fire", _time)) Fire();
             if ((Pressed(Keys.Space) || (mouse.LeftButton == ButtonState.Pressed && _prevLeft == ButtonState.Released) || (_autoFire && _held != null && _held.Grenade)) && _held != null && _held.Grenade && _cooldowns.TryUse("weapon.throw", _time)) Throw();
             if (_throwAt >= 0 && _frame == _throwAt && _held != null && _held.Grenade) Throw();
-            UpdateGrenades(dt); UpdateDebris(dt); UpdateKnock(dt);
-            _prev = k; _prevLeft = mouse.LeftButton;
+            if (_held != null && ((Pressed(Keys.T) || (mouse.RightButton == ButtonState.Pressed && _prevRight == ButtonState.Released)) || (_throwItemAt >= 0 && _frame == _throwItemAt)))
+            {
+                if (_held.Grenade) { if (_cooldowns.TryUse("weapon.throw", _time)) Throw(); }
+                else if (!_held.Throwable) Say("too heavy to throw");
+                else ThrowItem();
+            }
+            UpdateGrenades(dt); UpdateThrown(dt); UpdateDebris(dt); UpdateKnock(dt);
+            _prev = k; _prevLeft = mouse.LeftButton; _prevRight = mouse.RightButton;
             if (_messageTicks > 0) _messageTicks--;
             _osmosis.CharacterPosition = _pos;
             if (_held != null) { _held.Source.X = _pos.X; _held.Source.Y = _pos.Y; _held.Source.Z = _pos.Z; }
@@ -643,6 +667,47 @@ namespace HeroWorldDemo
             Say("grenade away");
         }
 
+        bool ThroneSolidAt(Vector3 p)
+        {
+            var o = ThroneOrigin;
+            return _throneSolid.Contains(TKey((int)MathF.Round((p.X - o.X) / PropCell), (int)MathF.Round((p.Y - o.Y) / PropCell), (int)MathF.Round((p.Z - o.Z) / PropCell)));
+        }
+
+        // Moves a ball: gravity, optional drag, then pushes it out of solid voxels and out of the throne's cells along each axis from its six extreme points,
+        // bouncing by the restitution. Returns true when it rests on something below. Shared by grenades and thrown items.
+        bool StepBall(ref Vector3 pos, ref Vector3 vel, float radius, float dt, float drag, float restitution)
+        {
+            vel.Y -= 9.8f * dt;
+            if (drag > 0f) vel *= MathF.Exp(-drag * dt);
+            pos += vel * dt; bool ground = false;
+            var o = ThroneOrigin; float[] origin = { o.X, o.Y, o.Z };
+            for (int pass = 0; pass < 2; pass++)
+                for (int axis = 0; axis < 6; axis++)
+                {
+                    int sign = (axis & 1) == 0 ? 1 : -1, a = axis >> 1;
+                    float[] cc = { pos.X, pos.Y, pos.Z }; cc[a] += sign * radius;
+                    float face; bool solid = false;
+                    int vx = (int)MathF.Round(cc[0] / Voxel.SIZE), vy = (int)MathF.Round(cc[1] / Voxel.SIZE), vz = (int)MathF.Round(cc[2] / Voxel.SIZE);
+                    if (vx >= 0 && vy >= 0 && vz >= 0 && vx < World.X_SIZE && vy < World.Y_SIZE && vz < World.Z_SIZE && World.GetVoxel(vx, vy, vz).Active)
+                    { int[] v = { vx, vy, vz }; face = v[a] * Voxel.SIZE - sign * Voxel.HALF_SIZE; solid = true; }
+                    else
+                    {
+                        int tx = (int)MathF.Round((cc[0] - o.X) / PropCell), ty = (int)MathF.Round((cc[1] - o.Y) / PropCell), tz = (int)MathF.Round((cc[2] - o.Z) / PropCell);
+                        int[] t = { tx, ty, tz };
+                        if (!_throneSolid.Contains(TKey(tx, ty, tz))) continue;
+                        face = origin[a] + t[a] * PropCell - sign * PropCell * 0.5f; solid = true;
+                    }
+                    if (!solid) continue;
+                    float pen = (cc[a] - face) * sign;
+                    if (pen <= 0f) continue;
+                    float[] pp = { pos.X, pos.Y, pos.Z }, vv = { vel.X, vel.Y, vel.Z };
+                    pp[a] -= sign * pen; if (vv[a] * sign > 0f) vv[a] = -vv[a] * restitution;
+                    if (a == 1 && sign < 0) ground = true;
+                    pos = new Vector3(pp[0], pp[1], pp[2]); vel = new Vector3(vv[0], vv[1], vv[2]);
+                }
+            return ground;
+        }
+
         void UpdateGrenades(float dt)
         {
             for (int i = _grenades.Count - 1; i >= 0; i--)
@@ -651,28 +716,58 @@ namespace HeroWorldDemo
                 g.Fuse -= dt; g.Spin += 6f * dt; g.Beep -= dt;
                 if (g.Beep <= 0f) { g.Beep = 0.3f; SpawnDebris(g.Pos + new Vector3(0, 0.2f, 0), new Vector3(0, 0.6f, 0), new Color(255, 200, 80), 0.03f, 0.25f, false); }
                 float surface = WaterSurfaceAt(g.Pos.X, g.Pos.Z);
-                bool inWater = surface > 0f && g.Pos.Y < surface;
-                g.Vel += new Vector3(0f, -9.8f, 0f) * dt;
-                if (inWater) g.Vel *= MathF.Exp(-3.5f * dt);
-                var pos = g.Pos + g.Vel * dt; bool ground = false;
-                for (int pass = 0; pass < 2; pass++)
-                    for (int axis = 0; axis < 6; axis++)
-                    {
-                        int sign = (axis & 1) == 0 ? 1 : -1, a = axis >> 1;
-                        float[] cc = { pos.X, pos.Y, pos.Z }; cc[a] += sign * GrenadeRadius;
-                        int vx = (int)MathF.Round(cc[0] / Voxel.SIZE), vy = (int)MathF.Round(cc[1] / Voxel.SIZE), vz = (int)MathF.Round(cc[2] / Voxel.SIZE);
-                        if (vx < 0 || vy < 0 || vz < 0 || vx >= World.X_SIZE || vy >= World.Y_SIZE || vz >= World.Z_SIZE || !World.GetVoxel(vx, vy, vz).Active) continue;
-                        int[] v = { vx, vy, vz };
-                        float face = v[a] * Voxel.SIZE - sign * Voxel.HALF_SIZE, pen = (cc[a] - face) * sign;
-                        if (pen <= 0f) continue;
-                        float[] pp = { pos.X, pos.Y, pos.Z }, vv = { g.Vel.X, g.Vel.Y, g.Vel.Z };
-                        pp[a] -= sign * pen; if (vv[a] * sign > 0f) vv[a] = -vv[a] * 0.35f;       // bounce
-                        if (a == 1 && sign < 0) ground = true;
-                        pos = new Vector3(pp[0], pp[1], pp[2]); g.Vel = new Vector3(vv[0], vv[1], vv[2]);
-                    }
+                bool ground = StepBall(ref g.Pos, ref g.Vel, GrenadeRadius, dt, surface > 0f && g.Pos.Y < surface ? 3.5f : 0f, 0.35f);
                 if (ground) { float kf = MathF.Exp(-3f * dt); g.Vel = new Vector3(g.Vel.X * kf, g.Vel.Y, g.Vel.Z * kf); }
-                g.Pos = pos;
+                if (_trace && (int)(g.Fuse * 10) % 3 == 0) Console.WriteLine($"grenade {g.Pos.X:0.00},{g.Pos.Y:0.00},{g.Pos.Z:0.00} vel {g.Vel.X:0.0},{g.Vel.Y:0.0},{g.Vel.Z:0.0}");
                 if (g.Fuse <= 0f) { Explode(g.Pos); _grenades.RemoveAt(i); }
+            }
+        }
+
+        // ---------------------------------------------------------------- throwing what is carried
+
+        sealed class Thrown { public Item It; public Vector3 Pos, Vel; public float Spin, Heading, Age; }
+        readonly List<Thrown> _thrown = new List<Thrown>();
+
+        Vector3 ThrowVelocity(Vector3 from)
+        {
+            var fwd = new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw));
+            var vel = fwd * 6.5f + new Vector3(0f, 4.2f, 0f);
+            if (_aimTarget.HasValue)                      // thrown at the point under the mouse: a 45 degree arc whose speed fits the distance (capped)
+            {
+                var to = new Vector3(_aimTarget.Value.X - from.X, 0f, _aimTarget.Value.Z - from.Z); float d = Math.Min(to.Length(), 14f);
+                if (d > 0.1f) { float v = MathF.Sqrt(d * 9.8f), c = MathF.Sqrt(0.5f); vel = Vector3.Normalize(to) * v * c + new Vector3(0f, v * c, 0f); }
+            }
+            return vel;
+        }
+
+        // Almost anything carried can be thrown: it tumbles through the air, bounces off the terrain and the throne, and comes to rest where it can be picked up again.
+        // A lit torch keeps burning and will light what it lands on; a heavy crate cannot be thrown (Item.Throwable).
+        void ThrowItem()
+        {
+            var it = _held;
+            var from = Vector3.Transform(new Vector3(0, 0.5f, 1.5f) * Voxel.SIZE, _heldWorld);
+            var vel = ThrowVelocity(from);
+            it.Flying = true; it.Source.X = from.X; it.Source.Y = from.Y; it.Source.Z = from.Z;
+            _thrown.Add(new Thrown { It = it, Pos = from, Vel = vel, Heading = MathF.Atan2(vel.X, vel.Z) });
+            _held = null; _flags.Add("handsFree");
+            Say($"threw {it.Id}");
+        }
+
+        void UpdateThrown(float dt)
+        {
+            for (int i = _thrown.Count - 1; i >= 0; i--)
+            {
+                var t = _thrown[i]; t.Age += dt;
+                float surface = WaterSurfaceAt(t.Pos.X, t.Pos.Z);
+                bool ground = StepBall(ref t.Pos, ref t.Vel, 0.14f, dt, surface > 0f && t.Pos.Y < surface ? 3f : 0f, 0.3f);
+                if (!ground) t.Spin += 9f * dt;
+                else { float kf = MathF.Exp(-4f * dt); t.Vel = new Vector3(t.Vel.X * kf, t.Vel.Y, t.Vel.Z * kf); t.Spin += (MathF.Round(t.Spin / MathF.PI) * MathF.PI - t.Spin) * Math.Min(1f, 8f * dt); }
+                t.It.Source.X = t.Pos.X; t.It.Source.Y = t.Pos.Y; t.It.Source.Z = t.Pos.Z;
+                if ((ground && t.Vel.LengthSquared() < 0.36f) || t.Age > 8f)
+                {
+                    t.It.Flying = false; t.It.Heading = t.Heading; t.It.Source.X = t.Pos.X; t.It.Source.Z = t.Pos.Z; t.It.Source.Y = HeightAt(t.Pos.X, t.Pos.Z) + 0.1f;
+                    _thrown.RemoveAt(i);
+                }
             }
         }
 
@@ -735,7 +830,7 @@ namespace HeroWorldDemo
             var toHero = new Vector3(_pos.X - p.X, 0f, _pos.Z - p.Z); float dh = toHero.Length();
             if (dh < 3.4f && !_sitting) { toHero = dh < 0.01f ? Vector3.UnitX : toHero / dh; _knock += toHero * 7f * (1f - dh / 3.4f); }
             _flash = 1f; _flashPos = p + new Vector3(0, 0.4f, 0);
-            Telemetry.Event("explosion", $"{cx},{cz} removed {removed}");
+            Telemetry.Event("explosion", $"{cx},{cz} removed {removed} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00}");
         }
 
         void UpdateKnock(float dt)
@@ -798,21 +893,20 @@ namespace HeroWorldDemo
             if (_torchEmitter != null) { _fire.RemoveEmitter(_torchEmitter); _torchEmitter = null; }
             _torchLit = false;
             foreach (var b in new List<ChemistryBody>(_chem.Bodies)) _chem.RemoveBody(b);
-            _chem.Reset(); _fluid.Reset(); _crates.Clear(); _grenades.Clear(); _debris.Clear(); _knock = Vector3.Zero; _flash = 0f;
+            _chem.Reset(); _fluid.Reset(); _crates.Clear(); _grenades.Clear(); _thrown.Clear(); _debris.Clear(); _knock = Vector3.Zero; _flash = 0f;
             _blocked.Clear(); BuildScene(); World.UpdateWorldMeshes();
             StartStream();
             for (int i = 0; i < 1200; i++) Clock.Advance(1.0 / 60.0);
-            foreach (var it in _items) { it.Spent = false; it.Source.X = it.HomeX; it.Source.Z = it.HomeZ; it.Source.Y = HeightAt(it.HomeX, it.HomeZ) + 0.1f; }
+            foreach (var it in _items) { it.Spent = false; it.Flying = false; it.Heading = 0.6f; it.Source.X = it.HomeX; it.Source.Z = it.HomeZ; it.Source.Y = HeightAt(it.HomeX, it.HomeZ) + 0.1f; }
             Array.Clear(_wet, 0, _wet.Length);
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2; _lastGround = _pos.Y;
         }
 
-        int _steamCounter;
         readonly Dictionary<long, double> _steamLast = new Dictionary<long, double>();
         void OnSteam(int x, int y, int z)
         {
             // Fire beside water is put out and re-lit again and again (a torch keeps applying fire), so limit steam to one puff per column per 0.6 s.
-            long key = x | ((long)z << 20);
+            long key = (long)(uint)x | ((long)(uint)z << 20);
             if (_steamLast.TryGetValue(key, out double last) && _time - last < 0.6) return;
             _steamLast[key] = _time;
             if (_steamLast.Count > 400) _steamLast.Clear();
@@ -832,7 +926,9 @@ namespace HeroWorldDemo
         {
             var it = _items.First(i => i.Id == "stick1");
             if (it == _held) return Vector3.Transform(new Vector3(0, 0, 10.5f) * Voxel.SIZE, _heldWorld);
-            return new Vector3(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + 0.1f, it.Source.Z) + new Vector3(MathF.Sin(0.6f), 0f, MathF.Cos(0.6f)) * 0.8f;
+            var flying = it.Flying ? _thrown.Find(t => t.It == it) : null;
+            if (flying != null) return flying.Pos + new Vector3(MathF.Sin(flying.Heading), 0f, MathF.Cos(flying.Heading)) * 0.5f;
+            return new Vector3(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + 0.1f, it.Source.Z) + new Vector3(MathF.Sin(it.Heading), 0f, MathF.Cos(it.Heading)) * 0.8f;
         }
 
         // The torch lights from the campfire, burns for a while, goes out in water, and sets fire to whatever flammable thing its flame touches.
@@ -983,7 +1079,7 @@ namespace HeroWorldDemo
             Particles.Spawn(muzzle, Vector3.Zero, 0.35f, new Color(255, 220, 120), 70, false);
             const float Range = 40f, Step = 0.12f;
             float travelled = Range;
-            for (float t = 0.2f; t < Range; t += Step)
+            for (float t = 0.2f; t < Range; t += Step * 0.7f)
             {
                 var p = muzzle + dir * t;
                 int ix = (int)MathF.Round(p.X / Voxel.SIZE), iy = (int)MathF.Round(p.Y / Voxel.SIZE), iz = (int)MathF.Round(p.Z / Voxel.SIZE);
@@ -992,6 +1088,7 @@ namespace HeroWorldDemo
                 foreach (var c in _crates) if (!c.Body.Burnt && Vector3.Distance(p, c.Body.Position) < CrateRadius) { hitCrate = c; break; }
                 if (hitCrate != null) { travelled = t; ShotHitsCrate(hitCrate, p, dir); break; }
                 if (World.GetVoxel(ix, iy, iz).Active) { travelled = t; ShotHitsVoxel(ix, iy, iz, p, dir); break; }
+                if (ThroneSolidAt(p)) { travelled = t; ShotHitsThrone(p, dir); break; }
                 float surface = WaterSurfaceAt(p.X, p.Z);
                 if (surface > 0f && p.Y < surface) { travelled = t; ShotHitsWater(p); break; }
             }
@@ -1014,6 +1111,13 @@ namespace HeroWorldDemo
             Telemetry.Event("shot hit", $"voxel {ix},{iy},{iz}");
         }
 
+        void ShotHitsThrone(Vector3 p, Vector3 dir)
+        {
+            for (int i = 0; i < 6; i++)                                                      // bright sparks off the steel; it is not scarred
+                SpawnDebris(p, -dir * 1.4f + new Vector3(_rng.NextFloat(-1.8f, 1.8f), _rng.NextFloat(0.5f, 2.4f), _rng.NextFloat(-1.8f, 1.8f)), new Color(255, 235, 170), 0.03f, 0.3f, true);
+            Telemetry.Event("shot hit", "throne");
+        }
+
         void ShotHitsCrate(Crate c, Vector3 p, Vector3 dir)
         {
             c.Vel += dir * 2.5f;
@@ -1034,7 +1138,7 @@ namespace HeroWorldDemo
         {
             _rig.EvaluateJoints(_pose, root, _scratch);
             float f = _armCells / 10f;
-            var origin = new Vector3(_shoulderRCells.X * 0.35f, _shoulderRCells.Y - 2f * f, 5f * f) * Voxel.SIZE;
+            var origin = (it.HoldCells.HasValue ? it.HoldCells.Value * f : new Vector3(_shoulderRCells.X * 0.35f, _shoulderRCells.Y - 2f * f, 5f * f)) * Voxel.SIZE;
             return Matrix.CreateRotationX(it.Pitch + (it.Gun ? _aimPitch : 0f)) * Matrix.CreateScale(f) * Matrix.CreateTranslation(origin) * _scratch[_spine];
         }
 
@@ -1103,8 +1207,10 @@ namespace HeroWorldDemo
             foreach (var it in _items)
             {
                 if (it.Spent) continue;
+                var thrown = it.Flying ? _thrown.Find(t => t.It == it) : null;
                 Matrix world = it == _held ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * _heldWorld
-                    : Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationY(0.6f) * Matrix.CreateTranslation(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + 0.07f, it.Source.Z);
+                    : thrown != null ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationX(thrown.Spin) * Matrix.CreateRotationY(thrown.Heading) * Matrix.CreateTranslation(thrown.Pos)
+                    : Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationY(it.Heading) * Matrix.CreateTranslation(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + it.RestLift, it.Source.Z);
                 VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
                 GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, it.Part.Vertices, 0, it.Part.VertexCount, it.Part.Indices, 0, it.Part.Indices.Length / 3);
             }
@@ -1174,7 +1280,8 @@ namespace HeroWorldDemo
             yield return "F = Pick up / swap / sit";
             yield return "G = Drop";
             yield return "MOUSE = Aim (hold SPACE or click)";
-            yield return "SPACE = Fire / throw";
+            yield return "SPACE = Fire / use grenade";
+            yield return "T / RIGHT-CLICK = Throw";
             yield return "C = Adult / child";
             yield return "R = Reset world";
         }

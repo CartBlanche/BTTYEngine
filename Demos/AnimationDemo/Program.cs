@@ -142,6 +142,7 @@ namespace AnimationDemo
             }
             _legL = new TwoBoneIk(_rig, "hipL", "kneeL", "ankleL"); _legR = new TwoBoneIk(_rig, "hipR", "kneeR", "ankleR"); _armR = new TwoBoneIk(_rig, "shoulderR", "elbowR", "handR");
             _ikScratch = new Matrix[_rig.JointCount];
+            _rig.EvaluateJoints(_rig.NewPose(), Matrix.Identity, _ikScratch); _soleOffset = _ikScratch[_rig.IndexOf("ankleL")].Translation.Y;      // the ankle's height above the sole, from the rest pose
             _sword = VoxelPart.Box("sword", 1, 1, 9, new Color(190, 195, 205), new Vector3(0, 0, 1), new[] { (0, 0, 0, new Color(110, 70, 40)), (0, 0, 1, new Color(110, 70, 40)) });
             _step = VoxelPart.Box("step", StepSize, StepHeight, StepSize, new Color(150, 120, 90), Vector3.Zero);
             _joints = new Matrix[_rig.JointCount]; _parts = new Matrix[_rig.Parts.Count]; _pose = _rig.NewPose();

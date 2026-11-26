@@ -4,13 +4,14 @@
     "weapon.fire", "weapon.reload", "weapon.aim",
     "movement.stairs.up", "movement.stairs.down",
     "interact.sit", "interact.stand", "interact.push",
-    "tool.light", "tool.ignite", "weapon.throw"
+    "tool.light", "tool.ignite", "weapon.throw",
+    "carry.heavy", "movement.burdened"
   ],
   // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them. A condition names a flag that must be
   // set ("grounded") or, with a leading "!", one that must not be set ("!seated"). Items name only what actually blocks them, so a held gun works
   // standing, walking or sitting.
   // Weapons set requiresContact: they grant their capabilities only while the character is holding them (picking up and dropping are baseline abilities).
-  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet" ],
+  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet", "burdened" ],
 
   "packages": [
     {
@@ -54,6 +55,23 @@
       ]
     },
     {
+      "id": "carry.crate.large",
+      "displayName": "Large crate",
+      "sourceKind": "item",
+      "priority": 6,
+      // No conflictGroup: a group is per package, so every capability of a package shares it and only one of them can win. This package grants two
+      // capabilities, so each stays in its own group (its capability id); only the held item grants anyway, so nothing else competes.
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
+      "evictionRules": { "lingerSeconds": 0.3, "hardEvictDistance": 4.0 },
+      // Carrying a heavy thing changes more than the arms: both hands take its sides, the back arches (the animation tag), the hero is slowed
+      // (movement.burdened, read by the movement code), and sitting is not offered while it is carried (the chair says "!burdened").
+      "capabilities": [
+        { "capabilityId": "carry.heavy", "animationTags": ["carry_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "grip_l" } },
+        { "capabilityId": "movement.burdened" }
+      ]
+    },
+    {
       "id": "tool.torch.stick",
       "displayName": "Torch stick",
       "sourceKind": "item",
@@ -89,7 +107,7 @@
       "activationRules": { "enterRadius": 1.0, "exitRadius": 1.4 },
       "evictionRules": { "lingerSeconds": 0.2 },
       "capabilities": [
-        { "capabilityId": "interact.sit",   "conditions": ["grounded", "!seated"], "animationTags": ["sit_down"], "ikHints": { "hips": "seat", "hands": "armrests" } },
+        { "capabilityId": "interact.sit",   "conditions": ["grounded", "!seated", "!burdened"], "animationTags": ["sit_down"], "ikHints": { "hips": "seat", "hands": "armrests" } },
         { "capabilityId": "interact.stand", "conditions": ["seated"],              "animationTags": ["stand_up"] }
       ]
     }

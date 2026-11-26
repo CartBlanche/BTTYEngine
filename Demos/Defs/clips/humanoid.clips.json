@@ -1524,6 +1524,20 @@
     "shoulderR": [ { "t": 0, "euler": [-55, 0, 12] }, { "t": 1.0, "euler": [-55, 0, 12] } ],
     "elbowR": [ { "t": 0, "euler": [-80, 0, 0] }, { "t": 1.0, "euler": [-80, 0, 0] } ]
    }
+  },
+  {
+   "id": "carry_heavy",
+   "duration": 1.0,
+   "loop": false,
+   "additive": false,
+   "tracks": {
+    "spine": [ { "t": 0, "euler": [-14, 0, 0] }, { "t": 1.0, "euler": [-14, 0, 0] } ],
+    "neck": [ { "t": 0, "euler": [10, 0, 0] }, { "t": 1.0, "euler": [10, 0, 0] } ],
+    "shoulderR": [ { "t": 0, "euler": [-62, 0, 8] }, { "t": 1.0, "euler": [-62, 0, 8] } ],
+    "shoulderL": [ { "t": 0, "euler": [-62, 0, 12] }, { "t": 1.0, "euler": [-62, 0, 12] } ],
+    "elbowR": [ { "t": 0, "euler": [-45, 0, 0] }, { "t": 1.0, "euler": [-45, 0, 0] } ],
+    "elbowL": [ { "t": 0, "euler": [-45, 0, 0] }, { "t": 1.0, "euler": [-45, 0, 0] } ]
+   }
   }
  ]
 }
