@@ -119,11 +119,19 @@ namespace HeroWorldDemo
         float _armCells => Me.ArmCells;
 
         Vector3 _pos; float _yaw = -MathF.PI / 2 + 0.6f, _lastGround;
-        bool _moving, _sitting;
+        bool _moving;
+        // Sitting is a sequence, not a switch: walk to a spot in front of the seat, turn round, lower onto it (the sit pose blends in with the lowering and the
+        // hips travel back and down while the feet stay put), sit; standing up runs the lowering backwards.
+        enum SitPhase { None, Approach, Turn, Lower, Seated, Raise }
+        SitPhase _sitPhase; float _sitS, _sitTimer;                 // _sitS: 0 standing at the spot, 1 seated
+        bool _sitting => _sitPhase >= SitPhase.Turn;                // committed: no free movement
+        static float Ease(float s) => s * s * (3f - 2f * s);
+        // Where the feet end up when seated (one thigh length in front of the hips), so they hardly slide as the hips lower.
+        Vector3 StandPoint => new Vector3(SeatPos.X - Me.ThighLen, PlateauSurface, ChairZ * Voxel.SIZE);
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
+        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -150,6 +158,7 @@ namespace HeroWorldDemo
             if (arg == "--aim") { var c = next().Split(','); _aimScripted = new Vector3(float.Parse(c[0], System.Globalization.CultureInfo.InvariantCulture), 0f, float.Parse(c[1], System.Globalization.CultureInfo.InvariantCulture)); _aimPending = true; return true; }   // aim at this ground point x,z (for screenshots)
             if (arg == "--ammo") { _startAmmo = int.Parse(next()); return true; }      // rounds in the magazine at the start (for screenshots)
             if (arg == "--reload-at") { _reloadAt = int.Parse(next()); return true; }   // press reload at this frame (for screenshots)
+            if (arg == "--press-f-at") { _pressFAt = Array.ConvertAll(next().Split(','), int.Parse); return true; }   // press F at these frames, e.g. 20,200 (for screenshots)
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
             if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z[,y]
             if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
@@ -537,10 +546,14 @@ namespace HeroWorldDemo
         Vector3 SeatPos => new Vector3(FrontEdgeX + Math.Clamp(Me.ThighLen - 0.16f, 0.2f, 0.62f), PlateauSurface + SeatCellsH * PropCell, ChairZ * Voxel.SIZE);
         bool Granted(string capability) { foreach (var g in _osmosis.Resolved.Grants) if (g.CapabilityId == capability) return true; return false; }
 
-        void Sit() { _sitting = true; _flags.Remove("standing"); _flags.Add("seated"); _pos = SeatPos; _yaw = -MathF.PI / 2; _lastGround = _pos.Y; }
-        void Stand()
+        void Sit() { _sitPhase = SitPhase.Seated; _sitS = 1f; _flags.Remove("standing"); _flags.Add("seated"); _pos = SeatPos; _yaw = -MathF.PI / 2; _lastGround = _pos.Y; }      // instant (the --sit flag)
+        void StartApproach() { _sitPhase = SitPhase.Approach; _sitTimer = 0f; }
+        void BeginSeating() { _sitPhase = SitPhase.Lower; _sitS = 0f; _flags.Remove("standing"); _flags.Add("seated"); }
+        void StartRaise() { _sitPhase = SitPhase.Raise; }
+        void FinishRaise()
         {
-            _sitting = false; _flags.Remove("seated"); _flags.Add("standing"); _pos = new Vector3(FrontEdgeX - 0.55f, 0, SeatPos.Z); _pos.Y = HeightAt(_pos.X, _pos.Z); _lastGround = _pos.Y;
+            _sitPhase = SitPhase.None; _sitS = 0f; _flags.Remove("seated"); _flags.Add("standing");
+            var sp = StandPoint; _pos = sp; _pos.Y = HeightAt(sp.X, sp.Z); _lastGround = _pos.Y;
         }
 
         protected override void UpdateDemo(GameTime gameTime)
@@ -561,7 +574,7 @@ namespace HeroWorldDemo
             if (_walkDir != Vector2.Zero) move = _walkDir;
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
-            if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitting) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
+            if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitPhase == SitPhase.Seated) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.Back) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (_held != null && _held.Gun && (Pressed(Keys.R) || (_reloadAt >= 0 && _frame == _reloadAt)))
             {
@@ -576,7 +589,8 @@ namespace HeroWorldDemo
                 if (_held != null) { _held.Ammo = _held.MagSize; Say("reloaded"); }
                 _reloading = false;
             }
-            if (Pressed(Keys.F))
+            bool userMove = k.IsKeyDown(Keys.W) || k.IsKeyDown(Keys.A) || k.IsKeyDown(Keys.S) || k.IsKeyDown(Keys.D);
+            if (Pressed(Keys.F) || Array.IndexOf(_pressFAt, _frame) >= 0)
             {
                 var near = _items.Where(i => !i.Spent && !i.Flying).OrderBy(Dist).First();
                 if (!_sitting && Dist(near) <= PickupReach && near != _held)
@@ -584,11 +598,40 @@ namespace HeroWorldDemo
                     if (_held != null) Drop();                                     // swapping: the held item goes down first
                     Take(near); Say($"picked up {near.Id}");
                 }
-                else if (_sitting) { Stand(); Say("stood up"); }
-                else if (Granted("interact.sit")) { Sit(); Say("sat down"); }
-                else Say("nothing to use here");
+                else if (_sitPhase == SitPhase.Seated) { StartRaise(); Say("standing up"); }
+                else if (_sitPhase == SitPhase.Approach) { _sitPhase = SitPhase.None; Say("never mind"); }
+                else if (_sitPhase == SitPhase.None && Granted("interact.sit")) { StartApproach(); Say("going to sit"); }
+                else if (!_sitting) Say("nothing to use here");
             }
-            else if (_sitting && move != Vector2.Zero) { Stand(); }
+            else if (_sitPhase == SitPhase.Seated && userMove) { StartRaise(); }
+
+            // The sitting sequence.
+            switch (_sitPhase)
+            {
+                case SitPhase.Approach:
+                {
+                    var to = StandPoint - _pos; to.Y = 0f; float d = to.Length();
+                    _sitTimer += dt;
+                    if (userMove || _sitTimer > 5f) { _sitPhase = SitPhase.None; Say("never mind"); }
+                    else if (d < 0.1f) _sitPhase = SitPhase.Turn;
+                    else move = new Vector2(to.X, to.Z) / d;                       // walk there with the normal walk (collisions and all)
+                    break;
+                }
+                case SitPhase.Turn:
+                {
+                    float diff = MathHelper.WrapAngle(-MathF.PI / 2 - _yaw);
+                    _yaw += Math.Clamp(diff, -8f * dt, 8f * dt);
+                    if (MathF.Abs(diff) < 0.05f) BeginSeating();
+                    break;
+                }
+                case SitPhase.Lower: _sitS = Math.Min(1f, _sitS + dt / 0.9f); if (_sitS >= 1f) _sitPhase = SitPhase.Seated; break;
+                case SitPhase.Raise: _sitS = Math.Max(0f, _sitS - dt / 0.8f); if (_sitS <= 0f) FinishRaise(); break;
+            }
+            if (_sitPhase == SitPhase.Lower || _sitPhase == SitPhase.Seated || _sitPhase == SitPhase.Raise)
+            {
+                float e = Ease(_sitS); var sp = StandPoint; var seat = SeatPos;
+                _pos = new Vector3(MathHelper.Lerp(sp.X, seat.X, e), MathHelper.Lerp(sp.Y, seat.Y, e), MathHelper.Lerp(sp.Z, seat.Z, e));
+            }
             if (_dropAt >= 0 && _frame == _dropAt && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
             if (Pressed(Keys.G) && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
 
@@ -678,7 +721,12 @@ namespace HeroWorldDemo
             _bridge.Update(_osmosis.Resolved, dt);
             foreach (var other in _actors) if (other != Me) other.Bridge.Update(null, dt);          // the body not in use stands down
 
-            _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting; _restHands.Enabled = _sitting;
+            _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting;
+            // The sit layers follow the lowering (legs first, then the hands settle on the thighs) instead of easing in on their own clock.
+            bool sitLayers = _sitPhase >= SitPhase.Lower; float es = Ease(_sitS), hands = Math.Clamp((es - 0.55f) / 0.45f, 0f, 1f); hands = hands * hands * (3f - 2f * hands);
+            float sitBlend = _sitPhase == SitPhase.Seated ? 0.35f : 0.04f;
+            _sit.Enabled = sitLayers; _sit.TargetWeight = es; _sit.BlendSeconds = sitBlend;
+            _restHands.Enabled = sitLayers; _restHands.TargetWeight = hands; _restHands.BlendSeconds = sitBlend;
             foreach (var actor in _actors)
             {
                 actor.Anim.Layers.Remove(actor.Reload); actor.Anim.Layers.Add(actor.Reload);        // keep it above the layers the Osmosis bridge adds
@@ -951,7 +999,7 @@ namespace HeroWorldDemo
         // Rebuilds everything: terrain (burnt grass, a burnt chair), water, crates, items, torch, wetness and the hero.
         void ResetWorld()
         {
-            if (_sitting) { _sitting = false; _flags.Remove("seated"); _flags.Add("standing"); }
+            if (_sitPhase != SitPhase.None) { _sitPhase = SitPhase.None; _sitS = 0f; _flags.Remove("seated"); _flags.Add("standing"); }
             _held = null; _flags.Add("handsFree");
             for (int x = 0; x < 48; x++) for (int y = 0; y < 32; y++) for (int z = 0; z < 48; z++)
                 if (World.GetVoxel(x, y, z).Active) World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0);
@@ -1248,12 +1296,16 @@ namespace HeroWorldDemo
             _anim.Evaluate(_pose);
             if (_sitting)
             {
-                // Lower the hips so the pelvis rests on the seat (the legs fold more; the feet are planted below).
+                // The hips travel from standing height to the pelvis resting on the seat as the lowering progresses; the feet are planted below (the legs fold
+              // as the sit layer fades in) and the body leans forward during the move, the way people do.
+                float e = Ease(_sitS);
                 _rig.EvaluateJoints(_pose, root, _scratch);
                 float hipsY = _scratch[_rig.IndexOf("hips")].Translation.Y;
-                float wanted = _pos.Y + Me.PelvisDrop;
+                float standHips = PlateauSurface + (hipsY - _pos.Y);
+                float wanted = MathHelper.Lerp(standHips, SeatPos.Y + Me.PelvisDrop, e);
                 _pose.RootTranslation += new Vector3(0, (wanted - hipsY) / Scale, 0);
-                // The feet rest on the floor below the seat, not on the seat itself: plant against the floor of the plateau.
+                int sp = _spine;
+                _pose.Rotations[sp] = Quaternion.Normalize(Quaternion.Concatenate(_pose.Rotations[sp], Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.34f * MathF.Sin(MathF.PI * e))));
             }
             if (_burden > 0.001f)
             {
@@ -1372,7 +1424,7 @@ namespace HeroWorldDemo
         protected override IEnumerable<string> OverlayLines()
         {
             yield return "HERO WORLD (stairs, items, water, fire)";
-            yield return _sitting ? "sitting (F or move to stand)" : Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? "walking" : "standing";
+            yield return _sitPhase switch { SitPhase.Approach => "walking to the chair (F or move to cancel)", SitPhase.Turn => "turning to sit", SitPhase.Lower => "sitting down", SitPhase.Raise => "standing up", SitPhase.Seated => "sitting (F or move to stand)", _ => Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? "walking" : "standing" };
             yield return $"body: {(_who == 0 ? "adult" : "child")}   " + (_held != null ? $"holding {_held.Id}" : "hands free");
             yield return $"torch: {(_items.Any(i => i.Id == "stick1") && _torchLit ? $"lit ({_torchFuel:0}s)" : "unlit")}   fire cells {_adapter.ActiveEmitters}";
             yield return $"water {_waterDepth:0.00}  wetness {AverageWet():0.00}{(_flags.Contains("wet") ? " (wet)" : "")}";
