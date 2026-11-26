@@ -52,10 +52,11 @@ namespace HeroWorldDemo
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
-        OsmosisRuntime _osmosis; OsmosisDb _db; OsmosisAnimationBridge _bridge; CapabilityCooldowns _cooldowns;
+        OsmosisRuntime _osmosis; OsmosisDb _db; CapabilityCooldowns _cooldowns;
         readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree", "standing" };
         readonly List<Item> _items = new List<Item>();
-        Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time; int _spine; Vector3 _shoulderRCells; float _armCells;
+        Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft;
+        Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time;
         const float PickupReach = 1.3f;
 
         sealed class FireVisualSystem : ISimSystem
@@ -79,22 +80,46 @@ namespace HeroWorldDemo
         float _waterDepth;                                           // water at the hero's feet, world units
         // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
-        float[] _wet; float _dt = 1f / 60f, _dripCarry; readonly SimRng _rng = SimRng.ForStream(5, "drips");
+        float[] _wet => Me.Wet; float _dt = 1f / 60f, _dripCarry; readonly SimRng _rng = SimRng.ForStream(5, "drips");
         const float DryTime = 30f;                                   // seconds for a soaked part to dry completely
         float AverageWet() { float t = 0; foreach (var w in _wet) t += w; return t / _wet.Length; }
 
-        Skeleton _rig; Animator _anim; AnimLayer _idle, _walk, _sit, _restHands;
-        TwoBoneIk _legL, _legR;
-        Matrix[] _joints, _parts, _scratch; Pose _pose;
+        // One body: its rig, animation layers, Osmosis bridge, leg IK, pose buffers and wetness. The adult and the child are two of these; C swaps
+        // which one is drawn and driven (the same packages, clips and bindings fit both, as in the Armed demo).
+        sealed class Actor
+        {
+            public Skeleton Rig; public Animator Anim; public AnimLayer Idle, Walk, Sit, RestHands; public OsmosisAnimationBridge Bridge;
+            public TwoBoneIk LegL, LegR; public Matrix[] Joints, Parts, Scratch; public Pose Pose; public float AnkleRest;   // ankle height above the sole, rig units
+            public int Spine; public Vector3 ShoulderRCells; public float ArmCells; public float[] Wet;
+        }
         readonly RigBatcher _batcher = new RigBatcher();
-        float _ankleRest;                     // ankle joint height above the sole, rig units
+        readonly List<Actor> _actors = new List<Actor>();
+        int _who;                                   // 0 adult, 1 child
+        Actor Me => _actors[_who];
+        Skeleton _rig => Me.Rig;
+        Animator _anim => Me.Anim;
+        AnimLayer _idle => Me.Idle;
+        AnimLayer _walk => Me.Walk;
+        AnimLayer _sit => Me.Sit;
+        AnimLayer _restHands => Me.RestHands;
+        OsmosisAnimationBridge _bridge => Me.Bridge;
+        TwoBoneIk _legL => Me.LegL;
+        TwoBoneIk _legR => Me.LegR;
+        Matrix[] _joints => Me.Joints;
+        Matrix[] _parts => Me.Parts;
+        Matrix[] _scratch => Me.Scratch;
+        Pose _pose => Me.Pose;
+        float _ankleRest => Me.AnkleRest;
+        int _spine => Me.Spine;
+        Vector3 _shoulderRCells => Me.ShoulderRCells;
+        float _armCells => Me.ArmCells;
 
         Vector3 _pos; float _yaw = -MathF.PI / 2 + 0.6f, _lastGround;
         bool _moving, _sitting;
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
+        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -116,11 +141,40 @@ namespace HeroWorldDemo
             if (arg == "--lit") { _startLit = true; return true; }                // start with the torch lit
             if (arg == "--wet") { _startWet = true; return true; }                // start soaked (to watch the drying)
             if (arg == "--wade") { _wade = true; return true; }                    // start on the east bank and walk west through the stream (for screenshots)
+            if (arg == "--child") { _startChild = true; return true; }              // start as the child
+            if (arg == "--aim") { var c = next().Split(','); _aimScripted = new Vector3(float.Parse(c[0], System.Globalization.CultureInfo.InvariantCulture), 0f, float.Parse(c[1], System.Globalization.CultureInfo.InvariantCulture)); _aimPending = true; return true; }   // aim at this ground point x,z (for screenshots)
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
             if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z[,y]
             if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
             if (arg == "--auto") { _auto = true; return true; }                    // walk east towards the stairs and up them (for screenshots)
             return false;
+        }
+
+        Actor BuildActor(Skeleton rig, string defs)
+        {
+            var clips = ClipDb.LoadFromFiles(rig, Path.Combine(defs, "clips", "humanoid.clips.json"));
+            if (!clips.Ok) throw new InvalidDataException("Clips are invalid:\n" + string.Join("\n", clips.Diagnostics));
+            clips.Value.TryClip("idle", out var idle); clips.Value.TryClip("walk", out var walk); clips.Value.TryClip("sit", out var sit); clips.Value.TryClip("rest_hands", out var rest);
+            var a = new Actor { Rig = rig, Anim = new Animator(rig) };
+            a.Idle = a.Anim.Add(new AnimLayer("idle", new ClipSource(idle), LayerMode.Override, null, true) { BlendSeconds = 0.25f });
+            a.Walk = a.Anim.Add(new AnimLayer("walk", new ClipSource(walk), LayerMode.Override, null, false) { BlendSeconds = 0.25f, DrivesPhase = true });
+            // Posture and held items are separate layers. Sit is the legs only (a masked override, so the idle upper body keeps going underneath);
+            // rest_hands puts the hands on the thighs; the Osmosis bridge adds item poses above both, so a held item wins the arms it needs.
+            a.Sit = a.Anim.Add(new AnimLayer("sit", new ClipSource(sit), LayerMode.Override, BoneMask.Subtree(rig, "hipL", "hipR"), false) { BlendSeconds = 0.35f });
+            a.RestHands = a.Anim.Add(new AnimLayer("rest_hands", new ClipSource(rest), LayerMode.Override, BoneMask.Subtree(rig, "shoulderL", "shoulderR"), false) { BlendSeconds = 0.35f });
+            a.Anim.Add(new AnimLayer("breathing", new BreathingModifier(rig), LayerMode.Additive, null, true) { BlendSeconds = 0.25f });
+            var binds = BindingDb.LoadFromFiles(rig, clips.Value, Path.Combine(defs, "clips", "humanoid.bindings.json"));
+            if (!binds.Ok) throw new InvalidDataException("Bindings are invalid:\n" + string.Join("\n", binds.Diagnostics));
+            a.Bridge = new OsmosisAnimationBridge(a.Anim, binds.Value);     // adds its layers above the base motion
+            int sh = rig.IndexOf("shoulderR"); a.Spine = rig.IndexOf("spine");
+            a.ShoulderRCells = rig.Joints[sh].Offset / Voxel.SIZE;
+            a.ArmCells = (Math.Abs(rig.Joints[rig.IndexOf("elbowR")].Offset.Y) + Math.Abs(rig.Joints[rig.IndexOf("handR")].Offset.Y)) / Voxel.SIZE;
+            a.LegL = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL"); a.LegR = new TwoBoneIk(rig, "hipR", "kneeR", "ankleR");
+            a.Wet = new float[rig.Parts.Count];
+            a.Joints = new Matrix[rig.JointCount]; a.Parts = new Matrix[rig.Parts.Count]; a.Scratch = new Matrix[rig.JointCount]; a.Pose = rig.NewPose();
+            rig.EvaluateJoints(rig.NewPose(), Matrix.Identity, a.Scratch);
+            a.AnkleRest = a.Scratch[rig.IndexOf("ankleL")].Translation.Y;
+            return a;
         }
 
         // ---------------------------------------------------------------- scene
@@ -170,23 +224,10 @@ namespace HeroWorldDemo
         protected override void InitializeDemo()
         {
             string defs = Path.Combine(AppContext.BaseDirectory, "Defs");
-            var rigs = RigDb.LoadFromFiles(Path.Combine(defs, "rigs", "humanoid.json"));
+            var rigs = RigDb.LoadFromFiles(Path.Combine(defs, "rigs", "humanoid.json"), Path.Combine(defs, "rigs", "child.json"));
             if (!rigs.Ok) throw new InvalidDataException("Rigs are invalid:\n" + string.Join("\n", rigs.Diagnostics));
-            rigs.Value.TryRig("humanoid", out _rig);
-            var clips = ClipDb.LoadFromFiles(_rig, Path.Combine(defs, "clips", "humanoid.clips.json"));
-            if (!clips.Ok) throw new InvalidDataException("Clips are invalid:\n" + string.Join("\n", clips.Diagnostics));
-            clips.Value.TryClip("idle", out var idle); clips.Value.TryClip("walk", out var walk); clips.Value.TryClip("sit", out var sit); clips.Value.TryClip("rest_hands", out var rest);
-            _anim = new Animator(_rig);
-            _idle = _anim.Add(new AnimLayer("idle", new ClipSource(idle), LayerMode.Override, null, true) { BlendSeconds = 0.25f });
-            _walk = _anim.Add(new AnimLayer("walk", new ClipSource(walk), LayerMode.Override, null, false) { BlendSeconds = 0.25f, DrivesPhase = true });
-            // Posture and held items are separate layers. Sit is the legs only (a masked override, so the idle upper body keeps going underneath);
-            // rest_hands puts the hands on the thighs; the Osmosis bridge adds item poses above both, so a held item wins the arms it needs.
-            _sit = _anim.Add(new AnimLayer("sit", new ClipSource(sit), LayerMode.Override, BoneMask.Subtree(_rig, "hipL", "hipR"), false) { BlendSeconds = 0.35f });
-            _restHands = _anim.Add(new AnimLayer("rest_hands", new ClipSource(rest), LayerMode.Override, BoneMask.Subtree(_rig, "shoulderL", "shoulderR"), false) { BlendSeconds = 0.35f });
-            _anim.Add(new AnimLayer("breathing", new BreathingModifier(_rig), LayerMode.Additive, null, true) { BlendSeconds = 0.25f });
-            var binds = BindingDb.LoadFromFiles(_rig, clips.Value, Path.Combine(defs, "clips", "humanoid.bindings.json"));
-            if (!binds.Ok) throw new InvalidDataException("Bindings are invalid:\n" + string.Join("\n", binds.Diagnostics));
-            _bridge = new OsmosisAnimationBridge(_anim, binds.Value);     // adds its layers above the base motion
+            foreach (var id in new[] { "humanoid", "child" }) { rigs.Value.TryRig(id, out var rig); _actors.Add(BuildActor(rig, defs)); }
+            _who = _startChild ? 1 : 0;
             var packs = OsmosisDb.LoadFromFiles(Path.Combine(defs, "osmosis", "packages.json"));
             if (!packs.Ok) throw new InvalidDataException("Osmosis packages are invalid:\n" + string.Join("\n", packs.Diagnostics));
             _db = packs.Value;
@@ -195,14 +236,6 @@ namespace HeroWorldDemo
             Clock.Add(_osmosis);
             _cooldowns = new CapabilityCooldowns(_osmosis);
             _osmosis.AddSource("chair1", "environment.chair.basic", ChairX * Voxel.SIZE - 0.35f, (PlateauTop + 1) * Voxel.SIZE, ChairZ * Voxel.SIZE);
-            int sh = _rig.IndexOf("shoulderR"); _spine = _rig.IndexOf("spine");
-            _shoulderRCells = _rig.Joints[sh].Offset / Voxel.SIZE;
-            _armCells = (Math.Abs(_rig.Joints[_rig.IndexOf("elbowR")].Offset.Y) + Math.Abs(_rig.Joints[_rig.IndexOf("handR")].Offset.Y)) / Voxel.SIZE;
-            _legL = new TwoBoneIk(_rig, "hipL", "kneeL", "ankleL"); _legR = new TwoBoneIk(_rig, "hipR", "kneeR", "ankleR");
-            _wet = new float[_rig.Parts.Count];
-            _joints = new Matrix[_rig.JointCount]; _parts = new Matrix[_rig.Parts.Count]; _scratch = new Matrix[_rig.JointCount]; _pose = _rig.NewPose();
-            _rig.EvaluateJoints(_rig.NewPose(), Matrix.Identity, _scratch);
-            _ankleRest = _scratch[_rig.IndexOf("ankleL")].Translation.Y;
 
             World.AmbientColor = new Color(170, 170, 190); World.SunColor = new Color(220, 210, 185);
             LoadDefinitions();
@@ -254,6 +287,7 @@ namespace HeroWorldDemo
             if (_wade) { _pos = new Vector3(7.2f, HeightAt(7.2f, 15f), 15f); _yaw = -MathF.PI / 2; } _lastGround = _pos.Y;
             if (!float.IsNaN(_atX)) { _pos = new Vector3(_atX, HeightAt(_atX, _atZ), _atZ); _lastGround = _pos.Y; }
             if (!float.IsNaN(_faceYaw)) _yaw = _faceYaw;
+            if (_aimPending) _aimScripted = new Vector3(_aimScripted.Value.X, HeightAt(_aimScripted.Value.X, _aimScripted.Value.Z), _aimScripted.Value.Z);
             if (_startWet) Array.Fill(_wet, 1f);
             if (_startLit) { _torchLit = true; _torchFuel = TorchBurnSeconds; }
             if (_startHold != null) { var it = _items.FirstOrDefault(i => i.Id == _startHold); if (it != null) Take(it); }
@@ -365,6 +399,7 @@ namespace HeroWorldDemo
             if (_auto) move = new Vector2(1f, 0f);
             if (_wade) move = new Vector2(-1f, 0f);
             if (_walkDir != Vector2.Zero) move = _walkDir;
+            if (Pressed(Keys.C)) { _who = 1 - _who; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.R) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (Pressed(Keys.F))
             {
@@ -382,14 +417,26 @@ namespace HeroWorldDemo
             if (_dropAt >= 0 && _frame == _dropAt && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
             if (Pressed(Keys.G) && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
 
+            // Aiming: while a gun is fired or a grenade held and thrown, the hero turns to the point on the terrain under the mouse and the gun tilts to it.
+            var mouse = Mouse.GetState();
+            bool wantsAim = _held != null && (_held.Gun || _held.Grenade) && (k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire);
+            Vector3? aimAt = null;
+            if (wantsAim)
+            {
+                if (_aimScripted.HasValue) aimAt = _aimScripted;
+                else if (GraphicsDevice.Viewport.Bounds.Contains(mouse.Position) && PickGround(mouse, out var hit)) aimAt = hit;
+            }
+            _aimTarget = aimAt;
+            bool aiming = aimAt.HasValue;
+
             _moving = false;
             if (!_sitting && move != Vector2.Zero)
             {
                 move.Normalize();
                 float target = MathF.Atan2(move.X, move.Y);
                 float diff = MathHelper.WrapAngle(target - _yaw);
-                _yaw += Math.Clamp(diff, -9f * dt, 9f * dt);
-                if (MathF.Abs(diff) < 1.2f)
+                if (!aiming) _yaw += Math.Clamp(diff, -9f * dt, 9f * dt);
+                if (aiming || MathF.Abs(diff) < 1.2f)
                 {
                     _moving = true;
                     float surface = WaterSurfaceAt(_pos.X, _pos.Z);
@@ -402,6 +449,19 @@ namespace HeroWorldDemo
                     else _moving = false;
                 }
             }
+            if (aimAt.HasValue && !_sitting)
+            {
+                var to = aimAt.Value - _pos;
+                _yaw += Math.Clamp(MathHelper.WrapAngle(MathF.Atan2(to.X, to.Z) - _yaw), -14f * dt, 14f * dt);
+            }
+            if (aimAt.HasValue && _held != null && _held.Gun)
+            {
+                float horizontal = MathF.Sqrt((aimAt.Value.X - _pos.X) * (aimAt.Value.X - _pos.X) + (aimAt.Value.Z - _pos.Z) * (aimAt.Value.Z - _pos.Z));
+                float muzzleY = _heldWorldValid ? _heldWorld.Translation.Y : _pos.Y + 2.2f;
+                float want = Math.Clamp(MathF.Atan2(muzzleY - aimAt.Value.Y, Math.Max(0.5f, horizontal)), -0.3f, 1.0f);     // positive tilts the muzzle down
+                _aimPitch += (want - _aimPitch) * Math.Min(1f, 14f * dt);
+            }
+            else _aimPitch += (0f - _aimPitch) * Math.Min(1f, 10f * dt);
             {
                 float surface = WaterSurfaceAt(_pos.X, _pos.Z);
                 _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - HeightAt(_pos.X, _pos.Z));
@@ -420,15 +480,16 @@ namespace HeroWorldDemo
                 _pos.Y += (ground - _pos.Y) * Math.Min(1f, 14f * dt);       // the body eases up or down steps
             }
             _time += dt; _dt = dt;
-            if ((k.IsKeyDown(Keys.Space) || _autoFire) && _held != null && _held.Gun && _cooldowns.TryUse("weapon.fire", _time)) Fire();
-            if ((Pressed(Keys.Space) || (_autoFire && _held != null && _held.Grenade)) && _held != null && _held.Grenade && _cooldowns.TryUse("weapon.throw", _time)) Throw();
+            if ((k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire) && _held != null && _held.Gun && _cooldowns.TryUse("weapon.fire", _time)) Fire();
+            if ((Pressed(Keys.Space) || (mouse.LeftButton == ButtonState.Pressed && _prevLeft == ButtonState.Released) || (_autoFire && _held != null && _held.Grenade)) && _held != null && _held.Grenade && _cooldowns.TryUse("weapon.throw", _time)) Throw();
             if (_throwAt >= 0 && _frame == _throwAt && _held != null && _held.Grenade) Throw();
             UpdateGrenades(dt); UpdateDebris(dt); UpdateKnock(dt);
-            _prev = k;
+            _prev = k; _prevLeft = mouse.LeftButton;
             if (_messageTicks > 0) _messageTicks--;
             _osmosis.CharacterPosition = _pos;
             if (_held != null) { _held.Source.X = _pos.X; _held.Source.Y = _pos.Y; _held.Source.Z = _pos.Z; }
             _bridge.Update(_osmosis.Resolved, dt);
+            foreach (var other in _actors) if (other != Me) other.Bridge.Update(null, dt);          // the body not in use stands down
 
             _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting; _restHands.Enabled = _sitting;
             _anim.Update(dt);
@@ -465,7 +526,13 @@ namespace HeroWorldDemo
             var it = _held;
             var from = Vector3.Transform(new Vector3(0, 0.5f, 1.5f) * Voxel.SIZE, _heldWorld);
             var fwd = new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw));
-            _grenades.Add(new Grenade { Pos = from, Vel = fwd * 6.5f + new Vector3(0f, 4.2f, 0f), Fuse = FuseSeconds });
+            var vel = fwd * 6.5f + new Vector3(0f, 4.2f, 0f);
+            if (_aimTarget.HasValue)                      // thrown at the point under the mouse: a 45 degree arc whose speed fits the distance (capped)
+            {
+                var to = new Vector3(_aimTarget.Value.X - from.X, 0f, _aimTarget.Value.Z - from.Z); float d = Math.Min(to.Length(), 14f);
+                if (d > 0.1f) { float v = MathF.Sqrt(d * 9.8f), c = MathF.Sqrt(0.5f); vel = Vector3.Normalize(to) * v * c + new Vector3(0f, v * c, 0f); }
+            }
+            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds });
             _grenadePart = it.Part;
             it.Spent = true; it.Source.X = -999f; _held = null; _flags.Add("handsFree");
             Say("grenade away");
@@ -768,6 +835,23 @@ namespace HeroWorldDemo
             }
         }
 
+        // Where the mouse ray first meets the terrain (the surface point, not the voxel centre).
+        bool PickGround(MouseState m, out Vector3 hit)
+        {
+            var vp = GraphicsDevice.Viewport;
+            var near = vp.Unproject(new Vector3(m.X, m.Y, 0f), Camera.ProjectionMatrix, Camera.ViewMatrix, Matrix.Identity);
+            var far = vp.Unproject(new Vector3(m.X, m.Y, 1f), Camera.ProjectionMatrix, Camera.ViewMatrix, Matrix.Identity);
+            var dir = Vector3.Normalize(far - near);
+            for (float t = 0f; t < 250f; t += 0.1f)
+            {
+                var p = near + dir * t;
+                int x = (int)MathF.Round(p.X / Voxel.SIZE), y = (int)MathF.Round(p.Y / Voxel.SIZE), z = (int)MathF.Round(p.Z / Voxel.SIZE);
+                if (x < 0 || y < 0 || z < 0 || x >= World.X_SIZE || y >= World.Y_SIZE || z >= World.Z_SIZE) continue;
+                if (World.GetVoxel(x, y, z).Active) { hit = p; return true; }
+            }
+            hit = Vector3.Zero; return false;
+        }
+
         void Say(string text) { _message = text; _messageTicks = 90; }
         float Dist(Item i) => MathF.Sqrt((i.Source.X - _pos.X) * (i.Source.X - _pos.X) + (i.Source.Z - _pos.Z) * (i.Source.Z - _pos.Z));
 
@@ -784,13 +868,60 @@ namespace HeroWorldDemo
             it.Source.X = x; it.Source.Z = z; it.Source.Y = HeightAt(x, z) + 0.1f; _flags.Add("handsFree");
         }
 
-        // A shot: a muzzle flash and a fast tracer along the barrel. The rate comes from the package's cooldown, not from this code.
+        // A shot: a muzzle flash, then the bullet is traced along the barrel in small steps until it meets terrain, a crate or water. The rate comes from
+        // the package's cooldown, not from this code. What a hit does is local: chips and sparks and a scorch on terrain (and sometimes a flame on grass),
+        // a shove and splinters on a crate, a splash on water. The tracer particle flies exactly as far as the bullet did.
         void Fire()
         {
             var muzzle = Vector3.Transform(new Vector3(0, 0.5f, _held.Muzzle) * Voxel.SIZE, _heldWorld);
             var dir = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, _heldWorld));
             Particles.Spawn(muzzle, Vector3.Zero, 0.35f, new Color(255, 220, 120), 70, false);
-            Particles.Spawn(muzzle, dir * 0.5f, 0.14f, new Color(255, 245, 190), 330, false);      // particle speeds are per frame
+            const float Range = 40f, Step = 0.12f;
+            float travelled = Range;
+            for (float t = 0.2f; t < Range; t += Step)
+            {
+                var p = muzzle + dir * t;
+                int ix = (int)MathF.Round(p.X / Voxel.SIZE), iy = (int)MathF.Round(p.Y / Voxel.SIZE), iz = (int)MathF.Round(p.Z / Voxel.SIZE);
+                if (ix < 0 || iy < 0 || iz < 0 || ix >= World.X_SIZE || iy >= World.Y_SIZE || iz >= World.Z_SIZE) { travelled = t; break; }
+                Crate hitCrate = null;
+                foreach (var c in _crates) if (!c.Body.Burnt && Vector3.Distance(p, c.Body.Position) < CrateRadius) { hitCrate = c; break; }
+                if (hitCrate != null) { travelled = t; ShotHitsCrate(hitCrate, p, dir); break; }
+                if (World.GetVoxel(ix, iy, iz).Active) { travelled = t; ShotHitsVoxel(ix, iy, iz, p, dir); break; }
+                float surface = WaterSurfaceAt(p.X, p.Z);
+                if (surface > 0f && p.Y < surface) { travelled = t; ShotHitsWater(p); break; }
+            }
+            Particles.Spawn(muzzle, dir * 0.5f, 0.14f, new Color(255, 245, 190), Math.Max(40.0, travelled / 30.0 * 1000.0), false);      // particle speeds are per frame
+        }
+
+        void ShotHitsVoxel(int ix, int iy, int iz, Vector3 p, Vector3 dir)
+        {
+            var v = World.GetVoxel(ix, iy, iz);
+            var colour = new Color(v.TR, v.TG, v.TB);
+            for (int i = 0; i < 4; i++)                                                      // bright sparks, thrown back off the surface
+                SpawnDebris(p, -dir * 1.2f + new Vector3(_rng.NextFloat(-1.5f, 1.5f), _rng.NextFloat(0.5f, 2.2f), _rng.NextFloat(-1.5f, 1.5f)), new Color(255, 225, 140), 0.03f, 0.25f, true);
+            for (int i = 0; i < 3; i++)                                                      // chips of whatever it hit, in its own colour
+                SpawnDebris(p, -dir * 0.8f + new Vector3(_rng.NextFloat(-1.2f, 1.2f), _rng.NextFloat(0.6f, 2.0f), _rng.NextFloat(-1.2f, 1.2f)), colour, 0.05f, 0.9f, true);
+            bool burning = _chem.IsBurning(ix, iy, iz) || _chem.WetLevel(ix, iy, iz) > 0;
+            if (!burning && v.TR + v.TG + v.TB > 150)                                       // a scorch mark: the voxel darkens a little with every hit
+                World.SetVoxel(ix, iy, iz, true, v.Destructable, v.Type,
+                    new Color((int)(v.TR * 0.8f), (int)(v.TG * 0.8f), (int)(v.TB * 0.8f)), new Color((int)(v.SR * 0.8f), (int)(v.SG * 0.8f), (int)(v.SB * 0.8f)), v.Material);
+            if (_rng.NextFloat() < 0.25f) _chem.Apply("fire", ix, iy, iz);                  // grass and wood sometimes catch (the rules decide what can)
+            Telemetry.Event("shot hit", $"voxel {ix},{iy},{iz}");
+        }
+
+        void ShotHitsCrate(Crate c, Vector3 p, Vector3 dir)
+        {
+            c.Vel += dir * 2.5f;
+            for (int i = 0; i < 5; i++)
+                SpawnDebris(p, -dir * 0.6f + new Vector3(_rng.NextFloat(-1.2f, 1.2f), _rng.NextFloat(0.5f, 2.0f), _rng.NextFloat(-1.2f, 1.2f)), new Color(150, 98, 48), 0.05f, 0.9f, true);
+            Telemetry.Event("shot hit", "crate");
+        }
+
+        void ShotHitsWater(Vector3 p)
+        {
+            for (int i = 0; i < 7; i++)
+                SpawnDebris(p, new Vector3(_rng.NextFloat(-0.8f, 0.8f), _rng.NextFloat(1.2f, 2.8f), _rng.NextFloat(-0.8f, 0.8f)), new Color(150, 200, 255), 0.04f, 0.55f, true);
+            Telemetry.Event("shot hit", "water");
         }
 
         // The item's frame while held: a ready position in front of the chest, riding on the spine joint.
@@ -799,7 +930,7 @@ namespace HeroWorldDemo
             _rig.EvaluateJoints(_pose, root, _scratch);
             float f = _armCells / 10f;
             var origin = new Vector3(_shoulderRCells.X * 0.35f, _shoulderRCells.Y - 2f * f, 5f * f) * Voxel.SIZE;
-            return Matrix.CreateRotationX(it.Pitch) * Matrix.CreateScale(f) * Matrix.CreateTranslation(origin) * _scratch[_spine];
+            return Matrix.CreateRotationX(it.Pitch + (it.Gun ? _aimPitch : 0f)) * Matrix.CreateScale(f) * Matrix.CreateTranslation(origin) * _scratch[_spine];
         }
 
         Matrix Root => Matrix.CreateScale(Scale) * Matrix.CreateRotationY(_yaw) * Matrix.CreateTranslation(_pos);
@@ -936,7 +1067,9 @@ namespace HeroWorldDemo
             yield return "W A S D = Move";
             yield return "F = Pick up / swap / sit";
             yield return "G = Drop";
+            yield return "MOUSE = Aim (hold SPACE or click)";
             yield return "SPACE = Fire / throw";
+            yield return "C = Adult / child";
             yield return "R = Reset world";
         }
 
@@ -944,7 +1077,7 @@ namespace HeroWorldDemo
         {
             yield return "HERO WORLD (stairs, items, water, fire)";
             yield return _sitting ? "sitting (F or move to stand)" : Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? "walking" : "standing";
-            yield return _held != null ? $"holding {_held.Id}" : "hands free";
+            yield return $"body: {(_who == 0 ? "adult" : "child")}   " + (_held != null ? $"holding {_held.Id}" : "hands free");
             yield return $"torch: {(_items.Any(i => i.Id == "stick1") && _torchLit ? $"lit ({_torchFuel:0}s)" : "unlit")}   fire cells {_adapter.ActiveEmitters}";
             yield return $"water {_waterDepth:0.00}  wetness {AverageWet():0.00}{(_flags.Contains("wet") ? " (wet)" : "")}";
             if (_messageTicks > 0) yield return _message;
