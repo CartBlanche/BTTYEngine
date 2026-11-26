@@ -22,6 +22,7 @@ namespace BTTYSim
     ///   rig info FILE [RIGID]       parts, joints, quads and bytes of a rig or baked model
     ///   rig bake FILE.json RIGID OUT.bvm   bake a rig into the compact, checked model format
     ///   rig export-vox FILE.json RIGID OUT.vox   write the rig's parts as named models for editing in MagicaVoxel
+    ///   feet [--defs DIR] [--rig humanoid|child|all]   measure foot placement (touchdown error, drift, penetration, floating, hip smoothness) over flat ground and stairs
     ///   run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE]
     ///                               run a chemistry scenario and print counters and the state hash
     /// PATH is a .json file or a directory (all *.json inside, in name order).
@@ -42,6 +43,7 @@ namespace BTTYSim
                     case "osmosis": return OsmosisCommand(args.Skip(1).ToArray());
                     case "rig": return RigCommand(args.Skip(1).ToArray());
                     case "vox": return VoxCommand(args.Skip(1).ToArray());
+                    case "feet": return FeetCommand(args.Skip(1).ToArray());
                     default: return Usage();
                 }
             }
@@ -199,9 +201,45 @@ namespace BTTYSim
             }
         }
 
+        // ---- foot placement measurements ----
+
+        static int FeetCommand(string[] a)
+        {
+            string defs = null, which = "all";
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] == "--defs" && i + 1 < a.Length) defs = a[++i];
+                else if (a[i] == "--rig" && i + 1 < a.Length) which = a[++i];
+                else throw new ArgumentException("unknown argument " + a[i]);
+            }
+            if (defs == null)
+            {
+                var dir = AppContext.BaseDirectory;
+                while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "rigs", "humanoid.json"))) dir = Path.GetDirectoryName(dir);
+                if (dir == null) throw new ArgumentException("could not find Demos/Defs; pass --defs DIR");
+                defs = Path.Combine(dir, "Demos", "Defs");
+            }
+            var rigs = RigDb.LoadFromFiles(Path.Combine(defs, "rigs", "humanoid.json"), Path.Combine(defs, "rigs", "child.json"));
+            if (!rigs.Ok) { foreach (var d in rigs.Diagnostics) Console.Error.WriteLine(d); return 1; }
+            foreach (var id in new[] { "humanoid", "child" })
+            {
+                if (which != "all" && which != id) continue;
+                rigs.Value.TryRig(id, out var rig);
+                var clips = ClipDb.LoadFromFiles(rig, Path.Combine(defs, "clips", "humanoid.clips.json"));
+                if (!clips.Ok) { foreach (var d in clips.Diagnostics) Console.Error.WriteLine(d); return 1; }
+                clips.Value.TryClip("walk", out var walk);
+                var harness = new LocomotionHarness(rig, walk);
+                Console.WriteLine($"== {id}: walk clip cycle {harness.Contacts.Cycle:0.00} s, planted {harness.Contacts.PlantedFractionLeft:P0} / {harness.Contacts.PlantedFractionRight:P0}, " +
+                                  $"the planted foot is still when the body moves at {harness.Contacts.NaturalSpeed:0.00} units/s (the demo walks at 2.40; the speed column is ground/natural)");
+                Console.Write(LocomotionHarness.Table(harness.RunAll(new SinkOnlyFootPlanter(rig))));
+                Console.WriteLine("(distances in centimetres at human scale, 60 cm to the world unit; accel is hip height acceleration in units/s^2; stretch is the largest leg bone length change)");
+            }
+            return 0;
+        }
+
         static int Usage()
         {
-            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | osmosis lint PATH... | osmosis trace PATH --source ID:PACKAGE@x,y,z [--source ...] --at x,y,z [--flags a,b] [--walk x,y,z] [--steps N] | vox info FILE.vox | vox render FILE.vox MODEL OUT.png | rig validate FILE | rig info FILE [RIGID] | rig bake FILE.json RIGID OUT.bvm | rig export-vox FILE.json RIGID OUT.vox | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
+            Console.Error.WriteLine("usage: BTTYSim validate PATH... | explain A B --defs PATH | run --defs PATH [--scenario grass-field] [--steps N] [--seed S] [--size N] [--dump FILE] | osmosis lint PATH... | osmosis trace PATH --source ID:PACKAGE@x,y,z [--source ...] --at x,y,z [--flags a,b] [--walk x,y,z] [--steps N] | vox info FILE.vox | vox render FILE.vox MODEL OUT.png | feet [--defs DIR] [--rig humanoid|child|all] | rig validate FILE | rig info FILE [RIGID] | rig bake FILE.json RIGID OUT.bvm | rig export-vox FILE.json RIGID OUT.vox | water [--steps N] [--rate N] [--iterations N] [--film N] [--prefill 1] [--probe X,Z] [--map 1]");
             return 2;
         }
 

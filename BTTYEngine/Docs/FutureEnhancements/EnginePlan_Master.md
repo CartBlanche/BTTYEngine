@@ -532,3 +532,38 @@ Build order if wanted: states plus the held set (small), hand occupancy and dual
 5. **Physics-driven walking stays out of scope.** Agreed (the ragdoll work, A4.7, is separate).
 
 **Order is unchanged:** S0 (the measuring harness and the baseline of today's system), then S1 to S5. Nothing started.
+
+**Stairs S0 done: the measuring harness and the baseline (2026-11-26).** New engine code: `IGroundProbe` and `GroundHit` (the ground under a point inside a search window), `FlatGround`, `StairProfile` (a synthetic flight, up or down); `ClipContacts` (when each foot is planted in a clip and the speed at which a planted foot is still in the world, worked out from the clip); `IFootSolver` with `SinkOnlyFootPlanter` (today's demo behaviour, copied faithfully, as the baseline); `LocomotionHarness` (drives a rig and the walk clip at 60 Hz over a scenario with no graphics and measures every foot) and `FootReport`; the command `BTTYSim feet [--defs DIR] [--rig humanoid|child|all]` prints the table; 9 new tests (438 in the suite) check the instrument (stair heights, the probe window, stance fractions, determinism, a control case) and pin the baseline's weaknesses loosely. Distances are reported in centimetres at human scale (60 cm to the world unit).
+
+Baseline, today's system (`BTTYSim feet`):
+
+```
+== humanoid: walk clip cycle 1.20 s, planted 41% / 41%, the planted foot is still when the body moves at 2.62 units/s (the demo walks at 2.40; the speed column is ground/natural)
+scenario                   solver              td td err cm    max drift cm    max pen cm float cm   accel stretch       speed
+flat walk                  sink-only (today)    9       6.7    7.5     21.5   23.0    7.6      5.3       4    0.0%   2.4/ 2.6
+stairs up (0.5 x 1.0)      sink-only (today)    9       4.0    7.5     19.3   23.0   37.5     31.8     420    0.0%   2.4/ 2.6
+stairs down (0.5 x 1.0)    sink-only (today)    9      14.6   37.7     24.4   32.0   25.5     34.3     420    0.0%   2.4/ 2.6
+fine up (0.22 x 0.44)      sink-only (today)    8       5.6   14.0     18.5   23.0   25.5     17.5     185    0.0%   2.4/ 2.6
+fine down (0.22 x 0.44)    sink-only (today)    8      14.4   34.6     23.4   29.3   16.3     23.7     185    0.0%   2.4/ 2.6
+run up (0.5 x 1.0)         sink-only (today)   13       4.7    7.5     21.5   24.9   38.7     29.0     417    0.0%   4.8/ 5.2
+(distances in centimetres at human scale, 60 cm to the world unit; accel is hip height acceleration in units/s^2; stretch is the largest leg bone length change)
+== child: walk clip cycle 1.20 s, planted 48% / 48%, the planted foot is still when the body moves at 1.44 units/s (the demo walks at 2.40; the speed column is ground/natural)
+scenario                   solver              td td err cm    max drift cm    max pen cm float cm   accel stretch       speed
+flat walk                  sink-only (today)    9       4.5    5.1     22.8   24.2   10.3      3.6       4    0.0%   2.4/ 1.4
+stairs up (0.5 x 1.0)      sink-only (today)    9       6.5   31.6     25.2   31.7   40.3      6.9     420    0.0%   2.4/ 1.4
+stairs down (0.5 x 1.0)    sink-only (today)    9      11.7   35.3     21.8   24.2   20.5     33.7     420    0.0%   2.4/ 1.4
+fine up (0.22 x 0.44)      sink-only (today)    8       2.8    5.1     24.8   30.4   25.9      8.3     185    0.0%   2.4/ 1.4
+fine down (0.22 x 0.44)    sink-only (today)    8       9.2   20.4     21.4   24.2   16.3     19.8     185    0.0%   2.4/ 1.4
+run up (0.5 x 1.0)         sink-only (today)   13       3.3    4.9     22.1   29.3   41.1     14.8     417    0.0%   4.8/ 2.9
+(distances in centimetres at human scale, 60 cm to the world unit; accel is hip height acceleration in units/s^2; stretch is the largest leg bone length change)
+```
+
+**Findings, and what they change in S1 to S3.**
+1. **The feet slide on flat ground, a lot: 18 to 25 cm of drift per step**, and 35 to 38 cm on the stairs going down. Even the control case (no solver, body moving at exactly the clip's natural speed) drifts 18 cm, because the clip swings the leg on an arc at a varying speed. So matching speed is not enough: the foot must be **locked** by IK (S1), as planned.
+2. **The speeds do not match**, and by a different amount per body. The planted foot is still in the world when the adult moves at 2.62 units/s and the child at 1.44; the demo walks both at 2.40, so the child slides about 40 percent too fast. S1 therefore also needs **speed matching**: the walk playback rate is `groundSpeed / naturalSpeed` (or the stride is scaled) per rig, from `ClipContacts.NaturalSpeed`, so the lock has little to correct.
+3. **Going down is much worse than going up:** the foot hangs 34 cm over the lower step and the touchdown error is 38 cm, against 8 cm going up (S2's swing targeting and the pelvis spring). **The toe sinks 25 cm into the step** on the coarse stairs: S1 and S2 must treat three points per foot (heel, ankle, toe), not just the ankle.
+4. **The hips pop:** about 420 units/s squared at each riser on the coarse stairs and 185 on the fine ones (the exponential ease to the ground height). S1's pelvis spring replaces it; the target is under about 60.
+5. **The adult clip has no foot clearly planted for about 18 percent of the cycle** (the knee flexion in the swing makes both ankles move forward together), so contacts derived from foot motion are not reliable for it. S1 needs **explicit contact data in the clip file** (`contacts` per foot, in the cycle's phase) and a validator error for a clip with a flight phase (neither foot planted) or a double stance that is too long; `ClipContacts` stays as the tool that proposes values.
+6. **No solver may stretch a leg:** bone length change is under 1 percent in every scenario for today's system and is now a test every solver must pass.
+
+**Exit criteria, now with numbers to beat** (human-scale cm): touchdown error under 1 (today 4 to 15), planted drift under 1 (today 18 to 25), penetration under 0.2 (today 4 to 38), floating while planted under 1 (today 5 to 34), hip acceleration under 60 (today 185 to 420). Child and adult, all six scenarios. The harness runs all of them; S1 begins by writing the new solver against `IFootSolver`.
