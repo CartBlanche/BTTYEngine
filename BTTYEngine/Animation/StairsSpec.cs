@@ -10,7 +10,7 @@ namespace BTTYEngine.Animation
     public sealed class StairsSpec
     {
         /// <summary>Where the foot that meets the first riser should land, along the way, from the riser's edge (negative: short of it). Going up and going down.</summary>
-        public float EntryMarkUp { get; set; } = -0.03f;
+        public float EntryMarkUp { get; set; } = 0.35f;
         public float EntryMarkDown { get; set; } = 0.27f;
         /// <summary>The most the walk rate may be nudged before the stairs (0.25 is 25 percent).</summary>
         public float ApproachMaxScale { get; set; } = 0.25f;

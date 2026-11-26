@@ -280,6 +280,21 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void GoingUpStairsAtAnyAngleStaysCleanBecauseALandingIsMovedOffTheNosing()
+        {
+            var h = Harness("humanoid"); float worstTd = 0f, worstFloat = 0f, worstPen = 0f;
+            foreach (float deg in new[] { 0f, 20f, 45f, 70f, -45f })
+                foreach (float off in new[] { 0f, 0.5f })
+                {
+                    float a = deg * MathF.PI / 180f;
+                    var r = h.Run(new FootScenario { Name = "x", Ground = StairProfile.Up(3f + off, 0.5f, 1f, 6), StartX = 0f, Speed = 2.4f, Seconds = 12f / (2.4f * MathF.Cos(a)), Heading = a }, new FootStepSolver(h.Rig) { ApproachAdjust = true });
+                    worstTd = Math.Max(worstTd, FootReport.Cm(r.TouchdownErrorMax)); worstFloat = Math.Max(worstFloat, FootReport.Cm(r.FloatPlantedMax)); worstPen = Math.Max(worstPen, FootReport.Cm(r.PenetrationMax));
+                }
+            _out.WriteLine($"up at angles: touchdown {worstTd:0.0} cm, float {worstFloat:0.0} cm, penetration {worstPen:0.0} cm");
+            Assert.True(worstTd < 3f && worstFloat < 10f && worstPen < 1.5f, $"touchdown {worstTd:0.0}, float {worstFloat:0.0}, penetration {worstPen:0.0}");
+        }
+
+        [Fact]
         public void OnTheFlatTheSteppingSolverKeepsTheHipsNearTheClipsOwnHeightSoTheLegsAreNotBentMoreThanTheWalkSays()
         {
             var h = Harness("humanoid"); var solver = new FootStepSolver(h.Rig); double sNow = 0, sClip = 0; int n = 0;

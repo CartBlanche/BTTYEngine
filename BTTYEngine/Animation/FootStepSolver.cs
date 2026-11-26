@@ -55,13 +55,17 @@ namespace BTTYEngine.Animation
         /// <summary>Move each landing off a nosing (and with <see cref="CentreTreads"/> to the centre of its tread) instead of wherever the stride falls. Experimental and off by default:
         /// it helped the foot that straddled a nosing going up but made the hips bob and the feet drift (see the stairs plan), so it waits for the approach logic. The landing target moves by at most <see cref="MaxSnap"/> along the direction of travel.</summary>
         public bool SnapToTread { get; set; }
+        /// <summary>Landings are moved off a nosing (going up) when asked for with <see cref="SnapToTread"/>, and always with the approach adjustment, which is built for it (its landing mark is on the first tread).</summary>
+        bool Snapping => SnapToTread || ApproachAdjust;
         /// <summary>Inside this long before touchdown the landing target is frozen, so a prediction that wobbles across a nosing cannot send the foot to another tread.</summary>
         public float FreezeSeconds { get; set; } = 0.25f;
         /// <summary>Snapping is only trusted going up or level for now: going down it makes the next landing too far for the leg and the hips have to jump (see the stairs plan).</summary>
         /// <summary>Also pull each landing to the centre of its tread, one foot per tread (off by default: it made the hips bob and the feet drift, see the stairs plan); without it a landing is only moved off a nosing.</summary>
         public bool CentreTreads { get; set; }
+        /// <summary>With <see cref="SnapAscendingOnly"/>: a landing is moved off a nosing only when it is at least this much higher than the supporting foot's surface (going up; a descent and level ground are left alone).</summary>
+        public float SnapMinRise { get; set; } = 0.1f;
         public bool SnapAscendingOnly { get; set; } = true;
-        public float MaxSnap { get; set; } = 0.25f;
+        public float MaxSnap { get; set; } = 0.35f;
         public float ReachMargin { get; set; } = 0.985f;
         public float SwingFlatten { get; set; } = 0.75f;
         public float StrainTolerance { get; set; } = 0.012f;
@@ -79,7 +83,7 @@ namespace BTTYEngine.Animation
         /// phase. Off by default; the host multiplies its playback rate by <see cref="RateScale"/> each frame.</summary>
         public bool ApproachAdjust { get; set; }
         /// <summary>Where the ankle should land relative to the first riser (along the direction of travel, world units) when going up and when going down, and the largest nudge to the rate.</summary>
-        public float ApproachMarkUp { get; set; } = -0.03f;
+        public float ApproachMarkUp { get; set; } = 0.35f;
         public float ApproachMarkDown { get; set; } = 0.27f;
         public float ApproachMaxScale { get; set; } = 0.25f;
         public float RateScale { get; private set; } = 1f;
@@ -212,9 +216,9 @@ namespace BTTYEngine.Animation
                     // If the foot lands where it was predicted to, keep the height that was predicted: re-probing a foot that straddles an edge could move the lock by a whole
                     // step at the instant of touchdown, and the hips, which have been heading for the predicted height, would be thrown.
                     float lockX = a0[f].X, lockZ = a0[f].Z;
-                    if (st.HadLanding && new Vector2(a0[f].X - st.PrevLanding.X, a0[f].Z - st.PrevLanding.Z).Length() < 0.5f) { surf = st.PrevLandSurface; if (SnapToTread) { lockX = st.PrevLanding.X; lockZ = st.PrevLanding.Z; } }
+                    if (st.HadLanding && new Vector2(a0[f].X - st.PrevLanding.X, a0[f].Z - st.PrevLanding.Z).Length() < 0.5f) { surf = st.PrevLandSurface; if (Snapping) { lockX = st.PrevLanding.X; lockZ = st.PrevLanding.Z; } }
                     st.LandPitch = st.SwingPitch;
-                    if (st.HadLanding && SnapToTread && new Vector2(a0[f].X - st.PrevLanding.X, a0[f].Z - st.PrevLanding.Z).Length() < 0.5f) { st.LockRun = st.PrevLandRun; st.LockCentre = st.PrevLandCentre; } else { st.LockRun = 0f; st.LockCentre = new Vector2(lockX + fwd.X * footCentre, lockZ + fwd.Z * footCentre); }
+                    if (st.HadLanding && Snapping && new Vector2(a0[f].X - st.PrevLanding.X, a0[f].Z - st.PrevLanding.Z).Length() < 0.5f) { st.LockRun = st.PrevLandRun; st.LockCentre = st.PrevLandCentre; } else { st.LockRun = 0f; st.LockCentre = new Vector2(lockX + fwd.X * footCentre, lockZ + fwd.Z * footCentre); }
                     st.RawCentre = new Vector2(a0[f].X + fwd.X * footCentre, a0[f].Z + fwd.Z * footCentre);
                     st.Lock = new Vector3(lockX, surf + restW, lockZ); st.HasLock = true; st.Strain = 0f; st.LockSurface = surf; st.HipToAnkle = hips0 - a0[f].Y;
                 }
@@ -232,7 +236,7 @@ namespace BTTYEngine.Animation
                     float surf = Surface(lx, lz);
                     st.LandRun = 0f; st.LandCentre = new Vector2(lx + fwd.X * footCentre, lz + fwd.Z * footCentre);
                     if (st.HadLanding && until < FreezeSeconds) { lx = st.PrevLanding.X; lz = st.PrevLanding.Z; surf = st.PrevLandSurface; st.LandRun = st.PrevLandRun; st.LandCentre = st.PrevLandCentre; }       // committed: the foot is on its way, the target stops moving
-                    else if (SnapToTread && (!SnapAscendingOnly || !_foot[1 - f].HasLock || surf >= _foot[1 - f].LockSurface - 0.01f))
+                    else if (Snapping && (!SnapAscendingOnly || !_foot[1 - f].HasLock || surf >= _foot[1 - f].LockSurface + SnapMinRise))
                     {
                         float px = lx + fwd.X * footCentre, pz = lz + fwd.Z * footCentre;
                         var sup = _foot[1 - f];
