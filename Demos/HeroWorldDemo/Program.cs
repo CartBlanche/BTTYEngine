@@ -104,15 +104,19 @@ namespace HeroWorldDemo
             for (int s = 1; s <= 2; s++)
                 for (int x = PlateauX - 2 * (3 - s); x < PlateauX - 2 * (3 - s) + 2; x++) for (int z = 28; z < 36; z++)
                     for (int y = 1; y <= s; y++) Put(x, y, z, y == s ? new Color(175, 170, 158) : new Color(125, 118, 105));
-            // A chair: a seat one voxel high and a three-voxel back, facing west.
+            // A chair: a seat one voxel high and two deep (shorter than the thighs, so the knees clear the front edge), a three-voxel back, facing west.
             var wood = new Color(130, 85, 50); var cushion = new Color(170, 50, 50);
             int top = PlateauTop;
-            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
+            for (int dx = 0; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
             {
                 Put(ChairX + dx, top + 1, ChairZ + dz, cushion, wood);
                 _blocked.Add((ChairX + dx, ChairZ + dz));
             }
-            for (int dz = -1; dz <= 1; dz++) for (int y = top + 2; y <= top + 4; y++) Put(ChairX + 1, y, ChairZ + dz, wood);
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                _blocked.Add((ChairX + 2, ChairZ + dz));
+                for (int y = top + 1; y <= top + 4; y++) Put(ChairX + 2, y, ChairZ + dz, wood);
+            }
         }
 
         // Surface height at a world position: the top of the highest voxel in that column.
@@ -138,13 +142,13 @@ namespace HeroWorldDemo
 
         // ---------------------------------------------------------------- hero
 
-        Vector3 SeatPos => new Vector3((ChairX + 0.35f) * Voxel.SIZE, (PlateauTop + 1) * Voxel.SIZE + Voxel.HALF_SIZE, ChairZ * Voxel.SIZE);
-        bool NearChair => !_sitting && Vector3.Distance(new Vector3(_pos.X, 0, _pos.Z), new Vector3(SeatPos.X - 1.1f, 0, SeatPos.Z)) < 1.6f;
+        Vector3 SeatPos => new Vector3((ChairX + 0.5f) * Voxel.SIZE, (PlateauTop + 1) * Voxel.SIZE + Voxel.HALF_SIZE, ChairZ * Voxel.SIZE);
+        bool NearChair => !_sitting && Vector3.Distance(new Vector3(_pos.X, 0, _pos.Z), new Vector3(SeatPos.X - 0.85f, 0, SeatPos.Z)) < 0.75f;
 
         void Sit() { _sitting = true; _pos = SeatPos; _yaw = -MathF.PI / 2; _lastGround = _pos.Y; }
         void Stand()
         {
-            _sitting = false; _pos = new Vector3(SeatPos.X - 1.3f, 0, SeatPos.Z); _pos.Y = HeightAt(_pos.X, _pos.Z); _lastGround = _pos.Y;
+            _sitting = false; _pos = new Vector3(SeatPos.X - 0.9f, 0, SeatPos.Z); _pos.Y = HeightAt(_pos.X, _pos.Z); _lastGround = _pos.Y;
         }
 
         protected override void UpdateDemo(GameTime gameTime)
