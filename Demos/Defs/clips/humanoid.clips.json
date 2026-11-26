@@ -1,6 +1,7 @@
 // Clips for the humanoid rig. Keyframes are euler [pitch X, yaw Y, roll Z] in degrees per joint; times are seconds; a joint with no track keeps its rest rotation.
 // walk, idle and wave override; hunch is additive (a stoop laid over any base motion). The walk is the earlier sine walk, sampled every eighth of a cycle.
 // sit is the legs of a seated pose (thighs level, knees bent) and rest_hands is the arms resting on the thighs; they are separate layers so a held item's arm pose can sit above the hands.
+// reload is the support (left) arm dropping to the belt for the magazine and coming back, played over the aim pose while a reload runs.
 // aim_pistol and aim_rifle are arm poses that animation bindings switch on while a weapon package is granted (see humanoid.bindings.json).
 
 {
@@ -1537,6 +1538,16 @@
     "shoulderL": [ { "t": 0, "euler": [-30, 0, 12] }, { "t": 1.0, "euler": [-30, 0, 12] } ],
     "elbowR": [ { "t": 0, "euler": [-100, 0, 0] }, { "t": 1.0, "euler": [-100, 0, 0] } ],
     "elbowL": [ { "t": 0, "euler": [-100, 0, 0] }, { "t": 1.0, "euler": [-100, 0, 0] } ]
+   }
+  },
+  {
+   "id": "reload",
+   "duration": 1.0,
+   "loop": false,
+   "additive": false,
+   "tracks": {
+    "shoulderL": [ { "t": 0, "euler": [-70, 0, 14] }, { "t": 0.3, "euler": [-8, 0, 18] }, { "t": 0.55, "euler": [-12, 0, 16] }, { "t": 0.8, "euler": [-50, 0, 12] }, { "t": 1.0, "euler": [-70, 0, 14] } ],
+    "elbowL": [ { "t": 0, "euler": [-40, 0, 0] }, { "t": 0.3, "euler": [-100, 0, 0] }, { "t": 0.55, "euler": [-95, 0, 0] }, { "t": 0.8, "euler": [-60, 0, 0] }, { "t": 1.0, "euler": [-40, 0, 0] } ]
    }
   }
  ]

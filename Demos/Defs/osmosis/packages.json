@@ -25,7 +25,7 @@
       "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
       "capabilities": [
         { "capabilityId": "weapon.fire",   "inputHints": ["fire"],   "animationTags": ["aim_pistol", "recoil_light"], "ikHints": { "rightHand": "grip_r", "leftHand": "support_l" }, "cooldownSeconds": 0.25 },
-        { "capabilityId": "weapon.reload", "inputHints": ["reload"], "animationTags": ["reload_pistol"] }
+        { "capabilityId": "weapon.reload", "conflictGroup": "weapon.reload", "inputHints": ["reload"], "cooldownSeconds": 1.2 }
       ]
     },
     {
@@ -38,7 +38,8 @@
       "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
       "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
       "capabilities": [
-        { "capabilityId": "weapon.fire", "inputHints": ["fire"], "animationTags": ["aim_rifle", "recoil_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "foregrip_l" }, "cooldownSeconds": 0.12 }
+        { "capabilityId": "weapon.fire", "inputHints": ["fire"], "animationTags": ["aim_rifle", "recoil_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "foregrip_l" }, "cooldownSeconds": 0.12 },
+        { "capabilityId": "weapon.reload", "conflictGroup": "weapon.reload", "inputHints": ["reload"], "cooldownSeconds": 2.0 }
       ]
     },
     {
@@ -55,20 +56,20 @@
       ]
     },
     {
-      "id": "carry.crate.large",
-      "displayName": "Large crate",
+      "id": "carry.chest.large",
+      "displayName": "Treasure chest",
       "sourceKind": "item",
       "priority": 6,
-      // No conflictGroup: a group is per package, so every capability of a package shares it and only one of them can win. This package grants two
-      // capabilities, so each stays in its own group (its capability id); only the held item grants anyway, so nothing else competes.
+      "conflictGroup": "weapon.primary",
       "stackMode": "exclusive",
       "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
       "evictionRules": { "lingerSeconds": 0.3, "hardEvictDistance": 4.0 },
       // Carrying a heavy thing changes more than the arms: both hands take its sides, the back arches (the animation tag), the hero is slowed
       // (movement.burdened, read by the movement code), and sitting is not offered while it is carried (the chair says "!burdened").
+      // The package's group (weapon.primary: only one carried thing at a time) holds carry.heavy; burdened names its own group so it is not blocked by it.
       "capabilities": [
         { "capabilityId": "carry.heavy", "animationTags": ["carry_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "grip_l" } },
-        { "capabilityId": "movement.burdened" }
+        { "capabilityId": "movement.burdened", "conflictGroup": "movement.burden" }
       ]
     },
     {

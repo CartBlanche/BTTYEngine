@@ -147,6 +147,7 @@ namespace BTTYEngine.Osmosis
                     else if (capReg.Count > 0 && !capReg.Contains(c.CapabilityId)) diags.Add(new Diagnostic(Severity.Error, "OSM023", "capabilityId is not in the capability registry.", cw));
                     if (!ids.Add(c.CapabilityId)) diags.Add(new Diagnostic(Severity.Error, "OSM022", "Duplicate capabilityId in this package.", cw));
                     if (c.CooldownSeconds < 0f || float.IsNaN(c.CooldownSeconds)) diags.Add(new Diagnostic(Severity.Error, "OSM025", "cooldownSeconds must be 0 or more.", cw));
+                    if (!string.IsNullOrEmpty(c.ConflictGroup) && !IsValidId(c.ConflictGroup)) diags.Add(new Diagnostic(Severity.Error, "OSM030", $"conflictGroup '{c.ConflictGroup}' must be dotted lowercase.", cw));
                     foreach (var f in c.Conditions ?? new List<string>())
                     {
                         string flag = f != null && f.Length > 1 && f[0] == '!' ? f.Substring(1) : f;     // "!seated" means the flag must not be set
@@ -161,9 +162,13 @@ namespace BTTYEngine.Osmosis
                         AnimationTags = (c.AnimationTags ?? new List<string>()).ToArray(),
                         IkHints = c.IkHints ?? new Dictionary<string, string>(),
                         CooldownSeconds = c.CooldownSeconds,
+                        ConflictGroup = string.IsNullOrEmpty(c.ConflictGroup) ? null : c.ConflictGroup,
                     });
                 }
-                // Contradictory metadata: in one package, two capabilities cannot be both exclusive-grouped and listed twice (duplicates caught above).
+                // A package-level conflict group is shared by every capability that does not name its own, and only one capability can win a group, so a
+                // package that puts two capabilities in one group silently loses one of them (a pistol whose reload never appeared). Say so.
+                if (!string.IsNullOrEmpty(p.ConflictGroup) && p.Capabilities.Count(c => c != null && string.IsNullOrEmpty(c.ConflictGroup)) > 1)
+                    diags.Add(new Diagnostic(Severity.Warning, "OSM031", $"conflictGroup '{p.ConflictGroup}' is shared by several capabilities, and only one of them can win it. Give the others their own conflictGroup, or drop the package-level one.", where));
             }
 
             if (diags.Count(d => d.Severity == Severity.Error) > errorsBefore) return null;

@@ -18,6 +18,8 @@ namespace BTTYEngine.Osmosis
         public IReadOnlyList<string> AnimationTags { get; init; } = Array.Empty<string>();
         public IReadOnlyDictionary<string, string> IkHints { get; init; } = new Dictionary<string, string>();
         public float CooldownSeconds { get; init; }
+        /// <summary>When set, overrides the package's conflict group for this capability. The group a capability competes in is this, else the package's, else its own id.</summary>
+        public string ConflictGroup { get; init; }
     }
 
     /// <summary>A validated, immutable knowledge package (Osmosis.md section 6.1).</summary>

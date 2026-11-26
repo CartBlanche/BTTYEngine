@@ -107,7 +107,7 @@ namespace BTTYEngine.Osmosis
                 var pkg = cand.Source.Package;
                 foreach (var cap in pkg.Capabilities)
                 {
-                    string group = pkg.ConflictGroup ?? cap.CapabilityId;
+                    string group = cap.ConflictGroup ?? pkg.ConflictGroup ?? cap.CapabilityId;
                     bool ok = true;
                     foreach (var need in cap.Conditions) if (!ConditionMet(need, flags)) { ok = false; break; }
                     if (!ok)

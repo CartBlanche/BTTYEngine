@@ -333,3 +333,8 @@ Status legend:
    - `weapon.pistol.basic`
    - `environment.stairs.standard`
 6. Integrate with one demo character loop.
+
+
+## Conflict groups per capability (added with the Hero World reload fix)
+
+A capability competes in this group: its own `conflictGroup` if it names one, else its package's, else its own id. Only one capability can win a group, so **a package-level group shared by several capabilities silently loses all but one of them**; a pistol with `weapon.fire` and `weapon.reload` in the package group `weapon.primary` never offered its reload. Put the capabilities that must not block each other in their own groups (`"conflictGroup": "weapon.reload"` on the reload capability: a pistol's and a rifle's reloads still compete with each other, but not with firing). The loader now warns (`OSM031`) when a package group is shared by more than one capability that does not name its own, and checks a capability-level group's format like the package-level one (`OSM030`).

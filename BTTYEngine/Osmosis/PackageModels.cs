@@ -52,6 +52,8 @@ namespace BTTYEngine.Osmosis
         [JsonPropertyName("animationTags")] public List<string> AnimationTags { get; set; }
         [JsonPropertyName("ikHints")] public Dictionary<string, string> IkHints { get; set; }
         [JsonPropertyName("cooldownSeconds")] public float CooldownSeconds { get; set; }
+        /// <summary>Optional: this capability competes in this group instead of the package's own. Lets a package grant several capabilities that must not block one another.</summary>
+        [JsonPropertyName("conflictGroup")] public string ConflictGroup { get; set; }
     }
 
     [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true)]

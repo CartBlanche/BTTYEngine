@@ -119,6 +119,23 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void ASharedPackageGroupWithSeveralCapabilitiesWarnsAndACapabilityGroupFixesIt()
+        {
+            var shared = Osm.Load("{\"packages\":[" + Osm.Pkg("weapon.pistol", group: "weapon.primary",
+                caps: "[{\"capabilityId\":\"weapon.fire\"},{\"capabilityId\":\"weapon.reload\"}]") + "]}");
+            Assert.True(shared.Ok);                                              // a warning, not an error
+            Assert.Contains(shared.Diagnostics, d => d.Code == "OSM031" && d.Severity == Severity.Warning);
+
+            var split = Osm.Load("{\"packages\":[" + Osm.Pkg("weapon.pistol", group: "weapon.primary",
+                caps: "[{\"capabilityId\":\"weapon.fire\"},{\"capabilityId\":\"weapon.reload\",\"conflictGroup\":\"weapon.reload\"}]") + "]}");
+            Assert.DoesNotContain(split.Diagnostics, d => d.Code == "OSM031");
+            Assert.Equal("weapon.reload", split.Value.TryPackage("weapon.pistol", out var pkg) ? pkg.Capabilities[1].ConflictGroup : null);
+
+            var bad = Osm.Load("{\"packages\":[" + Osm.Pkg("weapon.pistol", caps: "[{\"capabilityId\":\"weapon.fire\",\"conflictGroup\":\"Not Dotted\"}]") + "]}");
+            Assert.Contains(bad.Diagnostics, d => d.Code == "OSM030");
+        }
+
+        [Fact]
         public void ErrorsAreSpecificAboutWhichPackage()
         {
             var r = Osm.Load("{\"packages\":[" + Osm.Pkg("test.good.one") + "," + Osm.Pkg("test.bad.one", enter: 3f, exit: 2f) + "]}");

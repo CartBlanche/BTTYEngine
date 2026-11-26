@@ -49,13 +49,14 @@ namespace HeroWorldDemo
         sealed class Item
         {
             public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun;
-            public bool Throwable = true; public float BallRadius = 0.14f; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
+            public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
         OsmosisRuntime _osmosis; OsmosisDb _db; CapabilityCooldowns _cooldowns;
         readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree", "standing" };
         readonly List<Item> _items = new List<Item>();
+        bool _reloading; double _reloadStart; float _reloadDuration;     // a reload takes the capability's cooldownSeconds
         float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
         Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
         Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time;
@@ -93,7 +94,7 @@ namespace HeroWorldDemo
             public Skeleton Rig; public Animator Anim; public AnimLayer Idle, Walk, Sit, RestHands; public OsmosisAnimationBridge Bridge;
             public TwoBoneIk LegL, LegR; public Matrix[] Joints, Parts, Scratch; public Pose Pose; public float AnkleRest;   // ankle height above the sole, rig units
             public int Spine; public Vector3 ShoulderRCells; public float ArmCells; public float[] Wet;
-            public float ThighLen, PelvisDrop;      // thigh length, and how far the pelvis part's underside is below the hip joint, both in world units at the hero's scale
+            public AnimLayer Reload; public OneShotSource ReloadSource; public float ThighLen, PelvisDrop;      // thigh length, and how far the pelvis part's underside is below the hip joint, both in world units at the hero's scale
         }
         readonly RigBatcher _batcher = new RigBatcher();
         readonly List<Actor> _actors = new List<Actor>();
@@ -122,7 +123,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
+        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -147,6 +148,8 @@ namespace HeroWorldDemo
             if (arg == "--wade") { _wade = true; return true; }                    // start on the east bank and walk west through the stream (for screenshots)
             if (arg == "--child") { _startChild = true; return true; }              // start as the child
             if (arg == "--aim") { var c = next().Split(','); _aimScripted = new Vector3(float.Parse(c[0], System.Globalization.CultureInfo.InvariantCulture), 0f, float.Parse(c[1], System.Globalization.CultureInfo.InvariantCulture)); _aimPending = true; return true; }   // aim at this ground point x,z (for screenshots)
+            if (arg == "--ammo") { _startAmmo = int.Parse(next()); return true; }      // rounds in the magazine at the start (for screenshots)
+            if (arg == "--reload-at") { _reloadAt = int.Parse(next()); return true; }   // press reload at this frame (for screenshots)
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
             if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z[,y]
             if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
@@ -166,6 +169,9 @@ namespace HeroWorldDemo
             // rest_hands puts the hands on the thighs; the Osmosis bridge adds item poses above both, so a held item wins the arms it needs.
             a.Sit = a.Anim.Add(new AnimLayer("sit", new ClipSource(sit), LayerMode.Override, BoneMask.Subtree(rig, "hipL", "hipR"), false) { BlendSeconds = 0.35f });
             a.RestHands = a.Anim.Add(new AnimLayer("rest_hands", new ClipSource(rest), LayerMode.Override, BoneMask.Subtree(rig, "shoulderL", "shoulderR"), false) { BlendSeconds = 0.35f });
+            clips.Value.TryClip("reload", out var reloadClip);
+            a.ReloadSource = new OneShotSource(reloadClip);
+            a.Reload = a.Anim.Add(new AnimLayer("reload", a.ReloadSource, LayerMode.Override, BoneMask.Subtree(rig, "shoulderL"), false) { BlendSeconds = 0.18f });
             a.Anim.Add(new AnimLayer("breathing", new BreathingModifier(rig), LayerMode.Additive, null, true) { BlendSeconds = 0.25f });
             var binds = BindingDb.LoadFromFiles(rig, clips.Value, Path.Combine(defs, "clips", "humanoid.bindings.json"));
             if (!binds.Ok) throw new InvalidDataException("Bindings are invalid:\n" + string.Join("\n", binds.Diagnostics));
@@ -181,6 +187,16 @@ namespace HeroWorldDemo
             rig.EvaluateJoints(rig.NewPose(), Matrix.Identity, a.Scratch);
             a.AnkleRest = a.Scratch[rig.IndexOf("ankleL")].Translation.Y;
             return a;
+        }
+
+        // A pose source that plays a clip once, from a time the game sets (the reload layer is driven by the reload's progress, not by a clock of its own).
+        sealed class OneShotSource : IPoseSource
+        {
+            readonly AnimationClip _clip; public float T;
+            public OneShotSource(AnimationClip clip) { _clip = clip; }
+            public float Duration => _clip.Duration;
+            public void Evaluate(float time, float phase, Pose pose) => _clip.Sample(Math.Clamp(T, 0f, _clip.Duration), pose);
+            public float CycleSeconds => 0f;
         }
 
         // ---------------------------------------------------------------- scene
@@ -289,16 +305,12 @@ namespace HeroWorldDemo
                 AddItem("grenade" + (g + 1), "weapon.grenade.frag", 11.6f + 0.55f * g, 19.2f - 0.3f * g, 0f, 0f, false, grenadePart, ("grip_r", new Vector3(0, 0, 0)));
                 _items[_items.Count - 1].Grenade = true;
             }
-            // A large crate: carried in both hands against the chest, slows the hero, arches the back, cannot be thrown.
-            var crateMarks = new List<(int, int, int, Color)>();
-            for (int x = 0; x < 13; x++) for (int y = 0; y < 11; y++) for (int z = 0; z < 10; z++)
-            {
-                int edges = (x == 0 || x == 12 ? 1 : 0) + (y == 0 || y == 10 ? 1 : 0) + (z == 0 || z == 9 ? 1 : 0);
-                if (edges >= 2 || ((y == 4 || y == 6) && edges >= 1)) crateMarks.Add((x, y, z, new Color(108, 70, 36)));          // a frame and a band of battens
-            }
-            AddItem("bigcrate1", "carry.crate.large", 12.6f, 15f, 0f, 0f, false, VoxelPart.Box("bigcrate", 13, 11, 10, new Color(160, 106, 52), new Vector3(6, 5, 4.5f), crateMarks),
+            // A treasure chest: an iron-bound strongbox with a domed lid, gold corner studs and a lock. Metal, so it does not burn, and it sinks. It is
+            // carried in both hands against the belly, slows the hero, arches the back, and cannot be thrown. Its front (the lock) faces away from the carrier.
+            AddItem("chest1", "carry.chest.large", 12.6f, 15f, 0f, 0f, false, BuildChestPart(),
                 ("grip_r", new Vector3(6.8f, -0.5f, -2f)), ("grip_l", new Vector3(-6.8f, -0.5f, -2f)));      // on the sides, towards the body, so the elbows bend
-            { var crate = _items[_items.Count - 1]; crate.Throwable = false; crate.RestLift = 5.5f * PropCell + 0.02f; crate.HoldCells = new Vector3(0f, 1.5f, 8f); crate.Pitch = 0.30f; crate.BallRadius = 0.55f; }     // pitched forward to cancel the arched back
+            { var chest = _items[_items.Count - 1]; chest.Throwable = false; chest.RestLift = 5.5f * PropCell + 0.02f; chest.HoldCells = new Vector3(0f, 1.5f, 8f); chest.Pitch = 0.30f; chest.BallRadius = 0.55f; }     // pitched forward to cancel the arched back
+            foreach (var it in _items) if (it.Gun) { it.MagSize = it.Id == "rifle1" ? 24 : 8; it.Ammo = _startAmmo >= 0 ? Math.Min(_startAmmo, it.MagSize) : it.MagSize; }
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2;
             if (_wade) { _pos = new Vector3(7.2f, HeightAt(7.2f, 15f), 15f); _yaw = -MathF.PI / 2; } _lastGround = _pos.Y;
@@ -312,6 +324,32 @@ namespace HeroWorldDemo
             Camera.ZoomInKey = Keys.Z; Camera.ZoomOutKey = Keys.X;       // W and S walk here
             Camera.Target = _pos + new Vector3(0, 1.2f, 0); Camera.Distance = 15f; Camera.Yaw = -2.2f; Camera.Pitch = 0.6f;
             if (_camArgs != null) { Camera.Yaw = _camArgs[0]; Camera.Pitch = _camArgs[1]; Camera.Distance = _camArgs[2]; Camera.Target = new Vector3(_camArgs[3], _camArgs.Length > 5 ? _camArgs[5] : 1f, _camArgs[4]); _camFixed = true; }
+        }
+
+        static VoxelPart BuildChestPart()
+        {
+            var iron = new Color(86, 94, 108); var band = new Color(46, 50, 60); var gold = new Color(206, 168, 64); var rim = new Color(64, 70, 82);
+            var voxels = new List<(int, int, int, Color)>();
+            for (int x = 0; x < 13; x++) for (int z = 0; z < 10; z++)
+                for (int y = 0; y <= 10; y++)
+                {
+                    if (y >= 7) { int k = y - 7; if (z < k || z > 9 - k) continue; }      // the lid is a dome: each row steps in one voxel from the front and the back
+                    bool strap = x == 2 || x == 3 || x == 9 || x == 10;
+                    Color c = iron;
+                    int speck = (x * 7 + y * 13 + z * 5) % 11;
+                    if (speck == 0) c = new Color(98, 106, 122); else if (speck == 5) c = new Color(76, 83, 96);
+                    if (strap) c = band;
+                    if (x == 0 || x == 12 || y == 0 || y == 7) c = rim;                   // the frame: the sides, the base and the line where the lid meets the body
+                    voxels.Add((x, y, z, c));
+                }
+            // Gold: studs at the corners and on the straps, a lock plate with a keyhole on the front (the +z face).
+            var gold3 = new HashSet<(int, int, int)>();
+            foreach (int x in new[] { 0, 12 }) foreach (int z in new[] { 0, 9 }) foreach (int y in new[] { 1, 5 }) gold3.Add((x, y, z));
+            foreach (int x in new[] { 2, 3, 9, 10 }) { gold3.Add((x, 2, 9)); gold3.Add((x, 5, 9)); gold3.Add((x, 2, 0)); gold3.Add((x, 5, 0)); }
+            for (int x = 5; x <= 7; x++) for (int y = 4; y <= 8; y++) gold3.Add((x, y, 9));
+            voxels = voxels.Select(v => gold3.Contains((v.Item1, v.Item2, v.Item3)) ? (v.Item1, v.Item2, v.Item3, gold) : v).ToList();
+            voxels = voxels.Select(v => v.Item1 == 6 && v.Item2 == 6 && v.Item3 == 9 ? (v.Item1, v.Item2, v.Item3, new Color(30, 28, 24)) : v).ToList();     // the keyhole
+            return VoxelPart.FromVoxels("chest", 13, 11, 10, voxels, new Vector3(6, 5, 4.5f));
         }
 
         void AddItem(string id, string package, float x, float z, float pitch, float muzzle, bool gun, VoxelPart part, params (string, Vector3)[] sockets)
@@ -524,7 +562,20 @@ namespace HeroWorldDemo
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitting) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
-            if (Pressed(Keys.R) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
+            if (Pressed(Keys.Back) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
+            if (_held != null && _held.Gun && (Pressed(Keys.R) || (_reloadAt >= 0 && _frame == _reloadAt)))
+            {
+                float need = 0f; foreach (var g in _osmosis.Resolved.Grants) if (g.CapabilityId == "weapon.reload") need = g.Capability.CooldownSeconds;
+                if (_reloading) Say("already reloading");
+                else if (!Granted("weapon.reload")) Say("cannot reload this");
+                else if (_held.Ammo >= _held.MagSize) Say("magazine is full");
+                else if (_cooldowns.TryUse("weapon.reload", _time)) { _reloading = true; _reloadStart = _time; _reloadDuration = Math.Max(0.2f, need); Say("reloading"); }
+            }
+            if (_reloading && (_held == null || _time - _reloadStart >= _reloadDuration))
+            {
+                if (_held != null) { _held.Ammo = _held.MagSize; Say("reloaded"); }
+                _reloading = false;
+            }
             if (Pressed(Keys.F))
             {
                 var near = _items.Where(i => !i.Spent && !i.Flying).OrderBy(Dist).First();
@@ -605,7 +656,12 @@ namespace HeroWorldDemo
                 _pos.Y += (ground - _pos.Y) * Math.Min(1f, 14f * dt);       // the body eases up or down steps
             }
             _time += dt; _dt = dt;
-            if ((k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire) && _held != null && _held.Gun && _cooldowns.TryUse("weapon.fire", _time)) Fire();
+            bool trigger = k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire;
+            if (trigger && _held != null && _held.Gun && !_reloading)
+            {
+                if (_held.Ammo <= 0) { if (Pressed(Keys.Space) || (mouse.LeftButton == ButtonState.Pressed && _prevLeft == ButtonState.Released)) Say("empty: press R to reload"); }
+                else if (_cooldowns.TryUse("weapon.fire", _time)) { _held.Ammo--; Fire(); }
+            }
             if ((Pressed(Keys.Space) || (mouse.LeftButton == ButtonState.Pressed && _prevLeft == ButtonState.Released) || (_autoFire && _held != null && _held.Grenade)) && _held != null && _held.Grenade && _cooldowns.TryUse("weapon.throw", _time)) Throw();
             if (_throwAt >= 0 && _frame == _throwAt && _held != null && _held.Grenade) Throw();
             if (_held != null && ((Pressed(Keys.T) || (mouse.RightButton == ButtonState.Pressed && _prevRight == ButtonState.Released)) || (_throwItemAt >= 0 && _frame == _throwItemAt)))
@@ -623,6 +679,12 @@ namespace HeroWorldDemo
             foreach (var other in _actors) if (other != Me) other.Bridge.Update(null, dt);          // the body not in use stands down
 
             _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting; _restHands.Enabled = _sitting;
+            foreach (var actor in _actors)
+            {
+                actor.Anim.Layers.Remove(actor.Reload); actor.Anim.Layers.Add(actor.Reload);        // keep it above the layers the Osmosis bridge adds
+                actor.Reload.Enabled = actor == Me && _reloading;
+                actor.ReloadSource.T = _reloading && _reloadDuration > 0f ? (float)((_time - _reloadStart) / _reloadDuration) * actor.ReloadSource.Duration : 0f;
+            }
             _anim.Update(dt);
             if (!_camFixed) Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
             if (_trace && _frame % 10 == 0) foreach (var t in _thrown) Console.WriteLine($"  {t.It.Id} at {t.Pos.X:0.00},{t.Pos.Y:0.00},{t.Pos.Z:0.00} vel {t.Vel.X:0.0},{t.Vel.Y:0.0},{t.Vel.Z:0.0}");
@@ -750,6 +812,7 @@ namespace HeroWorldDemo
             var it = _held;
             var from = Vector3.Transform(new Vector3(0, 0.5f, 1.5f) * Voxel.SIZE, _heldWorld);
             var vel = ThrowVelocity(from);
+            _reloading = false;
             it.Flying = true; it.Source.X = from.X; it.Source.Y = from.Y; it.Source.Z = from.Z;
             _thrown.Add(new Thrown { It = it, Pos = from, Vel = vel, Heading = MathF.Atan2(vel.X, vel.Z) });
             _held = null; _flags.Add("handsFree");
@@ -1061,11 +1124,12 @@ namespace HeroWorldDemo
 
         void Take(Item it)
         {
-            _held = it; _heldWorldValid = false; it.Source.X = _pos.X; it.Source.Y = _pos.Y; it.Source.Z = _pos.Z; _flags.Remove("handsFree");
+            _reloading = false; _held = it; _heldWorldValid = false; it.Source.X = _pos.X; it.Source.Y = _pos.Y; it.Source.Z = _pos.Z; _flags.Remove("handsFree");
         }
 
         void Drop()
         {
+            _reloading = false;
             var it = _held; _held = null;
             float x = _pos.X + MathF.Sin(_yaw) * 0.8f, z = _pos.Z + MathF.Cos(_yaw) * 0.8f;
             if (!Walkable(x, z, _lastGround)) { x = _pos.X; z = _pos.Z; }
@@ -1206,7 +1270,7 @@ namespace HeroWorldDemo
             if (_held != null) { _heldWorld = HeldFrame(_held, root); _heldWorldValid = true; }
             _bridge.SolveIk(_pose, root, name =>
             {
-                if (_held == null || !_held.Sockets.TryGetValue(name, out var cells)) return null;
+                if (_held == null || (_reloading && (name == "support_l" || name == "foregrip_l")) || !_held.Sockets.TryGetValue(name, out var cells)) return null;      // the support hand lets go of the gun to fetch a magazine
                 return Vector3.Transform(cells * Voxel.SIZE, _heldWorld);
             }, _scratch);
             _rig.Evaluate(_pose, root, _joints, _parts);
@@ -1301,7 +1365,8 @@ namespace HeroWorldDemo
             yield return "SPACE = Fire / use grenade";
             yield return "T / RIGHT-CLICK = Throw";
             yield return "C = Adult / child";
-            yield return "R = Reset world";
+            yield return "R = Reload";
+            yield return "BACKSPACE = Reset world";
         }
 
         protected override IEnumerable<string> OverlayLines()
@@ -1319,6 +1384,7 @@ namespace HeroWorldDemo
             if (_held != null && _held.Grenade) { float r = _cooldowns.Remaining("weapon.throw", _time); yield return r > 0 ? $"throw: ready in {r:0.00} s" : "throw: ready (fuse 2.2 s)"; }
             if (_held != null && _held.Gun)
             {
+                yield return _reloading ? $"ammo {_held.Ammo}/{_held.MagSize}  RELOADING {Math.Min(1f, (float)((_time - _reloadStart) / _reloadDuration)):P0}" : $"ammo {_held.Ammo}/{_held.MagSize}" + (_held.Ammo == 0 ? "  (R to reload)" : "");
                 float r = _cooldowns.Remaining("weapon.fire", _time);
                 yield return r < 0 ? "fire: not granted" : r > 0 ? $"fire: ready in {r:0.00} s" : "fire: ready";
             }

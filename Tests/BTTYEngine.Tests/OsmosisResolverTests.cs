@@ -160,6 +160,28 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void CapabilitiesOfOnePackageShareItsGroupUnlessTheyNameTheirOwn()
+        {
+            // Both capabilities fall in the package's group, so only the first wins: the trap the pistol's reload fell into.
+            var shared = Osm.Db(Osm.Pkg("weapon.pistol", 10, group: "weapon.primary",
+                caps: "[{\"capabilityId\":\"weapon.fire\"},{\"capabilityId\":\"weapon.reload\"}]"));
+            var one = Osm.Resolve(new[] { Osm.C(shared, "weapon.pistol", "p") });
+            Assert.Single(one.Grants);
+            Assert.Equal("weapon.fire", one.Grants[0].CapabilityId);          // the first listed capability wins the shared group
+            Assert.Contains(one.Trace, t => t.CapabilityId == "weapon.reload" && t.Outcome != Outcome.Granted);
+
+            // Naming its own group frees the reload; it still competes with other reloads.
+            var split = Osm.Db(
+                Osm.Pkg("weapon.pistol", 10, group: "weapon.primary", caps: "[{\"capabilityId\":\"weapon.fire\"},{\"capabilityId\":\"weapon.reload\",\"conflictGroup\":\"weapon.reload\"}]"),
+                Osm.Pkg("weapon.rifle", 20, group: "weapon.primary", caps: "[{\"capabilityId\":\"weapon.fire\"},{\"capabilityId\":\"weapon.reload\",\"conflictGroup\":\"weapon.reload\"}]"));
+            var both = Osm.Resolve(new[] { Osm.C(split, "weapon.pistol", "p") });
+            Assert.True(both.Has("weapon.fire")); Assert.True(both.Has("weapon.reload"));
+            var two = Osm.Resolve(new[] { Osm.C(split, "weapon.pistol", "p"), Osm.C(split, "weapon.rifle", "r") });
+            Assert.Equal(2, two.Grants.Count);                                  // one fire and one reload: the rifle wins each group on priority
+            Assert.All(two.Grants, g => Assert.Equal("r", g.SourceId));
+        }
+
+        [Fact]
         public void AFailedConditionDoesNotLetALowerSourceWinByDefaultSilently()
         {
             // The rifle's capability is filtered out by a missing flag, so the pistol takes the group, and the trace says why the rifle is absent.
