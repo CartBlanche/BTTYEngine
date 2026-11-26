@@ -4,7 +4,7 @@
     "weapon.fire", "weapon.reload", "weapon.aim",
     "movement.stairs.up", "movement.stairs.down",
     "interact.sit", "interact.stand", "interact.push",
-    "tool.light", "tool.ignite"
+    "tool.light", "tool.ignite", "weapon.throw"
   ],
   // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them. A condition names a flag that must be
   // set ("grounded") or, with a leading "!", one that must not be set ("!seated"). Items name only what actually blocks them, so a held gun works
@@ -38,6 +38,19 @@
       "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
       "capabilities": [
         { "capabilityId": "weapon.fire", "inputHints": ["fire"], "animationTags": ["aim_rifle", "recoil_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "foregrip_l" }, "cooldownSeconds": 0.12 }
+      ]
+    },
+    {
+      "id": "weapon.grenade.frag",
+      "displayName": "Grenade",
+      "sourceKind": "item",
+      "priority": 12,
+      "conflictGroup": "weapon.primary",
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
+      "evictionRules": { "lingerSeconds": 0.2, "hardEvictDistance": 4.0 },
+      "capabilities": [
+        { "capabilityId": "weapon.throw", "inputHints": ["fire"], "animationTags": ["hold_grenade"], "ikHints": { "rightHand": "grip_r" }, "cooldownSeconds": 0.9 }
       ]
     },
     {

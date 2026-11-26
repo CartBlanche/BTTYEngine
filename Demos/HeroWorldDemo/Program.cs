@@ -27,7 +27,7 @@ namespace HeroWorldDemo
     }
 
     /// <summary>
-    /// A hero in a small world. Phase 2: items and Osmosis. A camera-relative walk over terrain with stairs (each foot is planted on whatever voxel it lands on, the
+    /// A hero in a small world: items and Osmosis, a stream, wetness, fire and grenades. A camera-relative walk over terrain with stairs (each foot is planted on whatever voxel it lands on, the
     /// body drops or rises to suit), a chair to sit in, and three items (pistol, rifle, torch stick) that are Osmosis packages: pick one up (F) and its
     /// capabilities, animation tags and grip sockets raise the arm(s) and put the hands on it; Space fires (rate from the package). One item in hand at a
     /// time: F beside another swaps, G drops. Later phases add a stream, wetness, fire and grenades; see EnginePlan_Master.md.
@@ -46,7 +46,7 @@ namespace HeroWorldDemo
 
         sealed class Item
         {
-            public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public float Pitch; public float Muzzle; public bool Gun;
+            public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade; public float Pitch; public float Muzzle; public bool Gun;
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
@@ -92,7 +92,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float[] _camArgs; int _dropAt = -1, _resetAt = -1, _warmup = 1200; bool _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
+        float[] _camArgs; float _faceYaw = float.NaN; int _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1200; bool _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -108,6 +108,8 @@ namespace HeroWorldDemo
             if (arg == "--drop-at") { _dropAt = int.Parse(next()); return true; }   // drop the held item at this frame (for screenshots)
             if (arg == "--reset-at") { _resetAt = int.Parse(next()); return true; }   // reset the world at this frame (for screenshots)
             if (arg == "--warmup") { _warmup = int.Parse(next()); return true; }     // warm-up ticks (default 1200)
+            if (arg == "--throw-at") { _throwAt = int.Parse(next()); return true; }   // throw the held grenade at this frame (for screenshots)
+            if (arg == "--face") { _faceYaw = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }   // start facing this yaw (radians)
             if (arg == "--lit") { _startLit = true; return true; }                // start with the torch lit
             if (arg == "--wet") { _startWet = true; return true; }                // start soaked (to watch the drying)
             if (arg == "--wade") { _wade = true; return true; }                    // start on the east bank and walk west through the stream (for screenshots)
@@ -232,10 +234,17 @@ namespace HeroWorldDemo
             AddItem("stick1", "tool.torch.stick", 8f, 12.5f, -0.95f, 0f, false, VoxelPart.Box("stick", 1, 1, 10, new Color(120, 82, 48), new Vector3(0, 0, 2),
                 new[] { (0, 0, 9, new Color(45, 38, 34)), (0, 0, 8, new Color(70, 52, 38)) }),
                 ("grip_r", new Vector3(0, 0, 0)));
+            var grenadePart = VoxelPart.Box("grenade", 3, 4, 3, new Color(70, 92, 58), new Vector3(1, 1, 1), new[] { (1, 3, 1, new Color(190, 190, 195)) });
+            for (int g = 0; g < 3; g++)
+            {
+                AddItem("grenade" + (g + 1), "weapon.grenade.frag", 11.6f + 0.55f * g, 19.2f - 0.3f * g, 0f, 0f, false, grenadePart, ("grip_r", new Vector3(0, 0, 0)));
+                _items[_items.Count - 1].Grenade = true;
+            }
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2;
             if (_wade) { _pos = new Vector3(7.2f, HeightAt(7.2f, 15f), 15f); _yaw = -MathF.PI / 2; } _lastGround = _pos.Y;
             if (!float.IsNaN(_atX)) { _pos = new Vector3(_atX, HeightAt(_atX, _atZ), _atZ); _lastGround = _pos.Y; }
+            if (!float.IsNaN(_faceYaw)) _yaw = _faceYaw;
             if (_startWet) Array.Fill(_wet, 1f);
             if (_startLit) { _torchLit = true; _torchFuel = TorchBurnSeconds; }
             if (_startHold != null) { var it = _items.FirstOrDefault(i => i.Id == _startHold); if (it != null) Take(it); }
@@ -347,7 +356,7 @@ namespace HeroWorldDemo
             if (Pressed(Keys.R) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (Pressed(Keys.F))
             {
-                var near = _items.OrderBy(Dist).First();
+                var near = _items.Where(i => !i.Spent).OrderBy(Dist).First();
                 if (!_sitting && Dist(near) <= PickupReach && near != _held)
                 {
                     if (_held != null) Drop();                                     // swapping: the held item goes down first
@@ -400,6 +409,9 @@ namespace HeroWorldDemo
             }
             _time += dt; _dt = dt;
             if ((k.IsKeyDown(Keys.Space) || _autoFire) && _held != null && _held.Gun && _cooldowns.TryUse("weapon.fire", _time)) Fire();
+            if ((Pressed(Keys.Space) || (_autoFire && _held != null && _held.Grenade)) && _held != null && _held.Grenade && _cooldowns.TryUse("weapon.throw", _time)) Throw();
+            if (_throwAt >= 0 && _frame == _throwAt && _held != null && _held.Grenade) Throw();
+            UpdateGrenades(dt); UpdateDebris(dt); UpdateKnock(dt);
             _prev = k;
             if (_messageTicks > 0) _messageTicks--;
             _osmosis.CharacterPosition = _pos;
@@ -415,6 +427,180 @@ namespace HeroWorldDemo
             if (++_frame % 2 == 0) _mesh.Update(_fluid);
         }
 
+        // ---------------------------------------------------------------- grenades, explosions, debris
+
+        sealed class Grenade { public Vector3 Pos, Vel; public float Fuse, Spin, Beep; }
+        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity; }
+        readonly List<Grenade> _grenades = new List<Grenade>();
+        readonly List<Debris> _debris = new List<Debris>();
+        VertexPositionNormalColor[] _debrisVerts = new VertexPositionNormalColor[160 * 24];
+        short[] _debrisIdx = new short[160 * 36];
+        Vector3 _knock; float _flash; Vector3 _flashPos; VoxelPart _grenadePart;
+        const float GrenadeRadius = 0.16f, FuseSeconds = 2.2f;
+        const int CraterRadius = 4, CraterDepth = 3;                 // voxels
+
+        void SpawnDebris(Vector3 p, Vector3 v, Color c, float size, float life, bool gravity)
+        {
+            if (_debris.Count >= 160) _debris.RemoveAt(0);
+            _debris.Add(new Debris { P = p, V = v, C = c, Size = size, Life = life, MaxLife = life, Gravity = gravity });
+        }
+
+        // Throws the held grenade: it leaves the hand on an arc, bounces off the voxels and goes off when the fuse runs out.
+        void Throw()
+        {
+            var it = _held;
+            var from = Vector3.Transform(new Vector3(0, 0.5f, 1.5f) * Voxel.SIZE, _heldWorld);
+            var fwd = new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw));
+            _grenades.Add(new Grenade { Pos = from, Vel = fwd * 6.5f + new Vector3(0f, 4.2f, 0f), Fuse = FuseSeconds });
+            _grenadePart = it.Part;
+            it.Spent = true; it.Source.X = -999f; _held = null; _flags.Add("handsFree");
+            Say("grenade away");
+        }
+
+        void UpdateGrenades(float dt)
+        {
+            for (int i = _grenades.Count - 1; i >= 0; i--)
+            {
+                var g = _grenades[i];
+                g.Fuse -= dt; g.Spin += 6f * dt; g.Beep -= dt;
+                if (g.Beep <= 0f) { g.Beep = 0.3f; SpawnDebris(g.Pos + new Vector3(0, 0.2f, 0), new Vector3(0, 0.6f, 0), new Color(255, 200, 80), 0.03f, 0.25f, false); }
+                float surface = WaterSurfaceAt(g.Pos.X, g.Pos.Z);
+                bool inWater = surface > 0f && g.Pos.Y < surface;
+                g.Vel += new Vector3(0f, -9.8f, 0f) * dt;
+                if (inWater) g.Vel *= MathF.Exp(-3.5f * dt);
+                var pos = g.Pos + g.Vel * dt; bool ground = false;
+                for (int pass = 0; pass < 2; pass++)
+                    for (int axis = 0; axis < 6; axis++)
+                    {
+                        int sign = (axis & 1) == 0 ? 1 : -1, a = axis >> 1;
+                        float[] cc = { pos.X, pos.Y, pos.Z }; cc[a] += sign * GrenadeRadius;
+                        int vx = (int)MathF.Round(cc[0] / Voxel.SIZE), vy = (int)MathF.Round(cc[1] / Voxel.SIZE), vz = (int)MathF.Round(cc[2] / Voxel.SIZE);
+                        if (vx < 0 || vy < 0 || vz < 0 || vx >= World.X_SIZE || vy >= World.Y_SIZE || vz >= World.Z_SIZE || !World.GetVoxel(vx, vy, vz).Active) continue;
+                        int[] v = { vx, vy, vz };
+                        float face = v[a] * Voxel.SIZE - sign * Voxel.HALF_SIZE, pen = (cc[a] - face) * sign;
+                        if (pen <= 0f) continue;
+                        float[] pp = { pos.X, pos.Y, pos.Z }, vv = { g.Vel.X, g.Vel.Y, g.Vel.Z };
+                        pp[a] -= sign * pen; if (vv[a] * sign > 0f) vv[a] = -vv[a] * 0.35f;       // bounce
+                        if (a == 1 && sign < 0) ground = true;
+                        pos = new Vector3(pp[0], pp[1], pp[2]); g.Vel = new Vector3(vv[0], vv[1], vv[2]);
+                    }
+                if (ground) { float kf = MathF.Exp(-3f * dt); g.Vel = new Vector3(g.Vel.X * kf, g.Vel.Y, g.Vel.Z * kf); }
+                g.Pos = pos;
+                if (g.Fuse <= 0f) { Explode(g.Pos); _grenades.RemoveAt(i); }
+            }
+        }
+
+        // The blast: a bowl carved into the terrain around the grenade (the Wildfire dig, scaled up), debris and smoke, fire on the rim, a push on crates
+        // and on the hero, and a flash of light. The bowl is a cone so every step down is at most one voxel and the hero can climb back out.
+        void Explode(Vector3 p)
+        {
+            int cx = (int)MathF.Round(p.X / Voxel.SIZE), cz = (int)MathF.Round(p.Z / Voxel.SIZE);
+            int gTop = 0; for (int y = 31; y >= 0; y--) if (World.GetVoxel(cx, y, cz).Active) { gTop = y; break; }
+            int removed = 0;
+            for (int x = cx - CraterRadius; x <= cx + CraterRadius; x++)
+                for (int z = cz - CraterRadius; z <= cz + CraterRadius; z++)
+                {
+                    if (x < 1 || z < 1 || x > 46 || z > 46) continue;
+                    float r = MathF.Sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
+                    if (r > CraterRadius) continue;
+                    int depth = (int)MathF.Ceiling(CraterDepth * (1f - r / CraterRadius));
+                    if (depth <= 0) continue;
+                    int floorY = Math.Max(1, gTop - depth + 1);
+                    for (int y = 31; y >= floorY; y--)
+                    {
+                        var v = World.GetVoxel(x, y, z);
+                        if (!v.Active) continue;
+                        if (removed++ % 3 == 0 && y >= gTop - 1)
+                        {
+                            var dir = new Vector3(x - cx + _rng.NextFloat(-0.5f, 0.5f), 0.6f, z - cz + _rng.NextFloat(-0.5f, 0.5f));
+                            if (dir.LengthSquared() < 0.01f) dir = Vector3.UnitY;
+                            dir.Normalize();
+                            SpawnDebris(new Vector3(x * Voxel.SIZE, y * Voxel.SIZE, z * Voxel.SIZE), dir * _rng.NextFloat(2.5f, 6.5f) + new Vector3(0, 2.5f, 0),
+                                new Color(v.TR, v.TG, v.TB), _rng.NextFloat(0.07f, 0.14f), _rng.NextFloat(1.2f, 2.2f), true);
+                        }
+                        World.SetVoxelActive(x, y, z, false);
+                    }
+                }
+            // Fire on the rim: the flammable cells just outside the bowl catch.
+            for (int x = cx - CraterRadius - 2; x <= cx + CraterRadius + 2; x++)
+                for (int z = cz - CraterRadius - 2; z <= cz + CraterRadius + 2; z++)
+                {
+                    float r = MathF.Sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
+                    if (r < CraterRadius - 0.5f || r > CraterRadius + 2.2f || x < 0 || z < 0 || x > 47 || z > 47) continue;
+                    for (int y = 31; y >= 0; y--) if (World.GetVoxel(x, y, z).Active) { _chem.Apply("fire", x, y, z); break; }
+                }
+            // Fireball and smoke.
+            for (int i = 0; i < 26; i++)
+            {
+                var d = new Vector3(_rng.NextFloat(-1f, 1f), _rng.NextFloat(0.1f, 1.2f), _rng.NextFloat(-1f, 1f));
+                SpawnDebris(p, d * _rng.NextFloat(1.5f, 4.5f), i % 2 == 0 ? new Color(255, 190, 60) : new Color(255, 100, 30), _rng.NextFloat(0.08f, 0.16f), _rng.NextFloat(0.3f, 0.6f), false);
+            }
+            for (int i = 0; i < 14; i++)
+                SpawnDebris(p + new Vector3(0, 0.3f, 0), new Vector3(_rng.NextFloat(-0.8f, 0.8f), _rng.NextFloat(0.8f, 2.2f), _rng.NextFloat(-0.8f, 0.8f)), new Color(70, 68, 66), _rng.NextFloat(0.14f, 0.24f), _rng.NextFloat(1.0f, 1.8f), false);
+            // Push the crates, light them if they are close, and knock the hero back.
+            foreach (var c in _crates)
+            {
+                var away = c.Body.Position - p; float d = away.Length();
+                if (d > 3.8f) continue;
+                away = d < 0.01f ? Vector3.UnitY : away / d;
+                c.Vel += (away * 9f + new Vector3(0, 3.5f, 0)) * (1f - d / 3.8f);
+                if (d < 1.8f) _chem.ApplyToBody("fire", c.Body);
+            }
+            var toHero = new Vector3(_pos.X - p.X, 0f, _pos.Z - p.Z); float dh = toHero.Length();
+            if (dh < 3.4f && !_sitting) { toHero = dh < 0.01f ? Vector3.UnitX : toHero / dh; _knock += toHero * 7f * (1f - dh / 3.4f); }
+            _flash = 1f; _flashPos = p + new Vector3(0, 0.4f, 0);
+            Telemetry.Event("explosion", $"{cx},{cz} removed {removed}");
+        }
+
+        void UpdateKnock(float dt)
+        {
+            if (_knock.LengthSquared() < 0.0004f) { _knock = Vector3.Zero; return; }
+            var step = _knock * dt;
+            if (Walkable(_pos.X + step.X, _pos.Z + step.Z, _lastGround + MaxStep * 2f)) { _pos.X += step.X; _pos.Z += step.Z; }
+            _knock *= MathF.Exp(-5f * dt);
+        }
+
+        void UpdateDebris(float dt)
+        {
+            if (_flash > 0f) _flash = Math.Max(0f, _flash - 3.5f * dt);
+            for (int i = _debris.Count - 1; i >= 0; i--)
+            {
+                var d = _debris[i];
+                d.Life -= dt;
+                if (d.Life <= 0f) { _debris.RemoveAt(i); continue; }
+                if (d.Gravity) d.V.Y -= 9.8f * dt;
+                d.P += d.V * dt;
+                if (d.Gravity)
+                {
+                    float ground = HeightAt(d.P.X, d.P.Z) + d.Size;
+                    if (d.P.Y < ground) { d.P.Y = ground; d.V = new Vector3(d.V.X * 0.55f, -d.V.Y * 0.3f, d.V.Z * 0.55f); }
+                }
+            }
+        }
+
+        void DrawGrenadesAndDebris()
+        {
+            if (_grenadePart != null)
+                foreach (var g in _grenades)
+                {
+                    var world = Matrix.CreateTranslation(-_grenadePart.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationX(g.Spin) * Matrix.CreateTranslation(g.Pos);
+                    VoxelFx.SetTint(Vector3.One); VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                    GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _grenadePart.Vertices, 0, _grenadePart.VertexCount, _grenadePart.Indices, 0, _grenadePart.Indices.Length / 3);
+                }
+            int n = 0;
+            foreach (var d in _debris)
+            {
+                if (n >= 160) break;
+                float fade = Math.Min(1f, d.Life / Math.Max(0.001f, d.MaxLife * 0.4f));
+                ParticleCube.Create(ref _debrisVerts, ref _debrisIdx, d.P, n++, d.Size * (0.4f + 0.6f * fade), d.C);
+            }
+            if (n > 0)
+            {
+                VoxelFx.SetTint(Vector3.One); VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _debrisVerts, 0, n * 24, _debrisIdx, 0, n * 12);
+            }
+        }
+
         // Rebuilds everything: terrain (burnt grass, a burnt chair), water, crates, items, torch, wetness and the hero.
         void ResetWorld()
         {
@@ -426,11 +612,11 @@ namespace HeroWorldDemo
             if (_torchEmitter != null) { _fire.RemoveEmitter(_torchEmitter); _torchEmitter = null; }
             _torchLit = false;
             foreach (var b in new List<ChemistryBody>(_chem.Bodies)) _chem.RemoveBody(b);
-            _chem.Reset(); _fluid.Reset(); _crates.Clear();
+            _chem.Reset(); _fluid.Reset(); _crates.Clear(); _grenades.Clear(); _debris.Clear(); _knock = Vector3.Zero; _flash = 0f;
             _blocked.Clear(); BuildScene(); World.UpdateWorldMeshes();
             StartStream();
             for (int i = 0; i < 1200; i++) Clock.Advance(1.0 / 60.0);
-            foreach (var it in _items) { it.Source.X = it.HomeX; it.Source.Z = it.HomeZ; it.Source.Y = HeightAt(it.HomeX, it.HomeZ) + 0.1f; }
+            foreach (var it in _items) { it.Spent = false; it.Source.X = it.HomeX; it.Source.Z = it.HomeZ; it.Source.Y = HeightAt(it.HomeX, it.HomeZ) + 0.1f; }
             Array.Clear(_wet, 0, _wet.Length);
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2; _lastGround = _pos.Y;
         }
@@ -444,6 +630,7 @@ namespace HeroWorldDemo
 
         protected override void RegisterLights(VoxelWorld world)
         {
+            if (_flash > 0f) world.AddPointLight(new VoxelWorld.PointLight { Position = _flashPos, Color = new Color(255, 170, 70), Radius = 14f, Intensity = 1.3f * _flash });
             _campEmitter?.RegisterPointLight(world);
             _torchEmitter?.RegisterPointLight(world);
             _adapter.RegisterPointLights(world);
@@ -565,7 +752,7 @@ namespace HeroWorldDemo
             var muzzle = Vector3.Transform(new Vector3(0, 0.5f, _held.Muzzle) * Voxel.SIZE, _heldWorld);
             var dir = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, _heldWorld));
             Particles.Spawn(muzzle, Vector3.Zero, 0.35f, new Color(255, 220, 120), 70, false);
-            Particles.Spawn(muzzle, dir * 28f, 0.14f, new Color(255, 245, 190), 450, false);
+            Particles.Spawn(muzzle, dir * 0.5f, 0.14f, new Color(255, 245, 190), 330, false);      // particle speeds are per frame
         }
 
         // The item's frame while held: a ready position in front of the chest, riding on the spine joint.
@@ -641,11 +828,13 @@ namespace HeroWorldDemo
             VoxelFx.SetTint(Vector3.One);
             foreach (var it in _items)
             {
+                if (it.Spent) continue;
                 Matrix world = it == _held ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * _heldWorld
                     : Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationY(0.6f) * Matrix.CreateTranslation(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + 0.07f, it.Source.Z);
                 VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
                 GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, it.Part.Vertices, 0, it.Part.VertexCount, it.Part.Indices, 0, it.Part.Indices.Length / 3);
             }
+            DrawGrenadesAndDebris();
             int n = 0;
             foreach (var c in _crates) if (!c.Body.Burnt && n < 30) ParticleCube.Create(ref _bodyVerts, ref _bodyIdx, c.Body.Position, n++, CrateRadius, c.Body.IsBurning ? new Color(255, 130, 40) : c.Body.Wet > 0 ? Color.Lerp(new Color(150, 98, 48), new Color(30, 60, 100), 0.4f * c.Body.Wet / 255f) : new Color(150, 98, 48));
             if (n > 0)
@@ -699,7 +888,7 @@ namespace HeroWorldDemo
                 if (_wet[p] > 0.25f && under == 0 && _rng.NextFloat() < _wet[p] * 3f * dt)
                 {
                     var at = Vector3.Transform(new Vector3(size.X * 0.5f, 0.05f, size.Z * 0.5f), _parts[p]);
-                    Particles.Spawn(at, new Vector3(0f, -0.2f, 0f), 0.07f, new Color(120, 175, 255), 700, true);
+                    SpawnDebris(at, new Vector3(0f, -0.3f, 0f), new Color(120, 175, 255), 0.03f, 0.9f, true);
                 }
             }
         }
@@ -709,13 +898,13 @@ namespace HeroWorldDemo
             yield return "W A S D = Move";
             yield return "F = Pick up / swap / sit";
             yield return "G = Drop";
-            yield return "SPACE = Fire";
+            yield return "SPACE = Fire / throw";
             yield return "R = Reset world";
         }
 
         protected override IEnumerable<string> OverlayLines()
         {
-            yield return "HERO WORLD (phase 2: items and Osmosis)";
+            yield return "HERO WORLD (stairs, items, water, fire)";
             yield return _sitting ? "sitting (F or move to stand)" : Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? "walking" : "standing";
             yield return _held != null ? $"holding {_held.Id}" : "hands free";
             yield return $"torch: {(_items.Any(i => i.Id == "stick1") && _torchLit ? $"lit ({_torchFuel:0}s)" : "unlit")}   fire cells {_adapter.ActiveEmitters}";
@@ -725,6 +914,7 @@ namespace HeroWorldDemo
             var res = _osmosis.Resolved.Grants;
             if (res.Count == 0) yield return "  nothing";
             foreach (var g in res) yield return $"  {g.CapabilityId}{(g.Lingering ? " (lingering)" : "")}";
+            if (_held != null && _held.Grenade) { float r = _cooldowns.Remaining("weapon.throw", _time); yield return r > 0 ? $"throw: ready in {r:0.00} s" : "throw: ready (fuse 2.2 s)"; }
             if (_held != null && _held.Gun)
             {
                 float r = _cooldowns.Remaining("weapon.fire", _time);
