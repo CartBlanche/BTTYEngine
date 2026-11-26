@@ -99,8 +99,34 @@ namespace BTTYEngine.Animation
             }
             if (tracks.Count == 0 && rootTimes.Length == 0) diags.Add(new Diagnostic(Severity.Warning, "ANM111", "The clip animates nothing.", where));
 
+            var contacts = new List<ContactSpan>();
+            if (c.Contacts != null)
+                foreach (var kv in c.Contacts)
+                {
+                    string cw = $"{where}, contacts '{kv.Key}'";
+                    int joint = skeleton.IndexOf(kv.Key);
+                    if (joint < 0) { diags.Add(new Diagnostic(Severity.Error, "ANM600", $"The skeleton '{skeleton.Id}' has no joint '{kv.Key}'.", cw)); continue; }
+                    if (kv.Value == null || kv.Value.Count == 0) { diags.Add(new Diagnostic(Severity.Error, "ANM601", "A contacts entry needs at least one [start, end] span.", cw)); continue; }
+                    foreach (var span in kv.Value)
+                    {
+                        if (span == null || span.Length != 2) { diags.Add(new Diagnostic(Severity.Error, "ANM601", "Each contact span is [start, end] as fractions of the clip.", cw)); continue; }
+                        float a = span[0], b = span[1];
+                        if (float.IsNaN(a) || float.IsNaN(b) || a < 0f || a >= 1f || b <= a || b - a > 1f)
+                        { diags.Add(new Diagnostic(Severity.Error, "ANM602", $"Contact span [{a}, {b}] must have 0 <= start < 1, end > start and a length of at most 1 (an end past 1 wraps round).", cw)); continue; }
+                        contacts.Add(new ContactSpan { Joint = joint, Start = a, End = b });
+                    }
+                }
+            if (contacts.Count > 0 && c.Loop)
+            {
+                // A walk always has a foot down. Run it through the spans: a stretch with no joint planted is a flight phase, fine for a run, a mistake for a walk.
+                var probe = new AnimationClip { Id = c.Id, Duration = c.Duration, Loop = true, Contacts = contacts.ToArray() };
+                int flight = 0; const int N = 100;
+                for (int i = 0; i < N; i++) { bool any = false; foreach (var cs in contacts) if (probe.IsPlanted(cs.Joint, i / (float)N * c.Duration)) { any = true; break; } if (!any) flight++; }
+                if (flight > 0) diags.Add(new Diagnostic(Severity.Warning, "ANM603", $"No foot is planted for {flight} percent of the cycle (a flight phase). Fine for a run; a walk always has a foot down.", where));
+            }
+
             if (diags.Count(d => d.Severity == Severity.Error) > errors0) return null;
-            return new AnimationClip { Id = c.Id, Duration = c.Duration, Loop = c.Loop, Additive = c.Additive, Tracks = tracks.ToArray(), RootTimes = rootTimes, RootPositions = rootPos };
+            return new AnimationClip { Id = c.Id, Duration = c.Duration, Loop = c.Loop, Additive = c.Additive, Tracks = tracks.ToArray(), RootTimes = rootTimes, RootPositions = rootPos, Contacts = contacts.ToArray() };
         }
     }
 }

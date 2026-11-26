@@ -22,6 +22,11 @@ namespace BTTYEngine.Animation
         [JsonPropertyName("tracks")] public Dictionary<string, List<RotationKey>> Tracks { get; set; }
         /// <summary>Movement of the root joint, in voxel cells.</summary>
         [JsonPropertyName("root")] public List<PositionKey> Root { get; set; }
+        /// <summary>
+        /// Optional foot contacts: joint name (an ankle) to the stretches of the cycle in which it carries weight, each [start, end] as a fraction of the clip
+        /// (0 to 1). An end past 1 wraps round to the start (a stance from 0.7 to 1.2 runs to the end and on to 0.2 of the next cycle).
+        /// </summary>
+        [JsonPropertyName("contacts")] public Dictionary<string, List<float[]>> Contacts { get; set; }
     }
 
     public sealed class RotationKey

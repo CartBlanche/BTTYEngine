@@ -11,6 +11,14 @@ namespace BTTYEngine.Animation
         public Quaternion[] Rotations { get; init; }
     }
 
+    /// <summary>A stretch of a looping clip in which a joint (an ankle) carries weight: fractions of the cycle; <see cref="End"/> may exceed 1 and wrap.</summary>
+    public sealed class ContactSpan
+    {
+        public int Joint { get; init; }
+        public float Start { get; init; }
+        public float End { get; init; }
+    }
+
     /// <summary>
     /// A set of joint keyframes bound to one skeleton. Sampling gives a <see cref="Pose"/>: rotations are interpolated with slerp, and a looping
     /// clip wraps from its last key back to its first. An additive clip stores deltas from the rest pose and is meant for <see cref="PoseOps.AddAdditive"/>.
@@ -25,6 +33,20 @@ namespace BTTYEngine.Animation
         public RotationTrack[] Tracks { get; init; } = Array.Empty<RotationTrack>();
         public float[] RootTimes { get; init; } = Array.Empty<float>();
         public Vector3[] RootPositions { get; init; } = Array.Empty<Vector3>();
+        /// <summary>Authored foot contacts (empty when the clip has none; see <c>ClipEntry.Contacts</c>).</summary>
+        public ContactSpan[] Contacts { get; init; } = Array.Empty<ContactSpan>();
+        public bool HasContacts => Contacts.Length > 0;
+
+        /// <summary>True when the joint carries weight at this time (seconds; wraps for a looping clip).</summary>
+        public bool IsPlanted(int joint, float time)
+        {
+            float u = Phase(time);
+            foreach (var c in Contacts) if (c.Joint == joint && InSpan(c, u)) return true;
+            return false;
+        }
+
+        float Phase(float time) { float u = Normalise(time) / Duration; u -= MathF.Floor(u); return u; }
+        static bool InSpan(ContactSpan c, float u) => (u >= c.Start && u <= c.End) || (c.End > 1f && u + 1f <= c.End);
 
         /// <summary>Wraps a time into the clip: looping clips repeat, others clamp at the ends.</summary>
         public float Normalise(float time)

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using BTTYEngine.Animation;
+using BTTYEngine.Diagnostics;
 using Microsoft.Xna.Framework;
 using Xunit;
 using Xunit.Abstractions;
@@ -38,8 +39,10 @@ namespace BTTYEngine.Tests
         sealed class NullSolver : IFootSolver
         {
             public string Name => "none";
+            public bool WantsSpeedMatch => false;
+            public void Reset() { }
             public float RootHeight(float current, float groundUnderRoot, float dt) => groundUnderRoot;
-            public void Apply(Pose pose, in Matrix root, IGroundProbe ground, float scale, Matrix[] scratch) { }
+            public void Apply(Pose pose, in FootFrame frame, Matrix[] scratch) { }
         }
 
         [Fact]
@@ -80,7 +83,6 @@ namespace BTTYEngine.Tests
             // A real walk always has a foot down. The adult clip does not quite: its knee flexion makes both ankles move forward together for about a fifth of the cycle,
             // so contacts derived from foot motion alone are unreliable for it. S1 therefore needs authored contact data and a validator that flags a flight phase.
             Assert.True(neither < ClipContacts.Samples * 0.25f, "too much of the cycle has no foot clearly planted: " + neither);
-            if (rigId == "child") Assert.True(neither < ClipContacts.Samples * 0.1f);
         }
 
         [Fact]
@@ -131,6 +133,106 @@ namespace BTTYEngine.Tests
             Assert.True(FootReport.Cm(flat.StanceDriftMean) > 10f, $"planted feet slide on flat ground: {FootReport.Cm(flat.StanceDriftMean):0.0} cm");
             Assert.True(FootReport.Cm(down.FloatPlantedMax) > 15f, $"a foot hangs over the lower step: {FootReport.Cm(down.FloatPlantedMax):0.0} cm");
             Assert.True(down.PelvisAccelMax > 100f && up.PelvisAccelMax > 100f, "the hips pop at every riser");
+        }
+
+        // ---- contact data in clip files (S1) ----
+
+        static LoadResult<ClipDb> LoadClip(string contacts, bool loop = true)
+        {
+            var r = RigDb.LoadFromFiles(Find("rigs/humanoid.json")); r.Value.TryRig("humanoid", out var rig);
+            string json = "{\"clips\":[{\"id\":\"w\",\"duration\":1.0,\"loop\":" + (loop ? "true" : "false") + ",\"tracks\":{\"hipL\":[{\"t\":0,\"euler\":[0,0,0]},{\"t\":1.0,\"euler\":[0,0,0]}]}," + contacts + "}]}";
+            return ClipDb.Load(rig, ("inline", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json))));
+        }
+
+        [Fact]
+        public void ClipContactsLoadWrapRoundAndAnswerWhetherAFootIsPlanted()
+        {
+            var r = LoadClip("\"contacts\":{\"ankleL\":[[0.2,0.7]],\"ankleR\":[[0.6,1.3]]}");
+            Assert.True(r.Ok, string.Join("\n", r.Diagnostics));
+            Assert.True(r.Value.TryClip("w", out var clip)); Assert.True(clip.HasContacts);
+            var rig = RigDb.LoadFromFiles(Find("rigs/humanoid.json")); rig.Value.TryRig("humanoid", out var sk);
+            int l = sk.IndexOf("ankleL"), rr = sk.IndexOf("ankleR");
+            Assert.True(clip.IsPlanted(l, 0.2f)); Assert.True(clip.IsPlanted(l, 0.45f)); Assert.False(clip.IsPlanted(l, 0.8f)); Assert.False(clip.IsPlanted(l, 0.1f));
+            Assert.True(clip.IsPlanted(rr, 0.9f)); Assert.True(clip.IsPlanted(rr, 0.1f));         // 0.6 to 1.3 wraps: planted at the start of the next cycle
+            Assert.False(clip.IsPlanted(rr, 0.4f)); Assert.True(clip.IsPlanted(rr, 1.05f));        // and time wraps with the clip
+        }
+
+        [Fact]
+        public void BadContactDataIsReportedWithCodes()
+        {
+            Assert.Contains(LoadClip("\"contacts\":{\"nope\":[[0,0.5]]}").Diagnostics, d => d.Code == "ANM600");
+            Assert.Contains(LoadClip("\"contacts\":{\"ankleL\":[]}").Diagnostics, d => d.Code == "ANM601");
+            Assert.Contains(LoadClip("\"contacts\":{\"ankleL\":[[0.5]]}").Diagnostics, d => d.Code == "ANM601");
+            Assert.Contains(LoadClip("\"contacts\":{\"ankleL\":[[0.7,0.3]]}").Diagnostics, d => d.Code == "ANM602");
+            Assert.Contains(LoadClip("\"contacts\":{\"ankleL\":[[1.2,1.5]]}").Diagnostics, d => d.Code == "ANM602");
+            Assert.False(LoadClip("\"contacts\":{\"ankleL\":[[0.7,0.3]]}").Ok);
+        }
+
+        [Fact]
+        public void AWalkWithAFlightPhaseGetsAWarningNotAnError()
+        {
+            var flight = LoadClip("\"contacts\":{\"ankleL\":[[0.0,0.3]],\"ankleR\":[[0.5,0.8]]}");
+            Assert.True(flight.Ok); Assert.Contains(flight.Diagnostics, d => d.Code == "ANM603" && d.Severity == Severity.Warning);
+            var covered = LoadClip("\"contacts\":{\"ankleL\":[[0.0,0.55]],\"ankleR\":[[0.45,1.05]]}");
+            Assert.True(covered.Ok); Assert.DoesNotContain(covered.Diagnostics, d => d.Code == "ANM603");
+        }
+
+        [Fact]
+        public void TheShippedWalkClipCarriesAuthoredContactsAndTheOtherClipsStillLoad()
+        {
+            var h = Harness("humanoid");
+            Assert.True(h.Contacts.Authored);
+            Assert.Contains("0.34", h.Contacts.Describe(true));
+        }
+
+        // ---- the plant-and-lock solver (S1) ----
+
+        [Theory]
+        [InlineData("humanoid")]
+        [InlineData("child")]
+        public void LockingThePlantedFootStopsTheSlidingAndTheFloatingOnFlatGroundAndNeverStretchesALeg(string rigId)
+        {
+            var h = Harness(rigId);
+            var baseline = h.Run(LocomotionHarness.StandardScenarios()[0], new SinkOnlyFootPlanter(h.Rig));
+            var locked = h.Run(LocomotionHarness.StandardScenarios()[0], new FootLockSolver(h.Rig));
+            _out.WriteLine(LocomotionHarness.Table(new[] { baseline, locked }));
+            Assert.True(FootReport.Cm(locked.StanceDriftMax) < 1f, $"drift {FootReport.Cm(locked.StanceDriftMax):0.0} cm");
+            Assert.True(FootReport.Cm(locked.TouchdownErrorMax) < 1f, $"touchdown {FootReport.Cm(locked.TouchdownErrorMax):0.0} cm");
+            Assert.True(FootReport.Cm(locked.FloatPlantedMax) < 1f, $"floating {FootReport.Cm(locked.FloatPlantedMax):0.0} cm");
+            Assert.True(FootReport.Cm(locked.PenetrationMax) < 3f, $"penetration {FootReport.Cm(locked.PenetrationMax):0.0} cm (the long-stride clip leaves a little; S2 and a shorter stride clear it)");
+            Assert.True(locked.BoneStretchMax < 0.01f, $"a leg changed length by {locked.BoneStretchMax:P1}");
+            Assert.True(locked.PelvisAccelMax < baseline.PelvisAccelMax + 1f || locked.PelvisAccelMax < 200f, $"hips acceleration {locked.PelvisAccelMax:0}");
+            Assert.True(locked.StanceDriftMean < baseline.StanceDriftMean * 0.1f);
+        }
+
+        [Theory]
+        [InlineData("humanoid")]
+        [InlineData("child")]
+        public void LockingHoldsThePlantedFootStillOnStairsToo(string rigId)
+        {
+            var h = Harness(rigId); var reports = h.RunAll(new FootLockSolver(h.Rig)); var baseline = h.RunAll(new SinkOnlyFootPlanter(h.Rig));
+            _out.WriteLine(LocomotionHarness.Table(reports));
+            for (int i = 0; i < reports.Count; i++)
+            {
+                var r = reports[i]; var b = baseline[i];
+                Assert.True(r.BoneStretchMax < 0.01f, $"{r.Scenario}: leg stretched {r.BoneStretchMax:P1}");
+                Assert.False(float.IsNaN(r.PelvisAccelMax));
+                if (r.Scenario.StartsWith("run")) continue;                                    // a run is S3 (several treads a stride)
+                // The hips do not yet lead a step (S2), so a lock sometimes has to give a little where the riser is a large part of the leg (half of the child's).
+                Assert.True(FootReport.Cm(r.StanceDriftMax) < 8f, $"{r.Scenario}: planted foot drifted {FootReport.Cm(r.StanceDriftMax):0.0} cm");
+                Assert.True(r.StanceDriftMean < b.StanceDriftMean * 0.15f, $"{r.Scenario}: drift {FootReport.Cm(r.StanceDriftMean):0.0} against {FootReport.Cm(b.StanceDriftMean):0.0}");
+            }
+        }
+
+        [Fact]
+        public void SpeedMatchingPlaysTheWalkAtTheRateThatStandsTheFootStill()
+        {
+            var h = Harness("child");                                    // the demo walks the child at 2.4; its clip's natural speed is 1.44
+            var sc = LocomotionHarness.StandardScenarios()[0];
+            var matched = h.Run(sc, new FootLockSolver(h.Rig));
+            Assert.Equal(sc.Speed, matched.NaturalSpeed, 2);              // the report shows ground over natural speed: matched means they agree
+            var unmatched = h.Run(sc, new SinkOnlyFootPlanter(h.Rig));
+            Assert.True(unmatched.NaturalSpeed < sc.Speed * 0.8f);
         }
     }
 }

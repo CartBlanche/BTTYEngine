@@ -231,7 +231,13 @@ namespace BTTYSim
                 var harness = new LocomotionHarness(rig, walk);
                 Console.WriteLine($"== {id}: walk clip cycle {harness.Contacts.Cycle:0.00} s, planted {harness.Contacts.PlantedFractionLeft:P0} / {harness.Contacts.PlantedFractionRight:P0}, " +
                                   $"the planted foot is still when the body moves at {harness.Contacts.NaturalSpeed:0.00} units/s (the demo walks at 2.40; the speed column is ground/natural)");
-                Console.Write(LocomotionHarness.Table(harness.RunAll(new SinkOnlyFootPlanter(rig))));
+                var derived = ClipContacts.Analyse(rig, walk, harness.Scale, preferAuthored: false);
+                Console.WriteLine($"   contacts {(harness.Contacts.Authored ? "authored in the clip file" : "derived from foot motion (none authored)")}; left {harness.Contacts.Describe(true)}, right {harness.Contacts.Describe(false)}" +
+                                  (harness.Contacts.Authored ? $"   (motion suggests left {derived.Describe(true)}, right {derived.Describe(false)})" : ""));
+                var all = new List<FootReport>();
+                all.AddRange(harness.RunAll(new SinkOnlyFootPlanter(rig)));
+                all.AddRange(harness.RunAll(new FootLockSolver(rig)));
+                Console.Write(LocomotionHarness.Table(all));
                 Console.WriteLine("(distances in centimetres at human scale, 60 cm to the world unit; accel is hip height acceleration in units/s^2; stretch is the largest leg bone length change)");
             }
             return 0;

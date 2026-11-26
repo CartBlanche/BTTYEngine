@@ -10,8 +10,18 @@ namespace BTTYEngine.Animation
     /// a foot is planted while it is moving backward relative to the body (stance: the body travels over it), and swinging while it moves forward. The natural speed is the ground speed at which the planted foot stays
     /// still in the world; a body moving faster or slower than that makes the planted foot slide.
     /// </summary>
-    public sealed class ClipContacts
+    /// <summary>When each foot carries weight, as a solver needs to know it: now, how long until the next touchdown, how long since the last toe-off (clip seconds).</summary>
+    public interface IContactSource
     {
+        bool Planted(bool left, float clipTime);
+        float SecondsToPlanted(bool left, float clipTime);
+        float SecondsSincePlanted(bool left, float clipTime);
+    }
+
+    public sealed class ClipContacts : IContactSource
+    {
+        /// <summary>True when the contacts came from the clip file's own <c>contacts</c> data, false when they were worked out from the foot's motion.</summary>
+        public bool Authored { get; private set; }
         public const int Samples = 240;
         public float Cycle { get; private set; }
         public bool[] Left { get; private set; }
@@ -28,7 +38,37 @@ namespace BTTYEngine.Animation
             return (left ? Left : Right)[i];
         }
 
-        public static ClipContacts Analyse(Skeleton rig, AnimationClip clip, float scale, string ankleLeft = "ankleL", string ankleRight = "ankleR")
+        public float SecondsToPlanted(bool left, float clipTime)
+        {
+            var a = left ? Left : Right; int i = Index(clipTime);
+            for (int k = 0; k < Samples; k++) if (a[(i + k) % Samples]) return k * Cycle / Samples;
+            return float.PositiveInfinity;
+        }
+
+        public float SecondsSincePlanted(bool left, float clipTime)
+        {
+            var a = left ? Left : Right; int i = Index(clipTime);
+            for (int k = 0; k < Samples; k++) if (a[(i - k + Samples * 2) % Samples]) return k * Cycle / Samples;
+            return float.PositiveInfinity;
+        }
+
+        int Index(float clipTime) { float u = Cycle <= 0f ? 0f : (clipTime % Cycle) / Cycle; if (u < 0f) u += 1f; return Math.Min(Samples - 1, (int)(u * Samples)); }
+
+        /// <summary>The planted spans of one foot as text, as fractions of the cycle: "0.22-0.62" (a span past 1 wraps). For checking a clip and for authoring its contacts.</summary>
+        public string Describe(bool left)
+        {
+            var a = left ? Left : Right; var sb = new System.Text.StringBuilder();
+            int start = -1;
+            for (int i = 0; i <= Samples; i++)
+            {
+                bool on = i < Samples && a[i];
+                if (on && start < 0) start = i;
+                if (!on && start >= 0) { if (sb.Length > 0) sb.Append(' '); sb.Append($"[{start / (float)Samples:0.00}-{i / (float)Samples:0.00}]"); start = -1; }
+            }
+            return sb.ToString();
+        }
+
+        public static ClipContacts Analyse(Skeleton rig, AnimationClip clip, float scale, string ankleLeft = "ankleL", string ankleRight = "ankleR", bool preferAuthored = true)
         {
             var c = new ClipContacts { Cycle = clip.Duration, Left = new bool[Samples], Right = new bool[Samples] };
             var pose = rig.NewPose(); var joints = new Matrix[rig.JointCount];
@@ -41,7 +81,12 @@ namespace BTTYEngine.Animation
                 var l = joints[al].Translation; var r = joints[ar].Translation;
                 yl[i] = l.Y; zl[i] = l.Z; yr[i] = r.Y; zr[i] = r.Z;
             }
-            Mark(zl, c.Left); Mark(zr, c.Right);
+            if (preferAuthored && clip.HasContacts)
+            {
+                c.Authored = true;
+                for (int i = 0; i < Samples; i++) { float t = i / (float)Samples * clip.Duration; c.Left[i] = clip.IsPlanted(al, t); c.Right[i] = clip.IsPlanted(ar, t); }
+            }
+            else { Mark(zl, c.Left); Mark(zr, c.Right); }
             float sum = 0f; int n = 0; float dt = clip.Duration / Samples;
             for (int i = 0; i < Samples; i++)
             {
@@ -64,13 +109,24 @@ namespace BTTYEngine.Animation
         static float Fraction(bool[] a) { int n = 0; foreach (var b in a) if (b) n++; return n / (float)a.Length; }
     }
 
+    /// <summary>Everything a foot solver is given each frame, after the animation has been evaluated.</summary>
+    public readonly struct FootFrame
+    {
+        public readonly Matrix Root; public readonly IGroundProbe Ground; public readonly float Scale, Dt, ClipTime, TimeScale; public readonly IContactSource Contacts;
+        public FootFrame(Matrix root, IGroundProbe ground, float scale, float dt, float clipTime, float timeScale, IContactSource contacts)
+        { Root = root; Ground = ground; Scale = scale; Dt = dt; ClipTime = clipTime; TimeScale = timeScale; Contacts = contacts; }
+    }
+
     /// <summary>Something that corrects the feet (and says how high the body stands) after the animation has been evaluated. The harness measures one.</summary>
     public interface IFootSolver
     {
         string Name { get; }
+        /// <summary>True when the solver wants the walk played at the rate that makes its planted foot stand still at the ground speed (ground speed over the clip's natural speed).</summary>
+        bool WantsSpeedMatch { get; }
+        void Reset();
         /// <summary>The body's height for the next frame, given its current height and the ground under it.</summary>
         float RootHeight(float current, float groundUnderRoot, float dt);
-        void Apply(Pose pose, in Matrix root, IGroundProbe ground, float scale, Matrix[] scratch);
+        void Apply(Pose pose, in FootFrame frame, Matrix[] scratch);
     }
 
     /// <summary>
@@ -82,6 +138,8 @@ namespace BTTYEngine.Animation
     {
         readonly Skeleton _rig; readonly TwoBoneIk _legL, _legR; readonly int _ankleL, _ankleR, _hipL, _hipR; readonly float _ankleRest;
         public string Name => "sink-only (today)";
+        public bool WantsSpeedMatch => false;
+        public void Reset() { }
         public float EaseRate { get; set; } = 14f;
 
         public SinkOnlyFootPlanter(Skeleton rig)
@@ -97,8 +155,9 @@ namespace BTTYEngine.Animation
 
         static float GroundAt(IGroundProbe g, float x, float z) => g.TryGround(x, z, 1e4f, -1e4f, out var h) ? h.Height : 0f;
 
-        public void Apply(Pose pose, in Matrix root, IGroundProbe ground, float scale, Matrix[] scratch)
+        public void Apply(Pose pose, in FootFrame frame, Matrix[] scratch)
         {
+            var root = frame.Root; var ground = frame.Ground; float scale = frame.Scale;
             var inv = Matrix.Invert(root);
             var legs = new[] { (ik: _legL, ankle: _ankleL, hip: _hipL), (ik: _legR, ankle: _ankleR, hip: _hipR) };
             var targets = new Vector3?[2]; float drop = 0f;
@@ -130,7 +189,7 @@ namespace BTTYEngine.Animation
         public int Frames, Touchdowns;
         public float GroundSpeed, NaturalSpeed;
         public float TouchdownErrorMean, TouchdownErrorMax;       // distance of the sole from the surface at touchdown
-        public float StanceDriftMean, StanceDriftMax;             // how far a planted foot moves in the world
+        public float StanceDriftMean, StanceDriftMax;             // how far a planted foot's ankle moves in the world
         public float PenetrationMax;                              // deepest any foot point goes below the surface
         public float FloatPlantedMax;                             // highest the whole foot hangs above the surface while it should be planted
         public float PelvisAccelMax;                              // world units per second squared
@@ -165,7 +224,11 @@ namespace BTTYEngine.Animation
         public AnimationClip Walk { get; }
         public float Scale { get; }
         public float Dt { get; set; } = 1f / 60f;
+        /// <summary>Seconds at the start of a run that are not measured: the clip begins mid-stride and a solver needs a moment to settle from arbitrary start conditions.</summary>
+        public float WarmupSeconds { get; set; } = 0.25f;
         public ClipContacts Contacts { get; }
+        /// <summary>When set, receives one line per foot per frame: the planted flag and the height of the sole, toe and heel above the surface.</summary>
+        public Action<string> Trace { get; set; }
 
         public LocomotionHarness(Skeleton rig, AnimationClip walk, float scale = 0.22f)
         {
@@ -193,7 +256,9 @@ namespace BTTYEngine.Animation
         {
             var rig = Rig; float scale = Scale, dt = Dt;
             var anim = new Animator(rig);
-            var layer = anim.Add(new AnimLayer("walk", new ClipSource(Walk), LayerMode.Override, null, true) { BlendSeconds = 0f, TimeScale = sc.TimeScale });
+            float rate = solver.WantsSpeedMatch && Contacts.NaturalSpeed > 0.01f ? sc.Speed / Contacts.NaturalSpeed : sc.TimeScale;      // matched: the planted foot stands still at the ground speed
+            var layer = anim.Add(new AnimLayer("walk", new ClipSource(Walk), LayerMode.Override, null, true) { BlendSeconds = 0f, TimeScale = rate });
+            solver.Reset();
             var pose = rig.NewPose(); var joints = new Matrix[rig.JointCount]; var scratch = new Matrix[rig.JointCount];
             int hips = rig.IndexOf("hips"), ankleL = rig.IndexOf("ankleL"), ankleR = rig.IndexOf("ankleR");
             int hipL = rig.IndexOf("hipL"), kneeL = rig.IndexOf("kneeL"), hipR = rig.IndexOf("hipR"), kneeR = rig.IndexOf("kneeR");
@@ -207,7 +272,7 @@ namespace BTTYEngine.Animation
             int frames = (int)MathF.Ceiling(sc.Seconds / dt);
             float rootY = GroundAt(sc.Ground, sc.StartX, sc.Z);
             var hipsY = new float[frames];
-            var r = new FootReport { Scenario = sc.Name, Solver = solver.Name, Frames = frames, GroundSpeed = sc.Speed, NaturalSpeed = Contacts.NaturalSpeed * sc.TimeScale };
+            var r = new FootReport { Scenario = sc.Name, Solver = solver.Name, Frames = frames, GroundSpeed = sc.Speed, NaturalSpeed = Contacts.NaturalSpeed * rate };
 
             bool[] prevPlanted = new bool[2]; var touchPos = new Vector3[2]; var drift = new float[2]; var inStance = new bool[2]; var stanceFrames = new int[2];
             float tdSum = 0f, driftSum = 0f; int driftCount = 0;
@@ -220,7 +285,7 @@ namespace BTTYEngine.Animation
                 rootY = solver.RootHeight(rootY, GroundAt(sc.Ground, rootX, sc.Z), dt);
                 var root = Matrix.CreateScale(scale) * Matrix.CreateRotationY(MathF.PI / 2f) * Matrix.CreateTranslation(rootX, rootY, sc.Z);   // faces +X
                 anim.Update(dt); pose.Reset(); anim.Evaluate(pose);
-                solver.Apply(pose, root, sc.Ground, scale, scratch);
+                solver.Apply(pose, new FootFrame(root, sc.Ground, scale, dt, layer.Time, rate, Contacts), scratch);
                 rig.EvaluateJoints(pose, root, joints);
                 hipsY[f] = joints[hips].Translation.Y;
 
@@ -231,6 +296,7 @@ namespace BTTYEngine.Animation
                     maxStretch = Math.Max(maxStretch, Math.Max(MathF.Abs(thigh - restThigh) / restThigh, MathF.Abs(shin - restShin) / restShin));
                 }
 
+                bool measuring = t >= WarmupSeconds;
                 for (int foot = 0; foot < 2; foot++)
                 {
                     var j = joints[foot == 0 ? ankleL : ankleR];
@@ -241,21 +307,23 @@ namespace BTTYEngine.Animation
                         float above = w.Y - GroundAt(sc.Ground, w.X, w.Z);
                         if (p == 0) sole = w;
                         minAbove = Math.Min(minAbove, above);
-                        if (above < 0f) r.PenetrationMax = Math.Max(r.PenetrationMax, -above);
+                        if (above < 0f && measuring) { if (-above > r.PenetrationMax && Trace != null) Trace($"worst pen so far at frame {f} foot {(foot == 0 ? 'L' : 'R')} point {p} {FootReport.Cm(-above):0.0} cm planted {(Contacts.Planted(foot == 0, layer.Time) ? 1 : 0)}"); r.PenetrationMax = Math.Max(r.PenetrationMax, -above); }
                     }
-                    if (minAbove < -0.002f / 0.6f) r.FramesPenetrating++;
+                    if (measuring && minAbove < -0.002f / 0.6f) r.FramesPenetrating++;
+                    if (Trace != null) { var pts = new float[3]; for (int p2 = 0; p2 < 3; p2++) { var w2 = Vector3.Transform(footPoints[p2], j); pts[p2] = FootReport.Cm(w2.Y - GroundAt(sc.Ground, w2.X, w2.Z)); } Trace($"f{f} {(foot == 0 ? 'L' : 'R')} planted {(Contacts.Planted(foot == 0, layer.Time) ? 1 : 0)} sole/toe/heel cm above {pts[0]:0.0} {pts[1]:0.0} {pts[2]:0.0}"); }
                     float soleAbove = sole.Y - GroundAt(sc.Ground, sole.X, sole.Z);
 
                     bool planted = Contacts.Planted(foot == 0, layer.Time);
+                    if (!measuring) { prevPlanted[foot] = planted; inStance[foot] = false; continue; }
                     if (planted && !prevPlanted[foot])                                  // touchdown
                     {
                         r.Touchdowns++; float err = MathF.Abs(soleAbove); tdSum += err; r.TouchdownErrorMax = Math.Max(r.TouchdownErrorMax, err);
-                        touchPos[foot] = sole; drift[foot] = 0f; inStance[foot] = true; stanceFrames[foot] = 0;
+                        touchPos[foot] = j.Translation; drift[foot] = 0f; inStance[foot] = true; stanceFrames[foot] = 0;
                     }
                     if (planted && inStance[foot])
                     {
                         stanceFrames[foot]++;
-                        var d = new Vector2(sole.X - touchPos[foot].X, sole.Z - touchPos[foot].Z).Length();
+                        var d = new Vector2(j.Translation.X - touchPos[foot].X, j.Translation.Z - touchPos[foot].Z).Length();       // the ankle is what is locked; a foot rolling onto its toe at toe-off is not sliding
                         drift[foot] = Math.Max(drift[foot], d);
                         if (stanceFrames[foot] > 3) r.FloatPlantedMax = Math.Max(r.FloatPlantedMax, Math.Max(0f, minAbove));
                     }
@@ -269,7 +337,7 @@ namespace BTTYEngine.Animation
             r.TouchdownErrorMean = r.Touchdowns > 0 ? tdSum / r.Touchdowns : 0f;
             r.StanceDriftMean = driftCount > 0 ? driftSum / driftCount : 0f;
             r.BoneStretchMax = maxStretch;
-            for (int f = 10; f < frames - 1; f++)
+            for (int f = Math.Max(10, (int)(WarmupSeconds / dt)); f < frames - 1; f++)
                 r.PelvisAccelMax = Math.Max(r.PelvisAccelMax, MathF.Abs(hipsY[f + 1] - 2f * hipsY[f] + hipsY[f - 1]) / (dt * dt));
             return r;
         }

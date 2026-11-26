@@ -1,5 +1,5 @@
 // Clips for the humanoid rig. Keyframes are euler [pitch X, yaw Y, roll Z] in degrees per joint; times are seconds; a joint with no track keeps its rest rotation.
-// walk, idle and wave override; hunch is additive (a stoop laid over any base motion). The walk is the earlier sine walk, sampled every eighth of a cycle.
+// walk, idle and wave override (walk carries foot contact data for the foot placement system); hunch is additive (a stoop laid over any base motion). The walk is the earlier sine walk, sampled every eighth of a cycle.
 // sit is the legs of a seated pose (thighs level, knees bent) and rest_hands is the arms resting on the thighs; they are separate layers so a held item's arm pose can sit above the hands.
 // reload is the support (left) arm dropping to the belt for the magazine and coming back, played over the aim pose while a reload runs.
 // aim_pistol and aim_rifle are arm poses that animation bindings switch on while a weapon package is granted (see humanoid.bindings.json).
@@ -11,6 +11,10 @@
    "duration": 1.2,
    "loop": true,
    "additive": false,
+   // Foot contacts: when each foot carries weight, as fractions of the cycle (an end past 1 wraps round). Worked out from the foot's motion with
+   // "BTTYSim feet" and trimmed a little at both ends. This clip has about a fifth of the cycle with no foot clearly down: its hips swing 37 degrees
+   // on straight legs, a stride long for the rig. The loader warns about that (ANM603); the cure is a shorter stride with bent knees.
+   "contacts": { "ankleL": [[0.34, 0.74]], "ankleR": [[0.84, 1.24]] },
    "tracks": {
     "hipL": [
      {
