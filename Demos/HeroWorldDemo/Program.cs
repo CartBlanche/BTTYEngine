@@ -49,13 +49,14 @@ namespace HeroWorldDemo
         sealed class Item
         {
             public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun;
-            public bool Throwable = true; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
+            public bool Throwable = true; public float BallRadius = 0.14f; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
         OsmosisRuntime _osmosis; OsmosisDb _db; CapabilityCooldowns _cooldowns;
         readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree", "standing" };
         readonly List<Item> _items = new List<Item>();
+        float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
         Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
         Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time;
         const float PickupReach = 1.3f;
@@ -296,8 +297,8 @@ namespace HeroWorldDemo
                 if (edges >= 2 || ((y == 4 || y == 6) && edges >= 1)) crateMarks.Add((x, y, z, new Color(108, 70, 36)));          // a frame and a band of battens
             }
             AddItem("bigcrate1", "carry.crate.large", 12.6f, 15f, 0f, 0f, false, VoxelPart.Box("bigcrate", 13, 11, 10, new Color(160, 106, 52), new Vector3(6, 5, 4.5f), crateMarks),
-                ("grip_r", new Vector3(6.8f, 0f, 0f)), ("grip_l", new Vector3(-6.8f, 0f, 0f)));
-            { var crate = _items[_items.Count - 1]; crate.Throwable = false; crate.RestLift = 5.5f * PropCell + 0.02f; crate.HoldCells = new Vector3(0f, 2.2f, 11.5f); crate.Pitch = 0.245f; }     // pitched forward to cancel the arched back
+                ("grip_r", new Vector3(6.8f, -0.5f, -2f)), ("grip_l", new Vector3(-6.8f, -0.5f, -2f)));      // on the sides, towards the body, so the elbows bend
+            { var crate = _items[_items.Count - 1]; crate.Throwable = false; crate.RestLift = 5.5f * PropCell + 0.02f; crate.HoldCells = new Vector3(0f, 1.5f, 8f); crate.Pitch = 0.30f; crate.BallRadius = 0.55f; }     // pitched forward to cancel the arched back
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2;
             if (_wade) { _pos = new Vector3(7.2f, HeightAt(7.2f, 15f), 15f); _yaw = -MathF.PI / 2; } _lastGround = _pos.Y;
@@ -521,6 +522,7 @@ namespace HeroWorldDemo
             if (_wade) move = new Vector2(-1f, 0f);
             if (_walkDir != Vector2.Zero) move = _walkDir;
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
+            _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitting) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.R) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (Pressed(Keys.F))
@@ -623,6 +625,7 @@ namespace HeroWorldDemo
             _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting; _restHands.Enabled = _sitting;
             _anim.Update(dt);
             if (!_camFixed) Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
+            if (_trace && _frame % 10 == 0) foreach (var t in _thrown) Console.WriteLine($"  {t.It.Id} at {t.Pos.X:0.00},{t.Pos.Y:0.00},{t.Pos.Z:0.00} vel {t.Vel.X:0.0},{t.Vel.Y:0.0},{t.Vel.Z:0.0}");
             if (_trace && _frame % 10 == 0) Console.WriteLine($"f{_frame} pos {_pos.X:0.00},{_pos.Y:0.00},{_pos.Z:0.00} ground {_lastGround:0.00} water {_waterDepth:0.00} moving {_moving}");
             PushCrates();
             UpdateCrates(dt);
@@ -759,7 +762,7 @@ namespace HeroWorldDemo
             {
                 var t = _thrown[i]; t.Age += dt;
                 float surface = WaterSurfaceAt(t.Pos.X, t.Pos.Z);
-                bool ground = StepBall(ref t.Pos, ref t.Vel, 0.14f, dt, surface > 0f && t.Pos.Y < surface ? 3f : 0f, 0.3f);
+                bool ground = StepBall(ref t.Pos, ref t.Vel, t.It.BallRadius, dt, surface > 0f && t.Pos.Y < surface ? 3f : 0f, 0.3f);
                 if (!ground) t.Spin += 9f * dt;
                 else { float kf = MathF.Exp(-4f * dt); t.Vel = new Vector3(t.Vel.X * kf, t.Vel.Y, t.Vel.Z * kf); t.Spin += (MathF.Round(t.Spin / MathF.PI) * MathF.PI - t.Spin) * Math.Min(1f, 8f * dt); }
                 t.It.Source.X = t.Pos.X; t.It.Source.Y = t.Pos.Y; t.It.Source.Z = t.Pos.Z;
@@ -1066,7 +1069,11 @@ namespace HeroWorldDemo
             var it = _held; _held = null;
             float x = _pos.X + MathF.Sin(_yaw) * 0.8f, z = _pos.Z + MathF.Cos(_yaw) * 0.8f;
             if (!Walkable(x, z, _lastGround)) { x = _pos.X; z = _pos.Z; }
-            it.Source.X = x; it.Source.Z = z; it.Source.Y = HeightAt(x, z) + 0.1f; _flags.Add("handsFree");
+            // A dropped item falls from the hands like anything else: it drops through the air, sinks through water (with drag) and settles on whatever is below.
+            var start = new Vector3(x, _pos.Y + Math.Max(1.0f, it.BallRadius + 0.6f), z);
+            it.Flying = true; it.Source.X = start.X; it.Source.Y = start.Y; it.Source.Z = start.Z;
+            _thrown.Add(new Thrown { It = it, Pos = start, Vel = new Vector3(MathF.Sin(_yaw) * 0.6f, 0.3f, MathF.Cos(_yaw) * 0.6f), Heading = _yaw });
+            _flags.Add("handsFree");
         }
 
         // A shot: a muzzle flash, then the bullet is traced along the barrel in small steps until it meets terrain, a crate or water. The rate comes from
@@ -1183,6 +1190,17 @@ namespace HeroWorldDemo
                 float wanted = _pos.Y + Me.PelvisDrop;
                 _pose.RootTranslation += new Vector3(0, (wanted - hipsY) / Scale, 0);
                 // The feet rest on the floor below the seat, not on the seat itself: plant against the floor of the plateau.
+            }
+            if (_burden > 0.001f)
+            {
+                // Carrying something heavy: the knees bend, the hips go forward a little and the ankles tilt to keep the feet flat, and the body drops to match
+                // (the arched back and the arms come from the carry_heavy animation tag). Added to whatever the walk or idle is doing.
+                foreach (var (joint, angle) in new[] { ("hipL", -0.30f), ("hipR", -0.30f), ("kneeL", 0.62f), ("kneeR", 0.62f), ("ankleL", -0.28f), ("ankleR", -0.28f) })
+                {
+                    int j = _rig.IndexOf(joint);
+                    _pose.Rotations[j] = Quaternion.Normalize(Quaternion.Concatenate(_pose.Rotations[j], Quaternion.CreateFromAxisAngle(Vector3.UnitX, angle * _burden)));
+                }
+                _pose.RootTranslation += new Vector3(0, -0.36f * _burden, 0);
             }
             PlantFeet(root);
             if (_held != null) { _heldWorld = HeldFrame(_held, root); _heldWorldValid = true; }
