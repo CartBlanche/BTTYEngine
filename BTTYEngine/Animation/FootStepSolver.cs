@@ -15,7 +15,7 @@ namespace BTTYEngine.Animation
     {
         sealed class FootState
         {
-            public bool Planted, HasLock, HasLanding, HadLanding; public float HipToAnkle; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
+            public bool Planted, HasLock, HasLanding, HadLanding; public float Raise, HeelPitch; public float HipToAnkle; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
         }
 
         readonly Skeleton _rig;
@@ -25,21 +25,27 @@ namespace BTTYEngine.Animation
         readonly float _ankleRestRig, _legLengthRig;
         readonly FootState[] _foot = { new FootState(), new FootState() };
         readonly Pose _tmpPose; readonly Matrix[] _tmpJoints;
-        float _hipsY, _hipsV; bool _init;
+        float _hipsY, _hipsV, _tgtY, _tgtV; bool _init;
 
         const float ToeRig = 2.0f, HeelRig = -0.5f;
 
         /// <summary>The hips start heading for the landing height this long before touchdown.</summary>
         public float LeadSeconds { get; set; } = 0.45f;
         public float SpringHalfLife { get; set; } = 0.03f;
+        public float TargetHalfLife { get; set; } = 0.07f;
         public float ReleaseSeconds { get; set; } = 0.10f;
         public float AnticipateSeconds { get; set; } = 0.10f;
+        /// <summary>The heel comes off in the last moments of a stance: the ankle rises by this much (world units) and the foot pitches this far (degrees) about the toes, which gives the rear leg the reach to push the body up a step.</summary>
+        public float HeelOffRise { get; set; } = 0.15f;
+        public float HeelOffPitch { get; set; } = 25f;
+        public float HeelOffSeconds { get; set; } = 0.15f;
         public float ReachMargin { get; set; } = 0.985f;
         public float SwingFlatten { get; set; } = 0.75f;
         public float StrainTolerance { get; set; } = 0.012f;
         public float StrainSeconds { get; set; } = 0.08f;
         /// <summary>How far ahead of the toe (world units) a swinging foot looks for an edge to clear, and by how much it clears it.</summary>
-        public float LookAhead { get; set; } = 0.30f;
+        public float LookAhead { get; set; } = 0.60f;
+        public float ClearanceSlope { get; set; } = 1.2f;
         public float ClearanceMargin { get; set; } = 0.012f;
         /// <summary>Toes-down pitch for a drop of half a unit (degrees), reached over the last quarter second before landing.</summary>
         public float DescentPitchDegrees { get; set; } = 38f;
@@ -151,6 +157,13 @@ namespace BTTYEngine.Animation
                 st.HoldW = hold; st.DesireNow = st.Lock.Y + st.HipToAnkle;
                 if (!st.HasLanding) st.Beta = 0f;
             }
+            for (int f = 0; f < 2; f++)
+            {
+                var st = _foot[f]; var other = _foot[1 - f];
+                float k = st.Planted && st.HasLock && !float.IsInfinity(other.Until) ? Smooth(1f - other.Until / HeelOffSeconds) : 0f;
+                st.Raise = HeelOffRise * k; st.HeelPitch = HeelOffPitch * k;
+                if (st.Planted && st.HasLock) target[f] = new Vector3(target[f].X, st.Lock.Y + st.Raise, target[f].Z);
+            }
             // What the foot(s) holding the body up ask for, and what the foot about to land asks for, blended by how near the landing is: the hips glide from one to the
             // other across the whole swing instead of waiting for the touchdown.
             float holdNum = 0f, holdDen = 0f, leadDesire = 0f, leadBeta = 0f; bool lead = false;
@@ -173,7 +186,7 @@ namespace BTTYEngine.Animation
                 if (!st.Planted || !st.HasLock) continue;
                 float capLen = legLen * 0.99f;
                 float dxz = Math.Min(new Vector2(st.Lock.X - hipPos[f].X, st.Lock.Z - hipPos[f].Z).Length(), capLen * 0.9f);
-                cap = Math.Min(cap, st.Lock.Y + MathF.Sqrt(capLen * capLen - dxz * dxz) + (hips0 - hipPos[f].Y));
+                cap = Math.Min(cap, st.Lock.Y + st.Raise + MathF.Sqrt(capLen * capLen - dxz * dxz) + (hips0 - hipPos[f].Y));
             }
             float landCap = float.MaxValue;
             for (int f = 0; f < 2; f++)
@@ -182,8 +195,14 @@ namespace BTTYEngine.Animation
                 landCap = Math.Min(landCap, st.CapLand + (1f - st.Beta) * 1.2f);       // loose far from the touchdown, tight at it
             }
             float hipsTarget = den > 0.001f ? Math.Min(Math.Min(num / den, cap), landCap) : (_init ? _hipsY : hips0);
-            if (!_init) { _hipsY = hipsTarget; _hipsV = 0f; _init = true; }
-            else Spring(ref _hipsY, ref _hipsV, hipsTarget, SpringHalfLife, dt);
+            if (!_init) { _hipsY = hipsTarget; _hipsV = 0f; _tgtY = hipsTarget; _tgtV = 0f; _init = true; }
+            else
+            {
+                // The target itself is smoothed first, so the step it makes when the supporting foot changes becomes a glide instead of a kick.
+                if (hipsTarget < _tgtY) { _tgtY = hipsTarget; _tgtV = 0f; }          // only a rise is eased: a fall follows the legs, which cap how high the hips may be
+                Spring(ref _tgtY, ref _tgtV, hipsTarget, TargetHalfLife, dt);
+                Spring(ref _hipsY, ref _hipsV, _tgtY, SpringHalfLife, dt);
+            }
             if (cap < float.MaxValue && _hipsY > cap) { _hipsY = cap; _hipsV = Math.Min(_hipsV, 0f); }
             pose.RootTranslation += new Vector3(0f, (_hipsY - hips0) / scale, 0f);
 
@@ -197,7 +216,7 @@ namespace BTTYEngine.Animation
                 {
                     var hp = scratch[_hip[f]].Translation;
                     var to3 = target[f] - hp; float reach = legLen;
-                    if (to3.Length() > reach) { target[f] = hp + Vector3.Normalize(to3) * reach; if (st.Planted) st.Lock = target[f]; }
+                    if (to3.Length() > reach) { target[f] = hp + Vector3.Normalize(to3) * reach; if (st.Planted) st.Lock = target[f] - new Vector3(0f, st.Raise, 0f); }
                     var pole = hp + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
                     _leg[f].Solve(pose, root, target[f], pole, st.W, scratch);
                     _rig.EvaluateJoints(pose, root, scratch);
@@ -207,7 +226,7 @@ namespace BTTYEngine.Animation
                         st.Strain = miss > StrainTolerance ? Math.Min(1f, st.Strain + dt / StrainSeconds) : Math.Max(0f, st.Strain - dt / 0.2f);
                     }
                 }
-                float pitch = 0f, weight = Math.Max(st.W, SwingFlatten);
+                float pitch = st.Planted ? st.HeelPitch : 0f, weight = Math.Max(st.W, SwingFlatten);
                 if (!st.Planted && st.HasLanding)
                 {
                     // Stepping down: point the toes at the step below as the foot comes to it.
@@ -233,16 +252,18 @@ namespace BTTYEngine.Animation
                     {
                         // A swinging foot also looks a little way ahead of the toe, so it clears a riser before it reaches it.
                         var toe = Vector3.Transform(new Vector3(0f, -_ankleRestRig, ToeRig), j);
-                        for (int k = 1; k <= 3; k++)
+                        for (int k = 0; k <= 6; k++)
                         {
-                            float d = LookAhead * k / 3f;
-                            need = Math.Max(need, GroundAt(ground, toe.X + fwd.X * d, toe.Z + fwd.Z * d) + ClearanceMargin - toe.Y);
+                            // An edge d ahead needs the toe lifted by its height less what a climb of ClearanceSlope over that distance gives, so the foot rises
+                            // steadily as it nears the edge instead of jumping when the edge comes into range.
+                            float d = LookAhead * k / 6f;
+                            need = Math.Max(need, GroundAt(ground, toe.X + fwd.X * d, toe.Z + fwd.Z * d) + ClearanceMargin - d * ClearanceSlope - toe.Y);
                         }
                     }
                     if (need <= 0.0005f) break;
                     var pole = scratch[_hip[f]].Translation + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
                     _leg[f].Solve(pose, root, j.Translation + new Vector3(0f, need + 0.002f, 0f), pole, 1f, scratch);
-                    float pitch = 0f;
+                    float pitch = st.Planted ? st.HeelPitch : 0f;
                     if (!st.Planted && st.HasLanding) { float drop = _foot[1 - f].HasLock ? _foot[1 - f].LockSurface - st.LandSurface : 0f; if (drop > 0.02f) pitch = Math.Min(drop / 0.5f * DescentPitchDegrees, 45f) * Smooth(1f - st.Until / 0.25f); }
                     SetFootPitch(pose, root, scratch, f, rootRot, MathHelper.ToRadians(pitch), Math.Max(st.W, SwingFlatten));
                 }
