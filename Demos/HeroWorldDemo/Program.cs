@@ -49,7 +49,7 @@ namespace HeroWorldDemo
         sealed class Item
         {
             public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun;
-            public Vector3? UseCells; public float UsePitch; public bool TwoHanded; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
+            public Vector3? UseCells; public float UsePitch; public bool TwoHanded; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float HomeHeading = 0.6f, Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
@@ -364,9 +364,9 @@ namespace HeroWorldDemo
             }
             // A treasure chest: an iron-bound strongbox with a domed lid, gold corner studs and a lock. Metal, so it does not burn, and it sinks. It is
             // carried in both hands against the belly, slows the hero, arches the back, and cannot be thrown. Its front (the lock) faces away from the carrier.
-            AddItem("chest1", "carry.chest.large", 12.6f, 15f, 0f, 0f, false, BuildChestPart(),
+            AddItem("chest1", "carry.chest.large", 10.2f, 19.4f, 0f, 0f, false, BuildChestPart(),
                 ("grip_r", new Vector3(6.8f, -0.5f, -2f)), ("grip_l", new Vector3(-6.8f, -0.5f, -2f)));      // on the sides, towards the body, so the elbows bend
-            { var chest = _items[_items.Count - 1]; chest.Throwable = false; chest.TwoHanded = true; chest.RestLift = 5.5f * PropCell + 0.02f; chest.HoldCells = new Vector3(0f, 1.5f, 8f); chest.Pitch = 0.30f; chest.BallRadius = 0.55f; }     // pitched forward to cancel the arched back
+            { var chest = _items[_items.Count - 1]; chest.Throwable = false; chest.HomeHeading = chest.Heading = 0.6f + MathF.PI; chest.TwoHanded = true; chest.RestLift = 5.5f * PropCell + 0.02f; chest.HoldCells = new Vector3(0f, 1.5f, 8f); chest.Pitch = 0.30f; chest.BallRadius = 0.55f; }     // pitched forward to cancel the arched back
             foreach (var it in _items) if (it.Gun) { it.MagSize = it.Id == "rifle1" ? 24 : 8; it.Ammo = _startAmmo >= 0 ? Math.Min(_startAmmo, it.MagSize) : it.MagSize; }
             foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2;
@@ -1112,7 +1112,7 @@ namespace HeroWorldDemo
             _blocked.Clear(); BuildScene(); World.UpdateWorldMeshes();
             StartStream();
             for (int i = 0; i < 1200; i++) Clock.Advance(1.0 / 60.0);
-            foreach (var it in _items) { it.Spent = false; it.Flying = false; it.Heading = 0.6f; it.Source.X = it.HomeX; it.Source.Z = it.HomeZ; it.Source.Y = HeightAt(it.HomeX, it.HomeZ) + 0.1f; }
+            foreach (var it in _items) { it.Spent = false; it.Flying = false; it.Heading = it.HomeHeading; it.Source.X = it.HomeX; it.Source.Z = it.HomeZ; it.Source.Y = HeightAt(it.HomeX, it.HomeZ) + 0.1f; }
             Array.Clear(_wet, 0, _wet.Length);
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2; _lastGround = _pos.Y;
         }
