@@ -37,9 +37,10 @@ namespace HeroWorldDemo
         const float Scale = 0.22f;            // rig units to world
         const float Speed = 2.4f;             // world units per second
         const float MaxStep = Voxel.SIZE * 1.05f;   // the tallest ledge the hero walks up: one voxel
-        const int GroundTop = 3;                   // the ground is four voxels thick so a stream can be carved into it
+        const int GroundTop = 4;                   // the ground is five voxels thick so a stream can be carved into it
         const int PlateauX = 30, PlateauZ0 = 22, PlateauZ1 = 42, PlateauTop = GroundTop + 3;   // voxel indices
         const int DryX0 = 13, DryX1 = 17, DryZ0 = 19, DryZ1 = 29;      // the dry grass patch (voxel indices), west of the campfire
+        const int PoolSillZ = 42, PoolSillBed = 3;                   // the stream ends in a sill; the pool behind it (z 24 to 41) is hip-deep
         const int CampX = 20, CampZ = 24;                       // the campfire (voxel indices), on the grass between the start and the stairs
         const int StreamX = 8, StreamHalfWidth = 4;   // the stream runs north to south (along z) through the west side
         const float CrateRadius = 0.4f;
@@ -93,7 +94,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float[] _camArgs; float _faceYaw = float.NaN; int _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1200; bool _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
+        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -111,6 +112,7 @@ namespace HeroWorldDemo
             if (arg == "--warmup") { _warmup = int.Parse(next()); return true; }     // warm-up ticks (default 1200)
             if (arg == "--throw-at") { _throwAt = int.Parse(next()); return true; }   // throw the held grenade at this frame (for screenshots)
             if (arg == "--face") { _faceYaw = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }   // start facing this yaw (radians)
+            if (arg == "--trace") { _trace = true; return true; }                // print the hero's position every 10 frames
             if (arg == "--lit") { _startLit = true; return true; }                // start with the torch lit
             if (arg == "--wet") { _startWet = true; return true; }                // start soaked (to watch the drying)
             if (arg == "--wade") { _wade = true; return true; }                    // start on the east bank and walk west through the stream (for screenshots)
@@ -141,15 +143,20 @@ namespace HeroWorldDemo
             int d = Math.Abs(x - StreamX);
             if (d > StreamHalfWidth) return GroundTop;
             int bed = Math.Min(GroundTop, Math.Max(0, d - 1));
+            if (z >= PoolSillZ) return Math.Max(bed, PoolSillBed);                  // a sill at the south end dams the water into a deep pool above it
             return z < 24 ? Math.Min(GroundTop, bed + 1) : bed;
         }
 
         void StartStream()
         {
             _fluid.ClearSources(); _fluid.ClearDrains();
-            _fluid.AddSource(StreamX, StreamBed(StreamX, 2) + 1, 2, 200);
+            _fluid.AddSource(StreamX, StreamBed(StreamX, 2) + 1, 2, 80);
             for (int dx = -StreamHalfWidth + 1; dx <= StreamHalfWidth - 1; dx++)                 // drains across the whole channel at the south end, so it never floods
                 for (int z = 45; z <= 47; z++) _fluid.AddDrain(StreamX + dx, StreamBed(StreamX + dx, z) + 1, z);
+            // The pool behind the sill starts full (it would take minutes to fill from the source), up to the sill's height.
+            for (int z = 24; z < PoolSillZ; z++)
+                for (int x = StreamX - 3; x <= StreamX + 3; x++)
+                    for (int y = StreamBed(x, z) + 1; y <= PoolSillBed; y++) _fluid.AddWater(x, y, z, FluidSim.MaxLevel);
             _defs.TryMaterial("wood", out var wood);
             foreach (var (vx, vz) in new[] { (7, 8), (9, 14), (8, 20) })
             {
@@ -202,6 +209,7 @@ namespace HeroWorldDemo
             BuildScene();
             _fluid = new FluidSim(World, Telemetry);
             if (_defs.TryFluid("water", out var water)) _fluid.ApplyProfile(water);
+            _fluid.FilmEvaporation = 1;       // a wide pool loses water from its partly full top layer; the default (4) would hold it well below the sill
             _mesh = new FluidMesh { ShallowColor = new Color(70, 170, 255, 190), DeepColor = new Color(10, 90, 230, 230) };
             _chem = new ChemistrySim(World, _defs, Telemetry) { Fluid = _fluid };
             _crateSamples = FluidCoupler.BoxSamples(new Vector3(CrateRadius), 5);
@@ -425,6 +433,7 @@ namespace HeroWorldDemo
             _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting; _restHands.Enabled = _sitting;
             _anim.Update(dt);
             if (!_camFixed) Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
+            if (_trace && _frame % 10 == 0) Console.WriteLine($"f{_frame} pos {_pos.X:0.00},{_pos.Y:0.00},{_pos.Z:0.00} ground {_lastGround:0.00} water {_waterDepth:0.00} moving {_moving}");
             PushCrates();
             UpdateCrates(dt);
             UpdateTorch(dt);
