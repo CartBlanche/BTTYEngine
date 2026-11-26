@@ -4,6 +4,7 @@
   "materials": [
     { "id": "grass", "tags": ["organic", "flammable"], "flammability": 0.4,  "burnTicks": 60,  "burnsInto": "ash",  "color": "#4A9A3A", "absorbency": 0.8, "density": 300 },
     { "id": "wood",  "tags": ["organic", "flammable"], "flammability": 0.25, "burnTicks": 240, "burnsInto": "ash",  "color": "#8A5A2B", "absorbency": 0.5, "density": 600 },
+    { "id": "dry_grass", "tags": ["organic", "flammable"], "flammability": 0.85, "burnTicks": 25, "burnsInto": "ash", "color": "#A89A55", "absorbency": 0.3, "density": 250 },
     { "id": "straw", "tags": ["organic", "flammable"], "flammability": 0.9,  "burnTicks": 30,                       "color": "#D8C060", "density": 150 },
     { "id": "dirt",  "tags": ["earth"],                                                                              "color": "#6B4A2B", "porosity": 0.3, "density": 1500 },
     { "id": "stone", "tags": ["solid"],                                                                              "color": "#7A7A86", "absorbency": 0, "density": 2500 },

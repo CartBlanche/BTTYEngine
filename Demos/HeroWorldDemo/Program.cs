@@ -39,6 +39,7 @@ namespace HeroWorldDemo
         const float MaxStep = Voxel.SIZE * 1.05f;   // the tallest ledge the hero walks up: one voxel
         const int GroundTop = 3;                   // the ground is four voxels thick so a stream can be carved into it
         const int PlateauX = 30, PlateauZ0 = 22, PlateauZ1 = 42, PlateauTop = GroundTop + 3;   // voxel indices
+        const int DryX0 = 13, DryX1 = 17, DryZ0 = 19, DryZ1 = 29;      // the dry grass patch (voxel indices), west of the campfire
         const int CampX = 20, CampZ = 24;                       // the campfire (voxel indices), on the grass between the start and the stairs
         const int StreamX = 8, StreamHalfWidth = 4;   // the stream runs north to south (along z) through the west side
         const float CrateRadius = 0.4f;
@@ -275,8 +276,11 @@ namespace HeroWorldDemo
                 int j = rng.Next(-8, 9);
                 int bedTop = StreamBed(x, z);
                 for (int y = 0; y <= bedTop; y++)
-                    Put(x, y, z, y == bedTop ? (bedTop < GroundTop ? new Color(150 + j, 130 + j, 95 + j) : new Color(88 + j, 140 + j, 70 + j)) : new Color(120, 90, 60), new Color(120, 90, 60),
-                        y == bedTop && bedTop == GroundTop ? "grass" : "dirt");
+                {
+                    bool dry = y == bedTop && bedTop == GroundTop && x >= DryX0 && x <= DryX1 && z >= DryZ0 && z <= DryZ1;     // a brown patch beside the campfire
+                    Put(x, y, z, dry ? new Color(168 + j, 150 + j, 85 + j) : y == bedTop ? (bedTop < GroundTop ? new Color(150 + j, 130 + j, 95 + j) : new Color(88 + j, 140 + j, 70 + j)) : new Color(120, 90, 60), new Color(120, 90, 60),
+                        dry ? "dry_grass" : y == bedTop && bedTop == GroundTop ? "grass" : "dirt");
+                }
             }
             // A plateau reached by stairs on its west side: two steps of two voxels' depth, then the top.
             for (int x = PlateauX; x < 46; x++) for (int z = PlateauZ0; z < PlateauZ1; z++)
