@@ -207,7 +207,7 @@ namespace BTTYSim
 
         static int FeetCommand(string[] a)
         {
-            string defs = null, which = "all", clipsFile = null; bool sweep = false, approach = false;
+            string defs = null, which = "all", clipsFile = null; bool sweep = false, approach = false, angles = false;
             for (int i = 0; i < a.Length; i++)
             {
                 if (a[i] == "--defs" && i + 1 < a.Length) defs = a[++i];
@@ -215,6 +215,7 @@ namespace BTTYSim
                 else if (a[i] == "--rig" && i + 1 < a.Length) which = a[++i];
                 else if (a[i] == "--sweep") sweep = true;
                 else if (a[i] == "--approach") approach = true;
+                else if (a[i] == "--angles") angles = true;
                 else throw new ArgumentException("unknown argument " + a[i]);
             }
             if (defs == null)
@@ -240,6 +241,21 @@ namespace BTTYSim
                 var derived = ClipContacts.Analyse(rig, walk, harness.Scale, preferAuthored: false);
                 Console.WriteLine($"   contacts {(harness.Contacts.Authored ? "authored in the clip file" : "derived from foot motion (none authored)")}; left {harness.Contacts.Describe(true)}, right {harness.Contacts.Describe(false)}" +
                                   (harness.Contacts.Authored ? $"   (motion suggests left {derived.Describe(true)}, right {derived.Describe(false)})" : ""));
+                if (angles)
+                {
+                    // The same stairs approached and climbed at an angle to their axis (0 is square on; the risers run across X).
+                    Console.WriteLine($"   heading to the stairs' axis (degrees), foot step (S2){(approach ? " with the approach adjustment" : "")}; first riser at 3.0 and 3.5:");
+                    Console.WriteLine($"   {"angle",6} {"riser",5} | {"up td",6} {"up float",8} {"up pen",7} {"up accel",8} | {"dn td",6} {"dn float",8} {"dn pen",7} {"dn accel",8}");
+                    foreach (float deg in new[] { 0f, 20f, 45f, 70f, -45f })
+                        foreach (float off in new[] { 0f, 0.5f })
+                        {
+                            float h = deg * MathF.PI / 180f, secs = 12f / (2.4f * MathF.Cos(h));
+                            var up = harness.Run(new FootScenario { Name = "up", Ground = StairProfile.Up(3f + off, 0.5f, 1.0f, 6), StartX = 0f, Speed = 2.4f, Seconds = secs, Heading = h }, new FootStepSolver(rig) { ApproachAdjust = approach });
+                            var dn = harness.Run(new FootScenario { Name = "down", Ground = StairProfile.Down(3f + off, 0.5f, 1.0f, 6), StartX = 0f, Speed = 2.4f, Seconds = secs, Heading = h }, new FootStepSolver(rig) { ApproachAdjust = approach });
+                            Console.WriteLine($"   {deg,6:0} {3f + off,5:0.0} | {FootReport.Cm(up.TouchdownErrorMax),6:0.0} {FootReport.Cm(up.FloatPlantedMax),8:0.0} {FootReport.Cm(up.PenetrationMax),7:0.0} {up.PelvisAccelMax,8:0} | {FootReport.Cm(dn.TouchdownErrorMax),6:0.0} {FootReport.Cm(dn.FloatPlantedMax),8:0.0} {FootReport.Cm(dn.PenetrationMax),7:0.0} {dn.PelvisAccelMax,8:0}");
+                        }
+                    continue;
+                }
                 if (sweep)
                 {
                     // How the stepping depends on where the stairs are in the clip's phase: the same walk towards stairs that start a little nearer or further away.

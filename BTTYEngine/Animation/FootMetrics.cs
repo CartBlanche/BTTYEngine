@@ -222,6 +222,10 @@ namespace BTTYEngine.Animation
     public sealed class FootScenario
     {
         public string Name; public IGroundProbe Ground; public float StartX, Z, Speed, TimeScale = 1f, Seconds;
+        /// <summary>The direction of travel in the ground plane, in radians: 0 is along +X (square on to <see cref="StairProfile"/>, whose risers run across X), positive turns towards +Z. Speed is along this heading.</summary>
+        public float Heading;
+        public float XAt(float t) => StartX + Speed * t * MathF.Cos(Heading);
+        public float ZAt(float t) => Z + Speed * t * MathF.Sin(Heading);
     }
 
     /// <summary>
@@ -294,12 +298,12 @@ namespace BTTYEngine.Animation
             for (int f = 0; f < frames; f++)
             {
                 float t = f * dt;
-                float rootX = sc.StartX + sc.Speed * t;
-                rootY = solver.RootHeight(rootY, GroundAt(sc.Ground, rootX, sc.Z), dt);
-                var root = Matrix.CreateScale(scale) * Matrix.CreateRotationY(MathF.PI / 2f) * Matrix.CreateTranslation(rootX, rootY, sc.Z);   // faces +X
+                float rootX = sc.XAt(t), rootZ = sc.ZAt(t);
+                rootY = solver.RootHeight(rootY, GroundAt(sc.Ground, rootX, rootZ), dt);
+                var root = Matrix.CreateScale(scale) * Matrix.CreateRotationY(MathF.PI / 2f - sc.Heading) * Matrix.CreateTranslation(rootX, rootY, rootZ);   // faces the heading (+X at 0)
                 layer.TimeScale = rate * solver.RateScale;
                 anim.Update(dt); pose.Reset(); anim.Evaluate(pose);
-                solver.Apply(pose, new FootFrame(root, sc.Ground, scale, dt, layer.Time, layer.TimeScale, Contacts, Walk, new Vector3(sc.Speed, 0f, 0f)), scratch);
+                solver.Apply(pose, new FootFrame(root, sc.Ground, scale, dt, layer.Time, layer.TimeScale, Contacts, Walk, new Vector3(sc.Speed * MathF.Cos(sc.Heading), 0f, sc.Speed * MathF.Sin(sc.Heading))), scratch);
                 rig.EvaluateJoints(pose, root, joints);
                 hipsY[f] = joints[hips].Translation.Y;
 
@@ -355,7 +359,7 @@ namespace BTTYEngine.Animation
                     prevPlanted[foot] = planted;
                 }
             }
-            { float lo = float.MaxValue, hi = float.MinValue; for (int f = Math.Max(10, (int)(WarmupSeconds / dt)); f < frames; f++) { lo = Math.Min(lo, hipsY[f] - GroundAt(sc.Ground, sc.StartX + sc.Speed * f * dt, sc.Z)); hi = Math.Max(hi, hipsY[f] - GroundAt(sc.Ground, sc.StartX + sc.Speed * f * dt, sc.Z)); } r.PelvisBob = hi - lo; }
+            { float lo = float.MaxValue, hi = float.MinValue; for (int f = Math.Max(10, (int)(WarmupSeconds / dt)); f < frames; f++) { lo = Math.Min(lo, hipsY[f] - GroundAt(sc.Ground, sc.XAt(f * dt), sc.ZAt(f * dt))); hi = Math.Max(hi, hipsY[f] - GroundAt(sc.Ground, sc.XAt(f * dt), sc.ZAt(f * dt))); } r.PelvisBob = hi - lo; }
             if (metricCount > 0) { r.TouchdownPitchMean = pitchSum / metricCount; r.TrailHeelLiftMean = heelSum / metricCount; r.TrailKneeFlexMean = kneeSum / metricCount; }
             r.TouchdownErrorMean = r.Touchdowns > 0 ? tdSum / r.Touchdowns : 0f;
             r.StanceDriftMean = driftCount > 0 ? driftSum / driftCount : 0f;
