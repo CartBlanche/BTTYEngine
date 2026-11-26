@@ -68,7 +68,7 @@ namespace HeroWorldDemo
         const float DryTime = 30f;                                   // seconds for a soaked part to dry completely
         float AverageWet() { float t = 0; foreach (var w in _wet) t += w; return t / _wet.Length; }
 
-        Skeleton _rig; Animator _anim; AnimLayer _idle, _walk, _sit;
+        Skeleton _rig; Animator _anim; AnimLayer _idle, _walk, _sit, _restHands;
         TwoBoneIk _legL, _legR;
         Matrix[] _joints, _parts, _scratch; Pose _pose;
         readonly RigBatcher _batcher = new RigBatcher();
@@ -92,7 +92,7 @@ namespace HeroWorldDemo
             if (arg == "--water-report") { _waterReport = true; return true; }     // print water levels along the stream after the warm-up
             if (arg == "--wade") { _wade = true; return true; }                    // start on the east bank and walk west through the stream (for screenshots)
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
-            if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z
+            if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z[,y]
             if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
             if (arg == "--auto") { _auto = true; return true; }                    // walk east towards the stairs and up them (for screenshots)
             return false;
@@ -144,11 +144,14 @@ namespace HeroWorldDemo
             rigs.Value.TryRig("humanoid", out _rig);
             var clips = ClipDb.LoadFromFiles(_rig, Path.Combine(defs, "clips", "humanoid.clips.json"));
             if (!clips.Ok) throw new InvalidDataException("Clips are invalid:\n" + string.Join("\n", clips.Diagnostics));
-            clips.Value.TryClip("idle", out var idle); clips.Value.TryClip("walk", out var walk); clips.Value.TryClip("sit", out var sit);
+            clips.Value.TryClip("idle", out var idle); clips.Value.TryClip("walk", out var walk); clips.Value.TryClip("sit", out var sit); clips.Value.TryClip("rest_hands", out var rest);
             _anim = new Animator(_rig);
             _idle = _anim.Add(new AnimLayer("idle", new ClipSource(idle), LayerMode.Override, null, true) { BlendSeconds = 0.25f });
             _walk = _anim.Add(new AnimLayer("walk", new ClipSource(walk), LayerMode.Override, null, false) { BlendSeconds = 0.25f, DrivesPhase = true });
-            _sit = _anim.Add(new AnimLayer("sit", new ClipSource(sit), LayerMode.Override, null, false) { BlendSeconds = 0.35f });
+            // Posture and held items are separate layers. Sit is the legs only (a masked override, so the idle upper body keeps going underneath);
+            // rest_hands puts the hands on the thighs; the Osmosis bridge adds item poses above both, so a held item wins the arms it needs.
+            _sit = _anim.Add(new AnimLayer("sit", new ClipSource(sit), LayerMode.Override, BoneMask.Subtree(_rig, "hipL", "hipR"), false) { BlendSeconds = 0.35f });
+            _restHands = _anim.Add(new AnimLayer("rest_hands", new ClipSource(rest), LayerMode.Override, BoneMask.Subtree(_rig, "shoulderL", "shoulderR"), false) { BlendSeconds = 0.35f });
             _anim.Add(new AnimLayer("breathing", new BreathingModifier(_rig), LayerMode.Additive, null, true) { BlendSeconds = 0.25f });
             var binds = BindingDb.LoadFromFiles(_rig, clips.Value, Path.Combine(defs, "clips", "humanoid.bindings.json"));
             if (!binds.Ok) throw new InvalidDataException("Bindings are invalid:\n" + string.Join("\n", binds.Diagnostics));
@@ -205,7 +208,7 @@ namespace HeroWorldDemo
             if (_startSeated) Sit();
             Camera.ZoomInKey = Keys.Z; Camera.ZoomOutKey = Keys.X;       // W and S walk here
             Camera.Target = _pos + new Vector3(0, 1.2f, 0); Camera.Distance = 15f; Camera.Yaw = -2.2f; Camera.Pitch = 0.6f;
-            if (_camArgs != null) { Camera.Yaw = _camArgs[0]; Camera.Pitch = _camArgs[1]; Camera.Distance = _camArgs[2]; Camera.Target = new Vector3(_camArgs[3], 1f, _camArgs[4]); _camFixed = true; }
+            if (_camArgs != null) { Camera.Yaw = _camArgs[0]; Camera.Pitch = _camArgs[1]; Camera.Distance = _camArgs[2]; Camera.Target = new Vector3(_camArgs[3], _camArgs.Length > 5 ? _camArgs[5] : 1f, _camArgs[4]); _camFixed = true; }
         }
 
         void AddItem(string id, string package, float x, float z, float pitch, float muzzle, bool gun, VoxelPart part, params (string, Vector3)[] sockets)
@@ -356,7 +359,7 @@ namespace HeroWorldDemo
             if (_held != null) { _held.Source.X = _pos.X; _held.Source.Y = _pos.Y; _held.Source.Z = _pos.Z; }
             _bridge.Update(_osmosis.Resolved, dt);
 
-            _idle.Enabled = !_moving && !_sitting; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting;
+            _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting; _restHands.Enabled = _sitting;
             _anim.Update(dt);
             if (!_camFixed) Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
             UpdateCrates(dt);

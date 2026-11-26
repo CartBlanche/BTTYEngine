@@ -56,6 +56,15 @@ namespace BTTYEngine.Osmosis
     /// </summary>
     public sealed class CapabilityResolver
     {
+        /// <summary>
+        /// A condition names a flag that must be set ("grounded"), or, with a leading "!", a flag that must not be set ("!seated").
+        /// </summary>
+        public static bool ConditionMet(string condition, ISet<string> flags)
+        {
+            if (condition.Length > 1 && condition[0] == '!') return flags == null || !flags.Contains(condition.Substring(1));
+            return flags != null && flags.Contains(condition);
+        }
+
         sealed class Entry
         {
             public Candidate Cand; public PackageCapability Cap; public string Group;
@@ -100,7 +109,7 @@ namespace BTTYEngine.Osmosis
                 {
                     string group = pkg.ConflictGroup ?? cap.CapabilityId;
                     bool ok = true;
-                    foreach (var need in cap.Conditions) if (flags == null || !flags.Contains(need)) { ok = false; break; }
+                    foreach (var need in cap.Conditions) if (!ConditionMet(need, flags)) { ok = false; break; }
                     if (!ok)
                     {
                         result.Trace.Add(new TraceEntry(group, cap.CapabilityId, cand.Source.SourceId, pkg.Id, Outcome.ConditionFailed, null, "needs " + string.Join(", ", cap.Conditions)));

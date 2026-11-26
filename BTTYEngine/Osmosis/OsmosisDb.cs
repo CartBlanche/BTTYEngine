@@ -148,7 +148,11 @@ namespace BTTYEngine.Osmosis
                     if (!ids.Add(c.CapabilityId)) diags.Add(new Diagnostic(Severity.Error, "OSM022", "Duplicate capabilityId in this package.", cw));
                     if (c.CooldownSeconds < 0f || float.IsNaN(c.CooldownSeconds)) diags.Add(new Diagnostic(Severity.Error, "OSM025", "cooldownSeconds must be 0 or more.", cw));
                     foreach (var f in c.Conditions ?? new List<string>())
-                        if (flagReg.Count > 0 && !flagReg.Contains(f)) diags.Add(new Diagnostic(Severity.Error, "OSM024", $"condition '{f}' is not in the flag registry.", cw));
+                    {
+                        string flag = f != null && f.Length > 1 && f[0] == '!' ? f.Substring(1) : f;     // "!seated" means the flag must not be set
+                        if (string.IsNullOrWhiteSpace(flag) || flag == "!") diags.Add(new Diagnostic(Severity.Error, "OSM024", $"condition '{f}' names no flag.", cw));
+                        else if (flagReg.Count > 0 && !flagReg.Contains(flag)) diags.Add(new Diagnostic(Severity.Error, "OSM024", $"condition '{f}' is not in the flag registry.", cw));
+                    }
                     caps.Add(new PackageCapability
                     {
                         CapabilityId = c.CapabilityId,

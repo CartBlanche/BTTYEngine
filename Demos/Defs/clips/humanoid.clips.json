@@ -1,6 +1,6 @@
 // Clips for the humanoid rig. Keyframes are euler [pitch X, yaw Y, roll Z] in degrees per joint; times are seconds; a joint with no track keeps its rest rotation.
 // walk, idle and wave override; hunch is additive (a stoop laid over any base motion). The walk is the earlier sine walk, sampled every eighth of a cycle.
-// sit is a seated pose (thighs level, knees bent, hands resting on the thighs) for the hero world demo.
+// sit is the legs of a seated pose (thighs level, knees bent) and rest_hands is the arms resting on the thighs; they are separate layers so a held item's arm pose can sit above the hands.
 // aim_pistol and aim_rifle are arm poses that animation bindings switch on while a weapon package is granted (see humanoid.bindings.json).
 
 {
@@ -1500,12 +1500,19 @@
     "hipL": [ { "t": 0, "euler": [-90, 0, 0] }, { "t": 1.0, "euler": [-90, 0, 0] } ],
     "hipR": [ { "t": 0, "euler": [-90, 0, 0] }, { "t": 1.0, "euler": [-90, 0, 0] } ],
     "kneeL": [ { "t": 0, "euler": [90, 0, 0] }, { "t": 1.0, "euler": [90, 0, 0] } ],
-    "kneeR": [ { "t": 0, "euler": [90, 0, 0] }, { "t": 1.0, "euler": [90, 0, 0] } ],
+    "kneeR": [ { "t": 0, "euler": [90, 0, 0] }, { "t": 1.0, "euler": [90, 0, 0] } ]
+   }
+  },
+  {
+   "id": "rest_hands",
+   "duration": 1.0,
+   "loop": true,
+   "additive": false,
+   "tracks": {
     "shoulderL": [ { "t": 0, "euler": [-35, 0, 6] }, { "t": 1.0, "euler": [-35, 0, 6] } ],
     "shoulderR": [ { "t": 0, "euler": [-35, 0, -6] }, { "t": 1.0, "euler": [-35, 0, -6] } ],
     "elbowL": [ { "t": 0, "euler": [-65, 0, 0] }, { "t": 1.0, "euler": [-65, 0, 0] } ],
-    "elbowR": [ { "t": 0, "euler": [-65, 0, 0] }, { "t": 1.0, "euler": [-65, 0, 0] } ],
-    "spine": [ { "t": 0, "euler": [0, 0, 0] }, { "t": 1.0, "euler": [0, 0, 0] } ]
+    "elbowR": [ { "t": 0, "euler": [-65, 0, 0] }, { "t": 1.0, "euler": [-65, 0, 0] } ]
    }
   },
   {

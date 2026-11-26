@@ -6,7 +6,9 @@
     "interact.sit", "interact.stand", "interact.push",
     "tool.light", "tool.ignite"
   ],
-  // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them.
+  // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them. A condition names a flag that must be
+  // set ("grounded") or, with a leading "!", one that must not be set ("!seated"). Items name only what actually blocks them, so a held gun works
+  // standing, walking or sitting.
   // Weapons set requiresContact: they grant their capabilities only while the character is holding them (picking up and dropping are baseline abilities).
   "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet" ],
 
@@ -21,8 +23,8 @@
       "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
       "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
       "capabilities": [
-        { "capabilityId": "weapon.fire",   "inputHints": ["fire"],   "conditions": ["standing"], "animationTags": ["aim_pistol", "recoil_light"], "ikHints": { "rightHand": "grip_r", "leftHand": "support_l" }, "cooldownSeconds": 0.25 },
-        { "capabilityId": "weapon.reload", "inputHints": ["reload"], "conditions": ["standing"], "animationTags": ["reload_pistol"] }
+        { "capabilityId": "weapon.fire",   "inputHints": ["fire"],   "animationTags": ["aim_pistol", "recoil_light"], "ikHints": { "rightHand": "grip_r", "leftHand": "support_l" }, "cooldownSeconds": 0.25 },
+        { "capabilityId": "weapon.reload", "inputHints": ["reload"], "animationTags": ["reload_pistol"] }
       ]
     },
     {
@@ -35,7 +37,7 @@
       "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
       "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
       "capabilities": [
-        { "capabilityId": "weapon.fire", "inputHints": ["fire"], "conditions": ["standing"], "animationTags": ["aim_rifle", "recoil_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "foregrip_l" }, "cooldownSeconds": 0.12 }
+        { "capabilityId": "weapon.fire", "inputHints": ["fire"], "animationTags": ["aim_rifle", "recoil_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "foregrip_l" }, "cooldownSeconds": 0.12 }
       ]
     },
     {
@@ -48,7 +50,7 @@
       "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
       "evictionRules": { "lingerSeconds": 0.3, "hardEvictDistance": 4.0 },
       "capabilities": [
-        { "capabilityId": "tool.light", "conditions": ["standing"], "animationTags": ["carry_torch"], "ikHints": { "rightHand": "grip_r" } }
+        { "capabilityId": "tool.light", "animationTags": ["carry_torch"], "ikHints": { "rightHand": "grip_r" } }
       ]
     },
     {
@@ -74,7 +76,7 @@
       "activationRules": { "enterRadius": 1.0, "exitRadius": 1.4 },
       "evictionRules": { "lingerSeconds": 0.2 },
       "capabilities": [
-        { "capabilityId": "interact.sit",   "conditions": ["grounded", "standing"], "animationTags": ["sit_down"], "ikHints": { "hips": "seat", "hands": "armrests" } },
+        { "capabilityId": "interact.sit",   "conditions": ["grounded", "!seated"], "animationTags": ["sit_down"], "ikHints": { "hips": "seat", "hands": "armrests" } },
         { "capabilityId": "interact.stand", "conditions": ["seated"],              "animationTags": ["stand_up"] }
       ]
     }

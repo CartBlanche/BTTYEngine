@@ -109,6 +109,16 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void NegatedConditionsAreCheckedAgainstTheFlagRegistryByTheirBareName()
+        {
+            string Load(string cond) => "{\"capabilityRegistry\":[\"weapon.fire\"],\"flagRegistry\":[\"seated\"],\"packages\":[" +
+                Osm.Pkg("test.pkg.a", caps: "[{\"capabilityId\":\"weapon.fire\",\"conditions\":[\"" + cond + "\"]}]") + "]}";
+            Assert.DoesNotContain(Osm.Load(Load("!seated")).Diagnostics, d => d.Code == "OSM024");
+            Assert.Contains(Osm.Load(Load("!flying")).Diagnostics, d => d.Code == "OSM024");
+            Assert.Contains(Osm.Load(Load("!")).Diagnostics, d => d.Code == "OSM024");
+        }
+
+        [Fact]
         public void ErrorsAreSpecificAboutWhichPackage()
         {
             var r = Osm.Load("{\"packages\":[" + Osm.Pkg("test.good.one") + "," + Osm.Pkg("test.bad.one", enter: 3f, exit: 2f) + "]}");

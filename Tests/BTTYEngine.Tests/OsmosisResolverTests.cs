@@ -147,6 +147,19 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void ANegatedConditionNeedsTheFlagToBeAbsent()
+        {
+            var db = Osm.Db(Osm.Pkg("test.gun.one", caps: "[{\"capabilityId\":\"weapon.fire\",\"conditions\":[\"!seated\"]},{\"capabilityId\":\"weapon.aim\",\"conditions\":[\"grounded\",\"!swimming\"]}]"));
+            var free = Osm.Resolve(new[] { Osm.C(db, "test.gun.one", "g") }, "grounded");
+            Assert.True(free.Has("weapon.fire")); Assert.True(free.Has("weapon.aim"));
+            var seated = Osm.Resolve(new[] { Osm.C(db, "test.gun.one", "g") }, "grounded", "seated");
+            Assert.False(seated.Has("weapon.fire")); Assert.True(seated.Has("weapon.aim"));
+            var swimming = Osm.Resolve(new[] { Osm.C(db, "test.gun.one", "g") }, "grounded", "swimming");
+            Assert.True(swimming.Has("weapon.fire")); Assert.False(swimming.Has("weapon.aim"));
+            Assert.Contains("!seated", seated.Trace.Single(x => x.Outcome == Outcome.ConditionFailed).Detail);
+        }
+
+        [Fact]
         public void AFailedConditionDoesNotLetALowerSourceWinByDefaultSilently()
         {
             // The rifle's capability is filtered out by a missing flag, so the pistol takes the group, and the trace says why the rifle is absent.
