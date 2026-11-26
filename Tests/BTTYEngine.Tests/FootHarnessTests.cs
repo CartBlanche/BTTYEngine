@@ -244,6 +244,24 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void AStepBiggerThanTheLegCanMakeIsFlaggedAndTheOthersAreNot()
+        {
+            var adult = Harness("humanoid"); var child = Harness("child");
+            _out.WriteLine($"max step: adult {new FootStepSolver(adult.Rig).MaxStep(0.22f):0.00}, child {new FootStepSolver(child.Rig).MaxStep(0.22f):0.00}");
+            Assert.True(new FootStepSolver(adult.Rig).MaxStep(0.22f) > 0.5f);                  // an adult takes the 0.5 riser
+            Assert.True(new FootStepSolver(child.Rig).MaxStep(0.22f) < 0.5f);                  // a child cannot: its leg is not twice the riser
+            var scenarios = LocomotionHarness.StandardScenarios();
+            foreach (var h in new[] { adult, child })
+                foreach (var sc in scenarios)
+                {
+                    var s = new FootStepSolver(h.Rig); h.Run(sc, s);
+                    bool big = sc.Name.Contains("0.5 x 1.0") && h == child && !sc.Name.StartsWith("run");
+                    if (big) Assert.True(s.StepTooLargeFrames > 0, $"child {sc.Name} should be flagged");
+                    else if (h == adult && !sc.Name.StartsWith("fine") && !sc.Name.StartsWith("run")) Assert.True(s.StepTooLargeFrames == 0, $"{sc.Name} should not be flagged ({s.StepTooLargeFrames} frames)");      // the fine stairs take two or three treads a stride (0.44 to 0.66), at or over the child's 0.42 and the adult's 0.66: that is S3's stride choice
+                }
+        }
+
+        [Fact]
         public void SpeedMatchingPlaysTheWalkAtTheRateThatStandsTheFootStill()
         {
             var h = Harness("child");                                    // the demo walks the child at 2.4; its clip's natural speed is 1.44

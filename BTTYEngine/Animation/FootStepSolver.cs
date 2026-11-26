@@ -41,6 +41,17 @@ namespace BTTYEngine.Animation
         public float HeelOffSeconds { get; set; } = 0.15f;
         /// <summary>After a toes-first landing the heel rolls down to the ground over this long.</summary>
         public float HeelRollSeconds { get; set; } = 0.10f;
+        /// <summary>The most toes-down a landing is allowed to start from (degrees).</summary>
+        public float MaxLandPitch { get; set; } = 40f;
+        /// <summary>The hips never go lower above the supporting ankle than this fraction of the leg's length (a leg folded more than that is a squat, not a step), so the biggest
+        /// drop a leg can step down is about <c>(1 - MinHipFraction)</c> of its length. When a landing needs more, <see cref="StepTooLarge"/> is set and the foot reaches as far as it can.</summary>
+        public float MinHipFraction { get; set; } = 0.45f;
+        /// <summary>True while the next landing is lower (or higher) than the leg can reach with the hips at their lowest: the game can slow down, refuse the stairs or play a climbing-down clip.</summary>
+        public bool StepTooLarge { get; private set; }
+        /// <summary>How many frames <see cref="StepTooLarge"/> has been true since the last <see cref="Reset"/> (for tests and tuning).</summary>
+        public int StepTooLargeFrames { get; private set; }
+        /// <summary>The largest rise or drop (world units) one step can make for this rig, at <paramref name="scale"/>: the same reach test the stepping uses.</summary>
+        public float MaxStep(float scale) => (1f - MinHipFraction) * _legLengthRig * scale * ReachMargin;
         public float ReachMargin { get; set; } = 0.985f;
         public float SwingFlatten { get; set; } = 0.75f;
         public float StrainTolerance { get; set; } = 0.012f;
@@ -74,7 +85,7 @@ namespace BTTYEngine.Animation
 
         public void Reset()
         {
-            _init = false; _hipsV = 0f;
+            _init = false; _hipsV = 0f; StepTooLargeFrames = 0; StepTooLarge = false;
             foreach (var f in _foot) { f.Planted = false; f.HasLock = false; f.HasLanding = false; f.W = 0f; f.Strain = 0f; f.Until = float.PositiveInfinity; }
         }
 
@@ -204,6 +215,17 @@ namespace BTTYEngine.Animation
                 landCap = Math.Min(landCap, st.CapLand + (1f - st.Beta) * 1.2f);       // loose far from the touchdown, tight at it
             }
             float hipsTarget = den > 0.001f ? Math.Min(Math.Min(num / den, cap), landCap) : (_init ? _hipsY : hips0);
+            // The floor: a leg is never folded more than MinHipFraction allows, whatever the next landing asks.
+            float floor = float.MinValue;
+            for (int f = 0; f < 2; f++) { var st = _foot[f]; if (st.Planted && st.HasLock) floor = Math.Max(floor, st.Lock.Y + MinHipFraction * legLen + (hips0 - hipPos[f].Y)); }
+            StepTooLarge = false;
+            for (int f = 0; f < 2; f++)
+            {
+                var st = _foot[f]; var sup = _foot[1 - f];
+                if (!st.Planted && st.HasLanding && sup.Planted && sup.HasLock && MathF.Abs(sup.LockSurface - st.LandSurface) > MaxStep(scale)) StepTooLarge = true;
+            }
+            if (StepTooLarge) StepTooLargeFrames++;
+            if (floor > float.MinValue && hipsTarget < floor) hipsTarget = floor;
             if (!_init) { _hipsY = hipsTarget; _hipsV = 0f; _tgtY = hipsTarget; _tgtV = 0f; _init = true; }
             else
             {
@@ -283,7 +305,7 @@ namespace BTTYEngine.Animation
             {
                 // What the swinging foot actually reaches (the ankle has limits): a landing rolls from this pitch, not from the one that was asked for.
                 var z = new Vector3(scratch[_ankle[f]].M31, scratch[_ankle[f]].M32, scratch[_ankle[f]].M33); z.Normalize();
-                if (!_foot[f].Planted) _foot[f].SwingPitch = MathHelper.ToDegrees(MathF.Asin(Math.Clamp(-z.Y, -1f, 1f)));
+                if (!_foot[f].Planted) _foot[f].SwingPitch = Math.Clamp(MathHelper.ToDegrees(MathF.Asin(Math.Clamp(-z.Y, -1f, 1f))), 0f, MaxLandPitch);
             }
             if (Debug != null)
             {
