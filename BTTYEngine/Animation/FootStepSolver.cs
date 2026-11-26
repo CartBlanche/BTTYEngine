@@ -1,0 +1,269 @@
+using System;
+using Microsoft.Xna.Framework;
+
+namespace BTTYEngine.Animation
+{
+    /// <summary>
+    /// Stage S2 of the foot placement plan: stepping. It keeps S1's plant and lock (a planted foot stays where it landed) and adds what a staircase asks of a walk:
+    /// <b>landing prediction</b> (for a swinging foot it samples the clip at the moment of the next touchdown, carries the body there at its current velocity and probes
+    /// the surface under that spot); <b>the hips lead the step</b> (the hips head for the height the landing will need, over the last 0.3 s, instead of reacting after
+    /// the foot has landed); <b>clearance</b> (a swinging foot is lifted over any edge a short way ahead of its toe); and, stepping down, a <b>toes-down pitch</b> in
+    /// proportion to the drop, so the foot goes past the edge and points at the step below. The moving contact point (heel strike, toe-first landings and the heel roll)
+    /// is the second half of this stage.
+    /// </summary>
+    public sealed class FootStepSolver : IFootSolver
+    {
+        sealed class FootState
+        {
+            public bool Planted, HasLock, HasLanding, HadLanding; public float HipToAnkle; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
+        }
+
+        readonly Skeleton _rig;
+        readonly TwoBoneIk[] _leg = new TwoBoneIk[2];
+        readonly int[] _hip = new int[2], _knee = new int[2], _ankle = new int[2];
+        readonly int _hips;
+        readonly float _ankleRestRig, _legLengthRig;
+        readonly FootState[] _foot = { new FootState(), new FootState() };
+        readonly Pose _tmpPose; readonly Matrix[] _tmpJoints;
+        float _hipsY, _hipsV; bool _init;
+
+        const float ToeRig = 2.0f, HeelRig = -0.5f;
+
+        /// <summary>The hips start heading for the landing height this long before touchdown.</summary>
+        public float LeadSeconds { get; set; } = 0.45f;
+        public float SpringHalfLife { get; set; } = 0.03f;
+        public float ReleaseSeconds { get; set; } = 0.10f;
+        public float AnticipateSeconds { get; set; } = 0.10f;
+        public float ReachMargin { get; set; } = 0.985f;
+        public float SwingFlatten { get; set; } = 0.75f;
+        public float StrainTolerance { get; set; } = 0.012f;
+        public float StrainSeconds { get; set; } = 0.08f;
+        /// <summary>How far ahead of the toe (world units) a swinging foot looks for an edge to clear, and by how much it clears it.</summary>
+        public float LookAhead { get; set; } = 0.30f;
+        public float ClearanceMargin { get; set; } = 0.012f;
+        /// <summary>Toes-down pitch for a drop of half a unit (degrees), reached over the last quarter second before landing.</summary>
+        public float DescentPitchDegrees { get; set; } = 38f;
+        /// <summary>When set, receives a line per frame (debugging and tests).</summary>
+        public Action<string> Debug { get; set; }
+
+        public string Name => "foot step (S2)";
+        public bool WantsSpeedMatch => true;
+
+        public FootStepSolver(Skeleton rig)
+        {
+            _rig = rig; _hips = rig.IndexOf("hips");
+            for (int f = 0; f < 2; f++)
+            {
+                string s = f == 0 ? "L" : "R";
+                _hip[f] = rig.IndexOf("hip" + s); _knee[f] = rig.IndexOf("knee" + s); _ankle[f] = rig.IndexOf("ankle" + s);
+                _leg[f] = new TwoBoneIk(rig, "hip" + s, "knee" + s, "ankle" + s);
+            }
+            var rest = new Matrix[rig.JointCount]; rig.EvaluateJoints(rig.NewPose(), Matrix.Identity, rest);
+            _ankleRestRig = rest[_ankle[0]].Translation.Y;
+            _legLengthRig = Vector3.Distance(rest[_hip[0]].Translation, rest[_knee[0]].Translation) + Vector3.Distance(rest[_knee[0]].Translation, rest[_ankle[0]].Translation);
+            _tmpPose = rig.NewPose(); _tmpJoints = new Matrix[rig.JointCount];
+        }
+
+        public void Reset()
+        {
+            _init = false; _hipsV = 0f;
+            foreach (var f in _foot) { f.Planted = false; f.HasLock = false; f.HasLanding = false; f.W = 0f; f.Strain = 0f; f.Until = float.PositiveInfinity; }
+        }
+
+        public float RootHeight(float current, float groundUnderRoot, float dt) => groundUnderRoot;
+
+        static float GroundAt(IGroundProbe g, float x, float z) => g.TryGround(x, z, 1e4f, -1e4f, out var h) ? h.Height : 0f;
+        static float Mathf(float a, float b, float t) => a + (b - a) * t;
+        static float Smooth(float t) { t = Math.Clamp(t, 0f, 1f); return t * t * (3f - 2f * t); }
+
+        static Quaternion RotationOf(Matrix m)
+        {
+            var x = new Vector3(m.M11, m.M12, m.M13); var y = new Vector3(m.M21, m.M22, m.M23); var z = new Vector3(m.M31, m.M32, m.M33);
+            x.Normalize(); y.Normalize(); z.Normalize();
+            return Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(new Matrix(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1)));
+        }
+
+        static void Spring(ref float x, ref float v, float target, float halfLife, float dt)
+        {
+            float y = 4f * 0.693147f / (halfLife + 1e-5f) * 0.5f, j0 = x - target, j1 = v + j0 * y, e = MathF.Exp(-y * dt);
+            x = e * (j0 + j1 * dt) + target; v = e * (v - j1 * y * dt);
+        }
+
+        public void Apply(Pose pose, in FootFrame frame, Matrix[] scratch)
+        {
+            var root = frame.Root; var ground = frame.Ground; float scale = frame.Scale, dt = frame.Dt;
+            float restW = _ankleRestRig * scale, toeW = ToeRig * scale, heelW = HeelRig * scale, legLen = _legLengthRig * scale * ReachMargin;
+            _rig.EvaluateJoints(pose, root, scratch);
+            float hips0 = scratch[_hips].Translation.Y; var hipsPos0 = scratch[_hips].Translation;
+            var fwd = Vector3.TransformNormal(Vector3.UnitZ, root); fwd.Y = 0f; fwd.Normalize();
+            var vel = frame.RootVelocity; vel.Y = 0f;
+
+            var a0 = new Vector3[2]; var target = new Vector3[2]; var hipPos = new Vector3[2];
+            for (int f = 0; f < 2; f++) { a0[f] = scratch[_ankle[f]].Translation; hipPos[f] = scratch[_hip[f]].Translation; }
+
+            float Surface(float x, float z) => Math.Max(GroundAt(ground, x, z), Math.Max(GroundAt(ground, x + fwd.X * toeW, z + fwd.Z * toeW), GroundAt(ground, x + fwd.X * heelW, z + fwd.Z * heelW)));
+
+            // 1. Contacts, locks and predictions.
+            float num = 0f, den = 0f;
+            for (int f = 0; f < 2; f++)
+            {
+                bool left = f == 0; var st = _foot[f];
+                bool planted = frame.Contacts.Planted(left, frame.ClipTime);
+                float untilClip = frame.Contacts.SecondsToPlanted(left, frame.ClipTime), until = untilClip / frame.TimeScale, since = frame.Contacts.SecondsSincePlanted(left, frame.ClipTime) / frame.TimeScale;
+                st.Until = planted ? 0f : until;
+                if (planted && (!st.Planted || !st.HasLock))
+                {
+                    // Touchdown: pin the ankle where it landed, on the highest surface under the foot.
+                    float surf = Surface(a0[f].X, a0[f].Z);
+                    // If the foot lands where it was predicted to, keep the height that was predicted: re-probing a foot that straddles an edge could move the lock by a whole
+                    // step at the instant of touchdown, and the hips, which have been heading for the predicted height, would be thrown.
+                    if (st.HadLanding && new Vector2(a0[f].X - st.PrevLanding.X, a0[f].Z - st.PrevLanding.Z).Length() < 0.25f) surf = st.PrevLandSurface;
+                    st.Lock = new Vector3(a0[f].X, surf + restW, a0[f].Z); st.HasLock = true; st.Strain = 0f; st.LockSurface = surf; st.HipToAnkle = hips0 - a0[f].Y;
+                }
+                st.Planted = planted;
+                st.HadLanding = st.HasLanding; if (st.HasLanding) { st.PrevLanding = st.Landing; st.PrevLandSurface = st.LandSurface; }
+                st.HasLanding = false;
+                if (!planted && frame.Clip != null && !float.IsInfinity(untilClip) && until < LeadSeconds + 0.1f)
+                {
+                    // Where will this foot land? Sample the clip at the touchdown, take the ankle relative to the hips, and carry the body there at its velocity.
+                    frame.Clip.Sample(frame.ClipTime + untilClip, _tmpPose);
+                    _rig.EvaluateJoints(_tmpPose, Matrix.Identity, _tmpJoints);
+                    var pRig = _tmpJoints[_ankle[f]].Translation - _tmpJoints[_hips].Translation;
+                    var pW = Vector3.TransformNormal(pRig, root);
+                    float lx = hipsPos0.X + vel.X * until + pW.X, lz = hipsPos0.Z + vel.Z * until + pW.Z;
+                    float surf = Surface(lx, lz);
+                    st.Landing = new Vector3(lx, surf + restW, lz); st.LandSurface = surf; st.Vert1 = -pW.Y; st.HasLanding = true;
+                    st.Beta = Smooth(1f - until / LeadSeconds);
+                    // The tallest the hips may be when this foot lands, for its leg to reach: a ceiling that tightens as the touchdown nears, so the body is already coming
+                    // down (or has already come up) when the foot arrives, instead of being snapped there.
+                    float capLen2 = legLen * 0.99f;
+                    float dl = Math.Min(new Vector2(lx - (hipPos[f].X + vel.X * until), lz - (hipPos[f].Z + vel.Z * until)).Length(), capLen2 * 0.9f);
+                    st.CapLand = st.Landing.Y + MathF.Sqrt(capLen2 * capLen2 - dl * dl) + (hips0 - hipPos[f].Y);
+                }
+                float release = st.HasLock ? Math.Clamp(1f - since / ReleaseSeconds, 0f, 1f) : 0f, anticipate = Math.Clamp(1f - until / AnticipateSeconds, 0f, 1f);
+                bool anticipating = !planted && anticipate > release && st.HasLanding;
+                float hold = (planted ? 1f : release) * (1f - st.Strain);
+                st.W = Math.Max(hold, anticipating ? anticipate : 0f);
+                target[f] = anticipating ? st.Landing : (st.HasLock ? st.Lock : new Vector3(a0[f].X, Surface(a0[f].X, a0[f].Z) + restW, a0[f].Z));
+
+                // The height the hips want from this foot: a held foot asks for its lock height plus the clip's own hip-to-ankle height; a foot about to land
+                // asks, increasingly as it nears, for the height its landing will need.
+                st.HoldW = hold; st.DesireNow = st.Lock.Y + st.HipToAnkle;
+                if (!st.HasLanding) st.Beta = 0f;
+            }
+            // What the foot(s) holding the body up ask for, and what the foot about to land asks for, blended by how near the landing is: the hips glide from one to the
+            // other across the whole swing instead of waiting for the touchdown.
+            float holdNum = 0f, holdDen = 0f, leadDesire = 0f, leadBeta = 0f; bool lead = false;
+            for (int f = 0; f < 2; f++)
+            {
+                var st = _foot[f];
+                float hw = st.HoldW * st.HoldW;
+                if (hw > 0.001f) { holdNum += hw * st.DesireNow; holdDen += hw; }
+                if (!st.Planted && st.HasLanding && st.Beta > leadBeta) { lead = true; leadBeta = st.Beta; leadDesire = st.Landing.Y + st.Vert1; }
+            }
+            if (holdDen > 0.001f && lead) { num = Mathf(holdNum / holdDen, leadDesire, leadBeta); den = 1f; }
+            else if (holdDen > 0.001f) { num = holdNum / holdDen; den = 1f; }
+            else if (lead) { num = leadDesire; den = 1f; }
+
+            // 2. The hips: toward that height, never so high that a held leg would have to stretch.
+            float cap = float.MaxValue;
+            for (int f = 0; f < 2; f++)
+            {
+                var st = _foot[f];
+                if (!st.Planted || !st.HasLock) continue;
+                float capLen = legLen * 0.99f;
+                float dxz = Math.Min(new Vector2(st.Lock.X - hipPos[f].X, st.Lock.Z - hipPos[f].Z).Length(), capLen * 0.9f);
+                cap = Math.Min(cap, st.Lock.Y + MathF.Sqrt(capLen * capLen - dxz * dxz) + (hips0 - hipPos[f].Y));
+            }
+            float landCap = float.MaxValue;
+            for (int f = 0; f < 2; f++)
+            {
+                var st = _foot[f]; if (st.Planted || !st.HasLanding) continue;
+                landCap = Math.Min(landCap, st.CapLand + (1f - st.Beta) * 1.2f);       // loose far from the touchdown, tight at it
+            }
+            float hipsTarget = den > 0.001f ? Math.Min(Math.Min(num / den, cap), landCap) : (_init ? _hipsY : hips0);
+            if (!_init) { _hipsY = hipsTarget; _hipsV = 0f; _init = true; }
+            else Spring(ref _hipsY, ref _hipsV, hipsTarget, SpringHalfLife, dt);
+            if (cap < float.MaxValue && _hipsY > cap) { _hipsY = cap; _hipsV = Math.Min(_hipsV, 0f); }
+            pose.RootTranslation += new Vector3(0f, (_hipsY - hips0) / scale, 0f);
+
+            // 3. The legs: reach each held or landing foot, then give each foot its pitch: flat when it carries weight, toes-down when it is reaching for a lower step.
+            _rig.EvaluateJoints(pose, root, scratch);
+            var rootRot = RotationOf(root);
+            for (int f = 0; f < 2; f++)
+            {
+                var st = _foot[f];
+                if (st.W > 0.001f)
+                {
+                    var hp = scratch[_hip[f]].Translation;
+                    var to3 = target[f] - hp; float reach = legLen;
+                    if (to3.Length() > reach) { target[f] = hp + Vector3.Normalize(to3) * reach; if (st.Planted) st.Lock = target[f]; }
+                    var pole = hp + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
+                    _leg[f].Solve(pose, root, target[f], pole, st.W, scratch);
+                    _rig.EvaluateJoints(pose, root, scratch);
+                    if (st.Planted && st.W > 0.5f)
+                    {
+                        float miss = Vector3.Distance(scratch[_ankle[f]].Translation, target[f]);
+                        st.Strain = miss > StrainTolerance ? Math.Min(1f, st.Strain + dt / StrainSeconds) : Math.Max(0f, st.Strain - dt / 0.2f);
+                    }
+                }
+                float pitch = 0f, weight = Math.Max(st.W, SwingFlatten);
+                if (!st.Planted && st.HasLanding)
+                {
+                    // Stepping down: point the toes at the step below as the foot comes to it.
+                    float drop = _foot[1 - f].HasLock ? _foot[1 - f].LockSurface - st.LandSurface : 0f;
+                    if (drop > 0.02f) { pitch = Math.Min(drop / 0.5f * DescentPitchDegrees, 45f) * Smooth(1f - st.Until / 0.25f); weight = 1f; }
+                }
+                SetFootPitch(pose, root, scratch, f, rootRot, MathHelper.ToRadians(pitch), weight);
+            }
+
+            // 4. A foot must not go into the ground, nor catch an edge just ahead of it: lift it (and lay it back to its pitch) until it clears.
+            for (int f = 0; f < 2; f++)
+            {
+                var st = _foot[f];
+                for (int pass = 0; pass < 4; pass++)
+                {
+                    _rig.EvaluateJoints(pose, root, scratch);
+                    var j = scratch[_ankle[f]]; float need = 0f;
+                    foreach (var p in new[] { new Vector3(0f, -_ankleRestRig, 0f), new Vector3(0f, -_ankleRestRig, ToeRig), new Vector3(0f, -_ankleRestRig, HeelRig) })
+                    {
+                        var w = Vector3.Transform(p, j); need = Math.Max(need, GroundAt(ground, w.X, w.Z) - w.Y);
+                    }
+                    if (!st.Planted)
+                    {
+                        // A swinging foot also looks a little way ahead of the toe, so it clears a riser before it reaches it.
+                        var toe = Vector3.Transform(new Vector3(0f, -_ankleRestRig, ToeRig), j);
+                        for (int k = 1; k <= 3; k++)
+                        {
+                            float d = LookAhead * k / 3f;
+                            need = Math.Max(need, GroundAt(ground, toe.X + fwd.X * d, toe.Z + fwd.Z * d) + ClearanceMargin - toe.Y);
+                        }
+                    }
+                    if (need <= 0.0005f) break;
+                    var pole = scratch[_hip[f]].Translation + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
+                    _leg[f].Solve(pose, root, j.Translation + new Vector3(0f, need + 0.002f, 0f), pole, 1f, scratch);
+                    float pitch = 0f;
+                    if (!st.Planted && st.HasLanding) { float drop = _foot[1 - f].HasLock ? _foot[1 - f].LockSurface - st.LandSurface : 0f; if (drop > 0.02f) pitch = Math.Min(drop / 0.5f * DescentPitchDegrees, 45f) * Smooth(1f - st.Until / 0.25f); }
+                    SetFootPitch(pose, root, scratch, f, rootRot, MathHelper.ToRadians(pitch), Math.Max(st.W, SwingFlatten));
+                }
+            }
+
+            if (Debug != null)
+            {
+                _rig.EvaluateJoints(pose, root, scratch);
+                Debug($"hold {(holdDen > 0.001f ? holdNum / holdDen : -9):0.00} lead {(lead ? leadDesire : -9):0.00} b {leadBeta:0.00} cap {(cap == float.MaxValue ? 9f : cap):0.00} lcap {(landCap == float.MaxValue ? 9f : landCap):0.00} | hips0 {hips0:0.000} target {hipsTarget:0.000} now {_hipsY:0.000} L pl {(_foot[0].Planted ? 1 : 0)} w {_foot[0].W:0.00} land {(_foot[0].HasLanding ? _foot[0].Landing.Y : -1):0.00} until {_foot[0].Until:0.00} | R pl {(_foot[1].Planted ? 1 : 0)} w {_foot[1].W:0.00} land {(_foot[1].HasLanding ? _foot[1].Landing.Y : -1):0.00} until {_foot[1].Until:0.00}");
+            }
+        }
+
+        // Lays the ankle so the foot's pitch in the world (toes down positive) is the one asked for, inside the ankle's limits, blended in by weight.
+        void SetFootPitch(Pose pose, in Matrix root, Matrix[] scratch, int f, Quaternion rootRot, float pitch, float weight)
+        {
+            _rig.EvaluateJoints(pose, root, scratch);
+            var parentWorld = RotationOf(scratch[_knee[f]]);
+            var desired = Quaternion.Concatenate(Quaternion.CreateFromAxisAngle(Vector3.UnitX, pitch), rootRot);
+            var local = Quaternion.Normalize(Quaternion.Concatenate(desired, Quaternion.Inverse(parentWorld)));
+            var lim = _rig.Joints[_ankle[f]].Limits; if (lim != null) local = lim.Clamp(local);
+            pose.Rotations[_ankle[f]] = Quaternion.Normalize(Quaternion.Slerp(pose.Rotations[_ankle[f]], local, weight));
+        }
+    }
+}

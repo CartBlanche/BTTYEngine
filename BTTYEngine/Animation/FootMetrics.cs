@@ -113,8 +113,10 @@ namespace BTTYEngine.Animation
     public readonly struct FootFrame
     {
         public readonly Matrix Root; public readonly IGroundProbe Ground; public readonly float Scale, Dt, ClipTime, TimeScale; public readonly IContactSource Contacts;
-        public FootFrame(Matrix root, IGroundProbe ground, float scale, float dt, float clipTime, float timeScale, IContactSource contacts)
-        { Root = root; Ground = ground; Scale = scale; Dt = dt; ClipTime = clipTime; TimeScale = timeScale; Contacts = contacts; }
+        /// <summary>The clip being played (so a solver can look ahead in it) and the root's velocity in the world (so it can predict where the body will be). Optional.</summary>
+        public readonly AnimationClip Clip; public readonly Vector3 RootVelocity;
+        public FootFrame(Matrix root, IGroundProbe ground, float scale, float dt, float clipTime, float timeScale, IContactSource contacts, AnimationClip clip = null, Vector3 rootVelocity = default)
+        { Root = root; Ground = ground; Scale = scale; Dt = dt; ClipTime = clipTime; TimeScale = timeScale; Contacts = contacts; Clip = clip; RootVelocity = rootVelocity; }
     }
 
     /// <summary>Something that corrects the feet (and says how high the body stands) after the animation has been evaluated. The harness measures one.</summary>
@@ -194,6 +196,9 @@ namespace BTTYEngine.Animation
         public float FloatPlantedMax;                             // highest the whole foot hangs above the surface while it should be planted
         public float PelvisAccelMax;                              // world units per second squared
         public float PelvisBob;                                   // on flat ground: how far the hips rise and fall within the run (peak to peak)
+        public float TouchdownPitchMean;                          // degrees, toes down positive, of the foot at touchdown
+        public float TrailHeelLiftMean;                           // human-scale cm: height of the trailing foot's heel when the other foot lands
+        public float TrailKneeFlexMean;                           // degrees: how bent the trailing knee is when the other foot lands
         public float BoneStretchMax;                              // largest change of a leg bone's length, as a fraction
         public int FramesPenetrating;                             // frames with any foot point more than 2 mm (human scale) below the surface
 
@@ -201,11 +206,11 @@ namespace BTTYEngine.Animation
         public static float Cm(float units) => units * 60f;
 
         public static string Header() =>
-            $"{"scenario",-26} {"solver",-18} {"td",3} {"td err cm",9} {"max",6} {"drift cm",8} {"max",6} {"pen cm",6} {"float cm",8} {"accel",7} {"bob cm",6} {"stretch",7} {"speed",11}";
+            $"{"scenario",-26} {"solver",-18} {"td",3} {"td err cm",9} {"max",6} {"drift cm",8} {"max",6} {"pen cm",6} {"float cm",8} {"accel",7} {"bob cm",6} {"stretch",7} {"pitch",5} {"heel",5} {"knee",5} {"speed",11}";
 
         public override string ToString() =>
             $"{Scenario,-26} {Solver,-18} {Touchdowns,3} {Cm(TouchdownErrorMean),9:0.0} {Cm(TouchdownErrorMax),6:0.0} {Cm(StanceDriftMean),8:0.0} {Cm(StanceDriftMax),6:0.0} " +
-            $"{Cm(PenetrationMax),6:0.0} {Cm(FloatPlantedMax),8:0.0} {PelvisAccelMax,7:0} {Cm(PelvisBob),6:0.0} {BoneStretchMax * 100f,6:0.0}% {GroundSpeed,5:0.0}/{NaturalSpeed,4:0.0}";
+            $"{Cm(PenetrationMax),6:0.0} {Cm(FloatPlantedMax),8:0.0} {PelvisAccelMax,7:0} {Cm(PelvisBob),6:0.0} {BoneStretchMax * 100f,6:0.0}% {TouchdownPitchMean,5:0} {TrailHeelLiftMean,5:0.0} {TrailKneeFlexMean,5:0} {GroundSpeed,5:0.0}/{NaturalSpeed,4:0.0}";
     }
 
     /// <summary>One scripted walk for the harness: where, how fast and over what.</summary>
@@ -276,7 +281,7 @@ namespace BTTYEngine.Animation
             var r = new FootReport { Scenario = sc.Name, Solver = solver.Name, Frames = frames, GroundSpeed = sc.Speed, NaturalSpeed = Contacts.NaturalSpeed * rate };
 
             bool[] prevPlanted = new bool[2]; var touchPos = new Vector3[2]; var drift = new float[2]; var inStance = new bool[2]; var stanceFrames = new int[2];
-            float tdSum = 0f, driftSum = 0f; int driftCount = 0;
+            float tdSum = 0f, driftSum = 0f, pitchSum = 0f, heelSum = 0f, kneeSum = 0f; int driftCount = 0, metricCount = 0;
             float maxStretch = 0f;
 
             for (int f = 0; f < frames; f++)
@@ -286,7 +291,7 @@ namespace BTTYEngine.Animation
                 rootY = solver.RootHeight(rootY, GroundAt(sc.Ground, rootX, sc.Z), dt);
                 var root = Matrix.CreateScale(scale) * Matrix.CreateRotationY(MathF.PI / 2f) * Matrix.CreateTranslation(rootX, rootY, sc.Z);   // faces +X
                 anim.Update(dt); pose.Reset(); anim.Evaluate(pose);
-                solver.Apply(pose, new FootFrame(root, sc.Ground, scale, dt, layer.Time, rate, Contacts), scratch);
+                solver.Apply(pose, new FootFrame(root, sc.Ground, scale, dt, layer.Time, rate, Contacts, Walk, new Vector3(sc.Speed, 0f, 0f)), scratch);
                 rig.EvaluateJoints(pose, root, joints);
                 hipsY[f] = joints[hips].Translation.Y;
 
@@ -318,8 +323,15 @@ namespace BTTYEngine.Animation
                     if (!measuring) { prevPlanted[foot] = planted; inStance[foot] = false; continue; }
                     if (planted && !prevPlanted[foot])                                  // touchdown
                     {
-                        r.Touchdowns++; float err = MathF.Abs(soleAbove); tdSum += err; r.TouchdownErrorMax = Math.Max(r.TouchdownErrorMax, err);
+                        r.Touchdowns++; float err = MathF.Abs(minAbove); tdSum += err; r.TouchdownErrorMax = Math.Max(r.TouchdownErrorMax, err);
                         touchPos[foot] = j.Translation; drift[foot] = 0f; inStance[foot] = true; stanceFrames[foot] = 0;
+                        // How the foot meets the ground and what the other leg is doing at that moment.
+                        var fa = Vector3.TransformNormal(Vector3.UnitZ, j); fa.Normalize(); pitchSum += MathHelper.ToDegrees(MathF.Asin(Math.Clamp(-fa.Y, -1f, 1f)));
+                        var oj = joints[foot == 0 ? ankleR : ankleL]; var heel = Vector3.Transform(footPoints[2], oj);
+                        heelSum += FootReport.Cm(heel.Y - GroundAt(sc.Ground, heel.X, heel.Z));
+                        int hk = foot == 0 ? hipR : hipL, kk = foot == 0 ? kneeR : kneeL, ak = foot == 0 ? ankleR : ankleL;
+                        var thighDir = Vector3.Normalize(joints[kk].Translation - joints[hk].Translation); var shinDir = Vector3.Normalize(joints[ak].Translation - joints[kk].Translation);
+                        kneeSum += MathHelper.ToDegrees(MathF.Acos(Math.Clamp(Vector3.Dot(thighDir, shinDir), -1f, 1f))); metricCount++;
                     }
                     if (planted && inStance[foot])
                     {
@@ -336,6 +348,7 @@ namespace BTTYEngine.Animation
                 }
             }
             { float lo = float.MaxValue, hi = float.MinValue; for (int f = Math.Max(10, (int)(WarmupSeconds / dt)); f < frames; f++) { lo = Math.Min(lo, hipsY[f] - GroundAt(sc.Ground, sc.StartX + sc.Speed * f * dt, sc.Z)); hi = Math.Max(hi, hipsY[f] - GroundAt(sc.Ground, sc.StartX + sc.Speed * f * dt, sc.Z)); } r.PelvisBob = hi - lo; }
+            if (metricCount > 0) { r.TouchdownPitchMean = pitchSum / metricCount; r.TrailHeelLiftMean = heelSum / metricCount; r.TrailKneeFlexMean = kneeSum / metricCount; }
             r.TouchdownErrorMean = r.Touchdowns > 0 ? tdSum / r.Touchdowns : 0f;
             r.StanceDriftMean = driftCount > 0 ? driftSum / driftCount : 0f;
             r.BoneStretchMax = maxStretch;

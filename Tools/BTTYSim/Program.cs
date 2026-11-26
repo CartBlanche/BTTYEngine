@@ -241,6 +241,7 @@ namespace BTTYSim
                 var all = new List<FootReport>();
                 all.AddRange(harness.RunAll(new SinkOnlyFootPlanter(rig)));
                 all.AddRange(harness.RunAll(new FootLockSolver(rig)));
+                all.AddRange(harness.RunAll(new FootStepSolver(rig)));
                 Console.Write(LocomotionHarness.Table(all));
                 Console.WriteLine("(distances in centimetres at human scale, 60 cm to the world unit; accel is hip height acceleration in units/s^2; stretch is the largest leg bone length change)");
             }
