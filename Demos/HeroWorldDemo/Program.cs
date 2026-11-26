@@ -205,7 +205,7 @@ namespace HeroWorldDemo
             a.ShoulderRCells = rig.Joints[sh].Offset / Voxel.SIZE;
             a.ArmCells = (Math.Abs(rig.Joints[rig.IndexOf("elbowR")].Offset.Y) + Math.Abs(rig.Joints[rig.IndexOf("handR")].Offset.Y)) / Voxel.SIZE;
             a.LegL = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL"); a.LegR = new TwoBoneIk(rig, "hipR", "kneeR", "ankleR");
-            a.WalkContacts = ClipContacts.Analyse(rig, walk, Scale); a.WalkClip = walk; a.FootSolver = new FootStepSolver(rig);
+            a.WalkContacts = ClipContacts.Analyse(rig, walk, Scale); a.WalkClip = walk; a.FootSolver = new FootStepSolver(rig) { ApproachAdjust = true };
             a.Wet = new float[rig.Parts.Count];
             a.ThighLen = Math.Abs(rig.Joints[rig.IndexOf("kneeL")].Offset.Y) * Scale;
             a.PelvisDrop = (rig.Parts[rig.Joints[rig.IndexOf("hips")].Part].Pivot.Y + 0.5f) * Voxel.SIZE * Scale;
@@ -823,7 +823,7 @@ namespace HeroWorldDemo
 
             _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting;
             // With the foot lock the walk plays at the rate that stands the planted foot still at the speed the hero is going; without it, as before.
-            foreach (var actor in _actors) actor.Walk.TimeScale = _footLock && actor.WalkContacts.NaturalSpeed > 0.01f ? Math.Clamp(_curSpeed / actor.WalkContacts.NaturalSpeed, 0.35f, 2.2f) : 1f;
+            foreach (var actor in _actors) actor.Walk.TimeScale = _footLock && actor.WalkContacts.NaturalSpeed > 0.01f ? Math.Clamp(_curSpeed / actor.WalkContacts.NaturalSpeed, 0.35f, 2.2f) * (_moving ? actor.FootSolver.RateScale : 1f) : 1f;
             // The sit layers follow the lowering (legs first, then the hands settle on the thighs) instead of easing in on their own clock.
             bool sitLayers = _sitPhase >= SitPhase.Lower; float es = Ease(_sitS), hands = Math.Clamp((es - 0.55f) / 0.45f, 0f, 1f); hands = hands * hands * (3f - 2f * hands);
             float sitBlend = _sitPhase == SitPhase.Seated ? 0.35f : 0.04f;

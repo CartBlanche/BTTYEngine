@@ -16,6 +16,8 @@ namespace BTTYEngine.Animation
         bool Planted(bool left, float clipTime);
         float SecondsToPlanted(bool left, float clipTime);
         float SecondsSincePlanted(bool left, float clipTime);
+        /// <summary>The length of the clip's cycle in seconds, or 0 when not known (a source that is not a clip).</summary>
+        float CycleSeconds => 0f;
     }
 
     public sealed class ClipContacts : IContactSource
@@ -24,6 +26,7 @@ namespace BTTYEngine.Animation
         public bool Authored { get; private set; }
         public const int Samples = 240;
         public float Cycle { get; private set; }
+        public float CycleSeconds => Cycle;
         public bool[] Left { get; private set; }
         public bool[] Right { get; private set; }
         /// <summary>Planted foot's backward speed relative to the root, world units per second at the scale given to <see cref="Analyse"/>.</summary>
@@ -129,6 +132,8 @@ namespace BTTYEngine.Animation
         /// <summary>The body's height for the next frame, given its current height and the ground under it.</summary>
         float RootHeight(float current, float groundUnderRoot, float dt);
         void Apply(Pose pose, in FootFrame frame, Matrix[] scratch);
+        /// <summary>A factor the solver would like the clip's playback rate multiplied by next frame (to bring a touchdown onto a mark); 1 when it has no wish.</summary>
+        float RateScale => 1f;
     }
 
     /// <summary>
@@ -290,8 +295,9 @@ namespace BTTYEngine.Animation
                 float rootX = sc.StartX + sc.Speed * t;
                 rootY = solver.RootHeight(rootY, GroundAt(sc.Ground, rootX, sc.Z), dt);
                 var root = Matrix.CreateScale(scale) * Matrix.CreateRotationY(MathF.PI / 2f) * Matrix.CreateTranslation(rootX, rootY, sc.Z);   // faces +X
+                layer.TimeScale = rate * solver.RateScale;
                 anim.Update(dt); pose.Reset(); anim.Evaluate(pose);
-                solver.Apply(pose, new FootFrame(root, sc.Ground, scale, dt, layer.Time, rate, Contacts, Walk, new Vector3(sc.Speed, 0f, 0f)), scratch);
+                solver.Apply(pose, new FootFrame(root, sc.Ground, scale, dt, layer.Time, layer.TimeScale, Contacts, Walk, new Vector3(sc.Speed, 0f, 0f)), scratch);
                 rig.EvaluateJoints(pose, root, joints);
                 hipsY[f] = joints[hips].Translation.Y;
 

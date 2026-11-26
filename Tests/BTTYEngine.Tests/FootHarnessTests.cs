@@ -262,6 +262,24 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void TheApproachAdjustmentMakesTheStairsCleanWhereverTheyStart()
+        {
+            var h = Harness("humanoid"); float worstUpTd = 0f, worstUpFloat = 0f, worstDownAccel = 0f, worstDownFloat = 0f, worstDownTdOff = 0f, worstDownTdOn = 0f;
+            for (float off = 0f; off <= 1.101f; off += 0.1f)
+            {
+                var up = StairProfile.Up(3f + off, 0.5f, 1f, 6); var down = StairProfile.Down(3f + off, 0.5f, 1f, 6);
+                FootReport Go(IGroundProbe g, bool approach) => h.Run(new FootScenario { Name = "x", Ground = g, StartX = 0f, Speed = 2.4f, Seconds = 5f }, new FootStepSolver(h.Rig) { ApproachAdjust = approach });
+                var u = Go(up, true); var d = Go(down, true); var d0 = Go(down, false);
+                worstUpTd = Math.Max(worstUpTd, FootReport.Cm(u.TouchdownErrorMax)); worstUpFloat = Math.Max(worstUpFloat, FootReport.Cm(u.FloatPlantedMax));
+                worstDownAccel = Math.Max(worstDownAccel, d.PelvisAccelMax); worstDownFloat = Math.Max(worstDownFloat, FootReport.Cm(d.FloatPlantedMax));
+                worstDownTdOn = Math.Max(worstDownTdOn, FootReport.Cm(d.TouchdownErrorMax)); worstDownTdOff = Math.Max(worstDownTdOff, FootReport.Cm(d0.TouchdownErrorMax));
+            }
+            _out.WriteLine($"up: touchdown {worstUpTd:0.0} cm, float {worstUpFloat:0.0} cm; down: accel {worstDownAccel:0}, float {worstDownFloat:0.0} cm, touchdown {worstDownTdOn:0.0} cm (without {worstDownTdOff:0.0})");
+            Assert.True(worstUpTd < 3f && worstUpFloat < 3f, $"going up: touchdown {worstUpTd:0.0}, float {worstUpFloat:0.0}");
+            Assert.True(worstDownAccel < 150f && worstDownFloat < 25f, $"going down: accel {worstDownAccel:0}, float {worstDownFloat:0.0}");
+        }
+
+        [Fact]
         public void SpeedMatchingPlaysTheWalkAtTheRateThatStandsTheFootStill()
         {
             var h = Harness("child");                                    // the demo walks the child at 2.4; its clip's natural speed is 1.44

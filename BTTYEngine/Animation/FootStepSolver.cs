@@ -75,6 +75,16 @@ namespace BTTYEngine.Animation
         /// <summary>When set, receives a line per frame (debugging and tests).</summary>
         public Action<string> Debug { get; set; }
 
+        /// <summary>Bring the first touchdown near the first riser (or the first drop) onto a mark by nudging the clip's playback rate over the last strides, so the stepping starts in
+        /// phase. Off by default; the host multiplies its playback rate by <see cref="RateScale"/> each frame.</summary>
+        public bool ApproachAdjust { get; set; }
+        /// <summary>Where the ankle should land relative to the first riser (along the direction of travel, world units) when going up and when going down, and the largest nudge to the rate.</summary>
+        public float ApproachMarkUp { get; set; } = -0.03f;
+        public float ApproachMarkDown { get; set; } = 0.27f;
+        public float ApproachMaxScale { get; set; } = 0.25f;
+        public float RateScale { get; private set; } = 1f;
+        float _rateTarget = 1f;
+
         public string Name => "foot step (S2)";
         public bool WantsSpeedMatch => true;
 
@@ -95,13 +105,46 @@ namespace BTTYEngine.Animation
 
         public void Reset()
         {
-            _init = false; _hipsV = 0f; StepTooLargeFrames = 0; StepTooLarge = false;
+            _init = false; _hipsV = 0f; RateScale = 1f; _rateTarget = 1f; StepTooLargeFrames = 0; StepTooLarge = false;
             foreach (var f in _foot) { f.Planted = false; f.HasLock = false; f.HasLanding = false; f.W = 0f; f.Strain = 0f; f.Until = float.PositiveInfinity; }
         }
 
         public float RootHeight(float current, float groundUnderRoot, float dt) => groundUnderRoot;
 
         static float GroundAt(IGroundProbe g, float x, float z) => g.TryGround(x, z, 1e4f, -1e4f, out var h) ? h.Height : 0f;
+        // The approach: before the first riser (or drop) the clip arrives at the stairs in whatever phase it happens to be in, and the sweep shows that decides how clean the whole
+        // staircase is. Here the landing that will fall nearest the edge is predicted (the swinging foot's landing, then one stride further on each), and the playback rate is nudged so
+        // it falls on the mark.
+        void UpdateApproach(in FootFrame frame, IGroundProbe ground, Vector3 fwd, Vector3 vel)
+        {
+            _rateTarget = 1f;
+            float cycle = frame.Contacts.CycleSeconds, speed = new Vector2(vel.X, vel.Z).Length();
+            FootState sw = null, sup = null;
+            for (int f = 0; f < 2; f++) { var st = _foot[f]; if (!st.Planted && st.HasLanding && (sw == null || st.Until < sw.Until)) { sw = st; sup = _foot[1 - f]; } }
+            if (ApproachAdjust && cycle > 0.1f && speed > 0.3f && sw != null && sup.Planted && sup.HasLock)
+            {
+                float hs = sup.LockSurface; float sx = sup.Lock.X, sz = sup.Lock.Z;
+                bool onApproach = true;
+                for (float d = 0.05f; d <= 1.6f; d += 0.05f) if (MathF.Abs(GroundAt(ground, sx - fwd.X * d, sz - fwd.Z * d) - hs) > 0.08f) { onApproach = false; break; }       // the flat before the stairs, not the stairs
+                float edge = -1f; float edgeH = hs;
+                if (onApproach) for (float d = 0.05f; d <= 6f; d += 0.05f) { float h = GroundAt(ground, sx + fwd.X * d, sz + fwd.Z * d); if (MathF.Abs(h - hs) > 0.08f) { edge = d; edgeH = h; break; } }
+                if (edge > 0f)
+                {
+                    float mark = edgeH > hs ? ApproachMarkUp : ApproachMarkDown;
+                    float rate = Math.Max(0.1f, frame.TimeScale);
+                    float s0 = (sw.Landing.X - sx) * fwd.X + (sw.Landing.Z - sz) * fwd.Z;                // the swinging foot's landing, along the way, from the supporting foot
+                    float stepSeconds = cycle * 0.5f / rate, S = speed * stepSeconds;                    // one landing to the next
+                    // The landing that will meet the edge: the first one that lands beyond (the mark less half a stride).
+                    int kk = 0; while (kk < 8 && s0 + kk * S - edge < mark - S * 0.5f) kk++;
+                    float e = s0 + kk * S - edge - mark;                                                  // how far past the mark it would land (negative: short of it)
+                    float clipLeft = sw.Until * rate + kk * cycle * 0.5f;                                 // clip seconds until that landing
+                    float tNow = clipLeft / rate, tNew = Math.Max(0.05f, tNow - e / speed);
+                    if (MathF.Abs(e) > 0.02f) _rateTarget = Math.Clamp(clipLeft / tNew / rate, 1f - ApproachMaxScale, 1f + ApproachMaxScale);
+                }
+            }
+            RateScale += (_rateTarget - RateScale) * Math.Min(1f, frame.Dt / 0.12f);
+        }
+
         static float Mathf(float a, float b, float t) => a + (b - a) * t;
         /// <summary>Finds the flat run of ground (within 2 cm of the height under the point) along <paramref name="fwd"/> that contains the point, and the point at its centre.
         /// False if the run is too short for a foot or has no end within the search (flat ground), in which case nothing is snapped.</summary>
@@ -221,6 +264,7 @@ namespace BTTYEngine.Animation
                 st.HoldW = hold; st.DesireNow = st.Lock.Y + st.HipToAnkle;
                 if (!st.HasLanding) st.Beta = 0f;
             }
+            UpdateApproach(frame, ground, fwd, vel);
             for (int f = 0; f < 2; f++)
             {
                 var st = _foot[f]; var other = _foot[1 - f];
