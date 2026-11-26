@@ -339,46 +339,68 @@ namespace HeroWorldDemo
             for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) Put(CampX + dx, GroundTop, CampZ + dz, new Color(150, 148, 140), new Color(110, 108, 100), "stone");
             var log = new Color(96, 62, 34);
             for (int d = -1; d <= 1; d++) { Put(CampX + d, GroundTop + 1, CampZ, log); Put(CampX, GroundTop + 1, CampZ + d, log); _blocked.Add((CampX + d, CampZ)); _blocked.Add((CampX, CampZ + d)); }
-            // The chair is a throne of swords. The seat is the same one-voxel, two-deep slab as before (the sitting rules depend on it), faces west, and
-            // is flanked by sword-hilt armrests; behind it a fan of blades rises, tallest at the middle, and a few blades bristle out at the sides. All steel:
-            // the stone material, so it does not burn. A joke of the owner's, kept as a good test for the sitting rules (a tall back, an irregular outline).
-            var steel = new Color(78, 82, 92); var steelLight = new Color(150, 156, 168); var tip = new Color(205, 210, 222);
-            var gold = new Color(150, 120, 55); var dark = new Color(52, 54, 62);
-            int top = PlateauTop;
-            for (int dx = 0; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
+            BuildThrone();
+        }
+
+        // The Iron Throne: near-black steel, a rounded dome of fused blades behind the sitter with a halo of spikes growing out of its rim (straight up at the
+        // crown, leaning out round the shoulders, near-horizontal at the sides), broad armrests with spikes bristling sideways, and the same one-voxel,
+        // two-deep seat slab as before (the sitting rules depend on it). Faces west like the chair it replaced; "stone" so it does not burn.
+        static int Speckle(int x, int y, int z) { unchecked { int h = x * 73856093 ^ y * 19349663 ^ z * 83492791; h ^= h >> 13; h *= 1274126177; return (h ^ (h >> 16)) & 0x7fffffff; } }
+
+        void BuildThrone()
+        {
+            int top = PlateauTop, y0 = top + 1;
+            Color Dark(int x, int y, int z)                            // near-black with a blue cast, speckled so it reads as dense metal
             {
-                Put(ChairX + dx, top + 1, ChairZ + dz, dark, steel, "stone");
-                _blocked.Add((ChairX + dx, ChairZ + dz));
+                int r = Speckle(x, y, z) % 100;
+                if (r < 8) return new Color(66, 72, 88); if (r < 30) return new Color(48, 52, 63); if (r < 70) return new Color(38, 41, 50); return new Color(29, 31, 39);
             }
-            // Armrests: a row of three voxels at elbow height on each side with a gold pommel at the front and a blade running down the outside.
-            foreach (int side in new[] { -2, 2 })
+            void Metal(int x, int y, int z) { var c = Dark(x, y, z); Put(x, y, z, c, c * 0.8f, "stone"); if (y <= top + 4) _blocked.Add((x, z)); }
+
+            // The seat slab.
+            for (int dx = 0; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) { Metal(ChairX + dx, y0, ChairZ + dz); _blocked.Add((ChairX + dx, ChairZ + dz)); }
+            // The dome: an ellipse 15 voxels wide and 11 high, three voxels deep in the middle and two at the edges.
+            for (int u = -7; u <= 7; u++)
             {
-                for (int dx = 0; dx <= 2; dx++) { Put(ChairX + dx, top + 2, ChairZ + side, dx == 0 ? gold : steelLight, steel, "stone"); }
-                Put(ChairX + 1, top + 1, ChairZ + side, steel, null, "stone");
-                Put(ChairX + 2, top + 1, ChairZ + side, steel, null, "stone");
-                _blocked.Add((ChairX + 1, ChairZ + side)); _blocked.Add((ChairX + 2, ChairZ + side)); _blocked.Add((ChairX, ChairZ + side));
+                int height = (int)MathF.Round(11f * MathF.Sqrt(Math.Max(0f, 1f - (u / 7.5f) * (u / 7.5f))));
+                int depth = Math.Abs(u) <= 4 ? 3 : 2;
+                for (int d = 0; d < depth; d++) for (int h = 0; h <= height; h++) Metal(ChairX + 2 + d, y0 + h, ChairZ + u);
             }
-            // The fan of blades behind: each column is a blade, steel with a bright tip; edges lean back a column; heights alternate for a jagged outline.
-            for (int dz = -5; dz <= 5; dz++)
+            // Broad armrests (two voxels wide, two high) running from the dome to the front, with a block behind them down to the floor.
+            foreach (int side in new[] { -1, 1 })
+                for (int w = 2; w <= 3; w++)
+                    for (int dx = -1; dx <= 1; dx++) for (int h = 0; h <= 1; h++) Metal(ChairX + dx, y0 + h, ChairZ + side * w);
+            // The halo: spikes rooted on the dome's rim and pointing along its outward normal, long at the crown, shorter round the shoulders.
+            int n = 0;
+            for (int deg = -84; deg <= 84; deg += 12, n++)
             {
-                int az = Math.Abs(dz);
-                int height = 11 - az + ((az & 1) == 0 ? 1 : -1);          // 11 down to 5 at the edges, zig-zagging
-                if (az <= 1) height = 12;                                   // the middle blades are the tallest
-                int bx = ChairX + 2 + (az > 2 ? 1 : 0) + (az > 4 ? 1 : 0) + ((az & 1) == 1 && az > 1 ? 1 : 0);   // the outer blades sit further back, and every other one a step more, so the fan is jagged
-                for (int y = top + 1; y <= top + height; y++)
+                float phi = deg * MathF.PI / 180f;
+                float ru = 7.5f * MathF.Sin(phi), rh = 11f * MathF.Cos(phi);
+                var normal = Vector2.Normalize(new Vector2(MathF.Sin(phi) / (7.5f * 7.5f), MathF.Cos(phi) / (11f * 11f)));
+                float length = 3f + 3.2f * MathF.Cos(phi) * MathF.Cos(phi);                    // 6.2 voxels at the crown, 3 at the sides
+                int bx = ChairX + 3 + (n & 1);                                                // alternate front to back for some depth
+                for (float t = 0f; t <= length; t += 0.5f)
                 {
-                    var c = y == top + height || y == top + height - 1 ? tip : (y <= top + 2 ? gold : (y % 3 == 0 ? steelLight : ((az & 1) == 0 ? steel : dark)));
-                    Put(bx, y, ChairZ + dz, c, steel, "stone");
+                    int su = (int)MathF.Round(ru + normal.X * t), sh = (int)MathF.Round(rh + normal.Y * t);
+                    if (y0 + sh < y0) continue;
+                    Metal(bx, y0 + sh, ChairZ + su);
                 }
-                _blocked.Add((bx, ChairZ + dz));
-                if (bx > ChairX + 2) _blocked.Add((ChairX + 2, ChairZ + dz));
-                // A lower, front layer of the fan behind the sitter's shoulders so there is no gap between the blades and the seat.
-                if (az <= 2) { for (int y = top + 1; y <= top + 6; y++) Put(ChairX + 2, y, ChairZ + dz, y % 2 == 0 ? steel : dark, steel, "stone"); _blocked.Add((ChairX + 2, ChairZ + dz)); }
             }
-            // Blades bristling out at each side, points up and a little out.
-            foreach (int side in new[] { -4, 4 })
-                for (int k = 0; k < 3; k++)
-                    for (int y = top + 1; y <= top + 4 - k; y++) { Put(ChairX + 1 - k, y, ChairZ + side + Math.Sign(side) * (k > 0 ? 1 : 0), y == top + 4 - k ? tip : steel, steel, "stone"); }
+            // A crown of straight, tall spikes along the top: every other column is a long spike and the ones between are short, so they stay separate.
+            for (int u = -5; u <= 5; u++)
+            {
+                int baseH = (int)MathF.Round(11f * MathF.Sqrt(1f - (u / 7.5f) * (u / 7.5f)));
+                int len = (u & 1) == 0 ? 8 - Math.Abs(u) / 2 : 3;
+                for (int h = baseH; h <= baseH + len; h++) Metal(ChairX + 3, y0 + h, ChairZ + u);
+            }
+            // Spikes bristling out of the sides of the armrests and the lower dome, pointing out and a little down.
+            foreach (int side in new[] { -1, 1 })
+                for (int k = 0; k < 4; k++)
+                {
+                    int baseU = 4 + (k == 3 ? 4 : 0), h0 = 1 + k * 2;
+                    for (int t = 0; t < 4 - (k == 3 ? 1 : 0); t++)
+                        Metal(ChairX + 1 + (k & 1), y0 + Math.Max(0, h0 - (t >> 1)), ChairZ + side * (baseU + t));
+                }
         }
 
         // Surface height at a world position: the top of the highest voxel in that column.
