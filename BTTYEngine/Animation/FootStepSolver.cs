@@ -271,7 +271,7 @@ namespace BTTYEngine.Animation
             for (int f = 0; f < 2; f++)
             {
                 var st = _foot[f]; var other = _foot[1 - f];
-                float k = st.Planted && st.HasLock && !float.IsInfinity(other.Until) ? Smooth(1f - other.Until / HeelOffSeconds) : 0f;
+                float k = st.Planted && st.HasLock && !other.Planted && !float.IsInfinity(other.Until) ? Smooth(1f - other.Until / HeelOffSeconds) : 0f;       // the heel comes off only when the other foot is about to land (both planted is standing)
                 bool simple = other.TooBig || st.TooBig;
                 st.Raise = simple ? 0f : HeelOffRise * k; st.HeelPitch = simple ? 0f : HeelOffPitch * k;
                 if (st.Planted && st.LandPitch > 3f && !simple)

@@ -146,7 +146,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
+        int _exitAt = -1; float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -165,6 +165,7 @@ namespace HeroWorldDemo
             if (arg == "--throw-item-at") { _throwItemAt = int.Parse(next()); return true; }   // throw the held item (not a grenade) at this frame (for screenshots)
             if (arg == "--throw-at") { _throwAt = int.Parse(next()); return true; }   // throw the held grenade at this frame (for screenshots)
             if (arg == "--face") { _faceYaw = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }   // start facing this yaw (radians)
+            if (arg == "--exit-at") { _exitAt = int.Parse(next()); return true; }       // quit cleanly at this frame (for scripted runs, so nothing has to be killed)
             if (arg == "--trace") { _trace = true; return true; }                // print the hero's position every 10 frames
             if (arg == "--lit") { _startLit = true; return true; }                // start with the torch lit
             if (arg == "--wet") { _startWet = true; return true; }                // start soaked (to watch the drying)
@@ -606,6 +607,7 @@ namespace HeroWorldDemo
 
         protected override void UpdateDemo(GameTime gameTime)
         {
+            if (_exitAt >= 0 && _frame >= _exitAt) { Exit(); return; }
             var k = Keyboard.GetState();
             bool Pressed(Keys key) => k.IsKeyDown(key) && !_prev.IsKeyDown(key);
             float dt = Math.Min(0.1f, (float)gameTime.ElapsedGameTime.TotalSeconds);
@@ -1473,6 +1475,12 @@ namespace HeroWorldDemo
                 Me.FootSolver.Apply(_pose, new FootFrame(root, _probe, Scale, _dt, _walk.Time, _walk.TimeScale, contacts, Me.WalkClip, _rootVel), _scratch);
             }
             else { if (_footLock) Me.FootSolver.Reset(); PlantFeet(root); }
+            if (_trace && _frame % 30 == 0)
+            {
+                _rig.EvaluateJoints(_pose, root, _scratch);
+                float Knee(string side) { var h = _scratch[_rig.IndexOf("hip" + side)].Translation; var k = _scratch[_rig.IndexOf("knee" + side)].Translation; var an = _scratch[_rig.IndexOf("ankle" + side)].Translation; return MathHelper.ToDegrees(MathF.Acos(Math.Clamp(Vector3.Dot(Vector3.Normalize(k - h), Vector3.Normalize(an - k)), -1f, 1f))); }
+                Console.WriteLine($"legs f{_frame} footPlacement {_footLock} kneeL {Knee("L"):0} kneeR {Knee("R"):0} hips above ground {_scratch[_rig.IndexOf("hips")].Translation.Y - _lastGround:0.000} ankleL above ground {_scratch[_rig.IndexOf("ankleL")].Translation.Y - _lastGround:0.000} fwd {Vector3.Dot(_scratch[_rig.IndexOf("ankleL")].Translation - _scratch[_rig.IndexOf("hipL")].Translation, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw))):0.00} hipJointAbove {_scratch[_rig.IndexOf("hipL")].Translation.Y - _lastGround:0.000} moving {_moving} burden {_burden:0.00}");
+            }
             if (_picking && _pickItem != null && _reachW > 0.001f)
             {
                 // The hand (both hands for a heavy item) reaches the item's grip. One arm for a light item: the one on the item's side.
