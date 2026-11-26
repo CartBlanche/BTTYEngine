@@ -238,14 +238,6 @@ namespace HeroWorldDemo
             }
         }
 
-        // Standing still: both feet are planted all the time.
-        sealed class BothFeetPlanted : IContactSource
-        {
-            public bool Planted(bool left, float clipTime) => true;
-            public float SecondsToPlanted(bool left, float clipTime) => 0f;
-            public float SecondsSincePlanted(bool left, float clipTime) => float.PositiveInfinity;
-        }
-
         // A pose source that plays a clip once, from a time the game sets (the reload layer is driven by the reload's progress, not by a clock of its own).
         sealed class OneShotSource : IPoseSource
         {

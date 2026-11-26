@@ -96,7 +96,7 @@
       "activationRules": { "enterRadius": 2.0, "exitRadius": 2.6 },
       "evictionRules": { "lingerSeconds": 0.25 },
       // What the stairs ask of whoever climbs them (all optional, see StairsSpec): where the first foot should land against the first riser, and the speed and lean.
-      "params": { "entryMarkUp": 0.35, "entryMarkDown": 0.27, "approachMaxScale": 0.25, "upSpeed": 0.85, "downSpeed": 0.9, "leanUp": 0.25, "leanDown": 0.12 },
+      "params": { "entryMarkUp": 0.35, "entryMarkDown": 0.27, "approachMaxScale": 0.25, "upSpeed": 0.85, "downSpeed": 0.9, "leanUp": 0.25, "leanDown": 0.12, "stopUp": 0, "stopDown": 1, "settleSeconds": 0.4 },
       "capabilities": [
         { "capabilityId": "movement.stairs.up",   "conditions": ["grounded", "standing"], "animationTags": ["stairs_up"],   "ikHints": { "feet": "plant_on_steps" } },
         { "capabilityId": "movement.stairs.down", "conditions": ["grounded", "standing"], "animationTags": ["stairs_down"], "ikHints": { "feet": "plant_on_steps" } }

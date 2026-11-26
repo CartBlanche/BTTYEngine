@@ -11,11 +11,14 @@ namespace BTTYEngine.Animation
     /// proportion to the drop, so the foot goes past the edge and points at the step below. The moving contact point (heel strike, toe-first landings and the heel roll)
     /// is the second half of this stage.
     /// </summary>
+    /// <summary>Where a person's feet end when they stop on stairs.</summary>
+    public enum StopStyle { OneFootPerStep, FeetTogether }
+
     public sealed class FootStepSolver : IFootSolver
     {
         sealed class FootState
         {
-            public float LiftPrev; public bool Planted, HasLock, HasLanding, HadLanding, TooBig; public float Raise, HeelPitch, SwingPitch, LandPitch, Since; public float HipToAnkle; public float LockRun, LandRun, PrevLandRun; public Vector2 PrevLandCentre; public Vector2 LockCentre, LandCentre, RawCentre, PrevRaw; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
+            public float LiftPrev; public Vector3 LastAnkle; public bool Planted, HasLock, HasLanding, HadLanding, TooBig; public float Raise, HeelPitch, SwingPitch, LandPitch, Since; public float HipToAnkle; public float LockRun, LandRun, PrevLandRun; public Vector2 PrevLandCentre; public Vector2 LockCentre, LandCentre, RawCentre, PrevRaw; public float PrevLandSurface; public Vector3 PrevLanding; public Vector3 Lock, Landing; public float HoldW, DesireNow, W, Strain, Vert1, LockSurface, LandSurface, CapLand, Beta, Until = float.PositiveInfinity;
         }
 
         readonly Skeleton _rig;
@@ -26,6 +29,11 @@ namespace BTTYEngine.Animation
         readonly FootState[] _foot = { new FootState(), new FootState() };
         readonly Pose _tmpPose; readonly Matrix[] _tmpJoints;
         float _hipsY, _hipsV, _tgtY, _tgtV; bool _init;
+
+        // The stop pose: when the walk stops on stairs, a step still in the air is completed, and then (by the stairs' style) the trailing foot may join the lead foot's tread.
+        sealed class Settle { public bool Active; public Vector3 Start, Goal; public float GoalSurface, T, Dur; public bool Up; }
+        readonly Settle[] _settle = { new Settle(), new Settle() };
+        bool _wasWalking, _stopDone, _dirSet, _dirUp;          // _dirUp: the last step that changed height went up
 
         const float ToeRig = 2.0f, HeelRig = -0.5f;
 
@@ -71,6 +79,20 @@ namespace BTTYEngine.Animation
         public float StrainTolerance { get; set; } = 0.012f;
         public float StrainSeconds { get; set; } = 0.08f;
         /// <summary>How far ahead of the toe (world units) a swinging foot looks for an edge to clear, and by how much it clears it.</summary>
+        /// <summary>Whether stopping on stairs finishes the step in the air and settles the feet (see <see cref="StopUp"/> and <see cref="StopDown"/>). Works with the approach adjustment or tread snapping.</summary>
+        public bool StopPose { get; set; } = true;
+        /// <summary>Where the feet end when the walk stops partway up and partway down: one foot on each step, or both on the same step.</summary>
+        public StopStyle StopUp { get; set; } = StopStyle.OneFootPerStep;
+        public StopStyle StopDown { get; set; } = StopStyle.FeetTogether;
+        /// <summary>Seconds a settling step takes, and the smallest height difference between two feet that counts as being on different steps.</summary>
+        public float SettleSeconds { get; set; } = 0.4f;
+        public float StopMinStep { get; set; } = 0.1f;
+        /// <summary>How far ahead of the hips a foot may be placed when stopping, as a fraction of the leg's length.</summary>
+        public float StopReach { get; set; } = 0.4f;
+        /// <summary>A step in the air is not completed when no hip height lets both legs reach (each leg counted as this fraction of its length).</summary>
+        public float StopMaxReach { get; set; } = 1.05f;
+        /// <summary>True from the moment the walk stops until it starts again.</summary>
+        public bool Stopped { get; private set; }
         /// <summary>How fast the clearance lift of a swinging foot may fall, in units a second (it rises at once).</summary>
         public float LiftFallSpeed { get; set; } = 2.5f;
         /// <summary>With the approach adjustment or tread snapping: a planted foot is lowered until its lowest point rests on the surface (by at most <see cref="MaxLand"/>).</summary>
@@ -115,6 +137,7 @@ namespace BTTYEngine.Animation
         public void Reset()
         {
             _init = false; _hipsV = 0f; RateScale = 1f; _rateTarget = 1f; StepTooLargeFrames = 0; StepTooLarge = false;
+            _settle[0].Active = false; _settle[1].Active = false; _wasWalking = false; _stopDone = false; _dirSet = false;
             foreach (var f in _foot) { f.Planted = false; f.HasLock = false; f.HasLanding = false; f.W = 0f; f.Strain = 0f; f.Until = float.PositiveInfinity; }
         }
 
@@ -188,6 +211,103 @@ namespace BTTYEngine.Animation
             x = e * (j0 + j1 * dt) + target; v = e * (v - j1 * y * dt);
         }
 
+        void StartSettle(int f, Vector3 goalAnkle, float goalSurface, bool up)
+        {
+            var sl = _settle[f]; sl.Active = true; sl.Start = _foot[f].LastAnkle; sl.Goal = goalAnkle; sl.GoalSurface = goalSurface; sl.T = 0f; sl.Dur = SettleSeconds; sl.Up = up;
+            _foot[f].Planted = false;
+        }
+
+        void UpdateStop(in FootFrame frame, Vector3 fwd, Vector3[] hipPos, float restW, Func<float, float, float> surface)
+        {
+            bool walking = frame.Contacts.CycleSeconds > 0.1f;
+            Stopped = !walking;
+            if (walking) { _settle[0].Active = false; _settle[1].Active = false; _wasWalking = true; _stopDone = false; return; }
+            if (!StopPose || !(SnapToTread || ApproachAdjust)) { _wasWalking = false; return; }
+            for (int f = 0; f < 2; f++)
+            {
+                var sl = _settle[f]; if (!sl.Active) continue;
+                sl.T += frame.Dt;
+                if (sl.T >= sl.Dur)
+                {
+                    var st = _foot[f]; sl.Active = false; st.Lock = new Vector3(sl.Goal.X, sl.GoalSurface + restW, sl.Goal.Z); st.LockSurface = sl.GoalSurface; st.HasLock = true; st.Planted = true;
+                    st.Raise = 0f; st.HeelPitch = 0f; st.LandPitch = 0f; st.Strain = 0f; st.HasLanding = false; st.Since = 1f;
+                }
+            }
+            if (_settle[0].Active || _settle[1].Active) return;
+            if (_wasWalking)
+            {
+                // The stop frame. A step in the air is finished where it was going, if that is a different step from the one the other foot stands on.
+                _wasWalking = false;
+                for (int f = 0; f < 2; f++)
+                {
+                    var st = _foot[f]; var sup = _foot[1 - f];
+                    if (st.Planted || !st.HasLanding || !sup.Planted || !sup.HasLock) continue;
+                    if (MathF.Abs(st.LandSurface - sup.LockSurface) < StopMinStep) continue;
+                    // The step was predicted for a body still moving; the body has stopped, so bring the foot back along the tread until it is no further ahead of the hips than a person
+                    // stands (it stays on the same step).
+                    var goal = st.Landing; var hipMid = hipPos[f]; float maxAhead = StopReach * _legLengthRig * frame.Scale;
+                    float Dist(Vector3 q) => new Vector2(q.X - hipMid.X, q.Z - hipMid.Z).Length();
+                    float ahead = Dist(goal);
+                    for (float back = 0.04f; ahead > maxAhead && back < 1.2f; back += 0.04f)
+                    {
+                        float gx = st.Landing.X - fwd.X * back, gz = st.Landing.Z - fwd.Z * back;
+                        float toe = ToeRig * frame.Scale, heel = HeelRig * frame.Scale;
+                        if (MathF.Abs(GroundAt(frame.Ground, gx, gz) - st.LandSurface) > 0.03f || MathF.Abs(GroundAt(frame.Ground, gx + fwd.X * toe, gz + fwd.Z * toe) - st.LandSurface) > 0.03f
+                            || MathF.Abs(GroundAt(frame.Ground, gx + fwd.X * heel, gz + fwd.Z * heel) - st.LandSurface) > 0.03f) break;
+                        goal = new Vector3(gx, st.Landing.Y, gz); ahead = Dist(goal);
+                    }
+                    // Can a standing body hold both feet? The hips would have to be at a height both legs reach from where they are (a leg bent at the knee is shorter).
+                    {
+                        float reachLen = StopMaxReach * _legLengthRig * frame.Scale, dxs = new Vector2(sup.Lock.X - hipMid.X, sup.Lock.Z - hipMid.Z).Length(), dxg = Dist(goal);
+                        float a1 = MathF.Sqrt(Math.Max(0f, reachLen * reachLen - dxs * dxs)), a2 = MathF.Sqrt(Math.Max(0f, reachLen * reachLen - dxg * dxg));
+                        float lo = Math.Max(sup.Lock.Y - a1, goal.Y - a2), hi = Math.Min(sup.Lock.Y + a1, goal.Y + a2), minH = Math.Max(sup.Lock.Y, goal.Y) + MinHipFraction * _legLengthRig * frame.Scale;
+                        if (dxs > reachLen || dxg > reachLen || lo > hi || hi < minH) continue;
+                    }
+                    StartSettle(f, goal, st.LandSurface, st.LandSurface > sup.LockSurface);
+                    return;
+                }
+            }
+            if (_stopDone) return;
+            if (!_foot[0].Planted || !_foot[1].Planted || !_foot[0].HasLock || !_foot[1].HasLock) return;
+            // A foot locked while walking may straddle a nosing (toe over the riser, the lock at the higher surface): standing, it is moved onto one step before anything else.
+            for (int f = 0; f < 2; f++)
+            {
+                var st = _foot[f]; float toe = ToeRig * frame.Scale, heel = HeelRig * frame.Scale, x = st.Lock.X, z = st.Lock.Z;
+                float s0 = GroundAt(frame.Ground, x, z), s1 = GroundAt(frame.Ground, x + fwd.X * toe, z + fwd.Z * toe), s2 = GroundAt(frame.Ground, x + fwd.X * heel, z + fwd.Z * heel);
+                if (MathF.Abs(s0 - s1) < 0.03f && MathF.Abs(s0 - s2) < 0.03f) continue;
+                for (float d = 0.04f; d <= 0.7f; d += 0.04f)
+                    foreach (float sign in new[] { -1f, 1f })
+                    {
+                        float gx = x + fwd.X * d * sign, gz = z + fwd.Z * d * sign;
+                        float g0 = GroundAt(frame.Ground, gx, gz);
+                        if (MathF.Abs(g0 - GroundAt(frame.Ground, gx + fwd.X * toe, gz + fwd.Z * toe)) > 0.03f || MathF.Abs(g0 - GroundAt(frame.Ground, gx + fwd.X * heel, gz + fwd.Z * heel)) > 0.03f) continue;
+                        _foot[f].LastAnkle = new Vector3(x, st.Lock.Y, z); StartSettle(f, new Vector3(gx, g0 + restW, gz), g0, g0 > st.LockSurface); return;
+                    }
+            }
+            _stopDone = true;
+            // Both feet down: by the stairs' style the trailing foot joins the lead foot's step (feet together) or stays on its own.
+            int lead = Vector3.Dot(_foot[0].Lock, fwd) >= Vector3.Dot(_foot[1].Lock, fwd) ? 0 : 1, trail = 1 - lead;
+            float diff = _foot[lead].LockSurface - _foot[trail].LockSurface;
+            if (MathF.Abs(diff) < StopMinStep) return;
+            bool up = _dirSet ? _dirUp : diff > 0f;
+            if ((up ? StopUp : StopDown) != StopStyle.FeetTogether) return;
+            // Feet together means the one on the near side of the travel joins the other: going down the upper foot steps down to the lower; going up the lower steps up to the upper.
+            lead = (_foot[0].LockSurface > _foot[1].LockSurface) == up ? 0 : 1; trail = 1 - lead;
+            var perp = new Vector3(fwd.Z, 0f, -fwd.X); float hipWidth = new Vector2(hipPos[0].X - hipPos[1].X, hipPos[0].Z - hipPos[1].Z).Length();
+            float lat = Vector3.Dot(_foot[trail].Lock - _foot[lead].Lock, perp); lat = (lat == 0f ? (trail == 0 ? 1f : -1f) : MathF.Sign(lat)) * Math.Max(hipWidth, 0.01f);
+            var g = _foot[lead].Lock + perp * lat; float gs = _foot[lead].LockSurface;
+            // Beside the lead foot, but wholly on the same step: at an angle the sideways offset can cross a riser, so slide along the way until the foot is on the tread.
+            var gnd = frame.Ground; float toeW = ToeRig * frame.Scale, heelW = HeelRig * frame.Scale;
+            bool OnTread(float x, float z) { float toe = toeW, heel = heelW; return MathF.Abs(GroundAt(gnd, x, z) - gs) < 0.03f && MathF.Abs(GroundAt(gnd, x + fwd.X * toe, z + fwd.Z * toe) - gs) < 0.03f && MathF.Abs(GroundAt(gnd, x + fwd.X * heel, z + fwd.Z * heel) - gs) < 0.03f; }
+            if (!OnTread(g.X, g.Z))
+                for (float d = 0.04f; d <= 0.5f; d += 0.04f)
+                {
+                    if (OnTread(g.X - fwd.X * d, g.Z - fwd.Z * d)) { g -= new Vector3(fwd.X * d, 0f, fwd.Z * d); break; }
+                    if (OnTread(g.X + fwd.X * d, g.Z + fwd.Z * d)) { g += new Vector3(fwd.X * d, 0f, fwd.Z * d); break; }
+                }
+            StartSettle(trail, new Vector3(g.X, gs + restW, g.Z), gs, up);
+        }
+
         public void Apply(Pose pose, in FootFrame frame, Matrix[] scratch)
         {
             var root = frame.Root; var ground = frame.Ground; float scale = frame.Scale, dt = frame.Dt;
@@ -206,12 +326,13 @@ namespace BTTYEngine.Animation
 
             float Surface(float x, float z) => Math.Max(GroundAt(ground, x, z), Math.Max(GroundAt(ground, x + fwd.X * toeW, z + fwd.Z * toeW), GroundAt(ground, x + fwd.X * heelW, z + fwd.Z * heelW)));
 
+            UpdateStop(frame, fwd, hipPos, restW, Surface);
             // 1. Contacts, locks and predictions.
             float num = 0f, den = 0f;
             for (int f = 0; f < 2; f++)
             {
                 bool left = f == 0; var st = _foot[f];
-                bool planted = frame.Contacts.Planted(left, frame.ClipTime);
+                bool planted = frame.Contacts.Planted(left, frame.ClipTime); var sl = _settle[f]; if (sl.Active) planted = false;
                 float untilClip = frame.Contacts.SecondsToPlanted(left, frame.ClipTime), until = untilClip / frame.TimeScale, since = frame.Contacts.SecondsSincePlanted(left, frame.ClipTime) / frame.TimeScale;
                 st.Until = planted ? 0f : until;
                 if (planted && (!st.Planted || !st.HasLock))
@@ -221,16 +342,29 @@ namespace BTTYEngine.Animation
                     // If the foot lands where it was predicted to, keep the height that was predicted: re-probing a foot that straddles an edge could move the lock by a whole
                     // step at the instant of touchdown, and the hips, which have been heading for the predicted height, would be thrown.
                     float lockX = a0[f].X, lockZ = a0[f].Z;
-                    if (st.HadLanding && new Vector2(a0[f].X - st.PrevLanding.X, a0[f].Z - st.PrevLanding.Z).Length() < 0.5f) { surf = st.PrevLandSurface; if (Snapping) { lockX = st.PrevLanding.X; lockZ = st.PrevLanding.Z; } }
+                    if (!Stopped && st.HadLanding && new Vector2(a0[f].X - st.PrevLanding.X, a0[f].Z - st.PrevLanding.Z).Length() < 0.5f) { surf = st.PrevLandSurface; if (Snapping) { lockX = st.PrevLanding.X; lockZ = st.PrevLanding.Z; } }
+                    if (Stopped && Snapping && StopPose)
+                    {
+                        // A foot put down where the stopped pose has it may straddle a nosing: slide it along its way (the nearer way first) until it is wholly on one step.
+                        float surfAt = GroundAt(ground, a0[f].X, a0[f].Z);
+                        bool Wholly(float x, float z) => MathF.Abs(GroundAt(ground, x, z) - surfAt) < 0.03f && MathF.Abs(GroundAt(ground, x + fwd.X * toeW, z + fwd.Z * toeW) - surfAt) < 0.03f && MathF.Abs(GroundAt(ground, x + fwd.X * heelW, z + fwd.Z * heelW) - surfAt) < 0.03f;
+                        if (!Wholly(lockX, lockZ))
+                            for (float d = 0.04f; d <= 0.7f; d += 0.04f)
+                            {
+                                if (Wholly(lockX - fwd.X * d, lockZ - fwd.Z * d)) { lockX -= fwd.X * d; lockZ -= fwd.Z * d; surf = surfAt; break; }
+                                if (Wholly(lockX + fwd.X * d, lockZ + fwd.Z * d)) { lockX += fwd.X * d; lockZ += fwd.Z * d; surf = surfAt; break; }
+                            }
+                    }
                     st.LandPitch = st.SwingPitch;
                     if (st.HadLanding && Snapping && new Vector2(a0[f].X - st.PrevLanding.X, a0[f].Z - st.PrevLanding.Z).Length() < 0.5f) { st.LockRun = st.PrevLandRun; st.LockCentre = st.PrevLandCentre; } else { st.LockRun = 0f; st.LockCentre = new Vector2(lockX + fwd.X * footCentre, lockZ + fwd.Z * footCentre); }
                     st.RawCentre = new Vector2(a0[f].X + fwd.X * footCentre, a0[f].Z + fwd.Z * footCentre);
+                    if (frame.Contacts.CycleSeconds > 0.1f && _foot[1 - f].HasLock && MathF.Abs(surf - _foot[1 - f].LockSurface) >= StopMinStep) { _dirSet = true; _dirUp = surf > _foot[1 - f].LockSurface; }
                     st.Lock = new Vector3(lockX, surf + restW, lockZ); st.HasLock = true; st.Strain = 0f; st.LockSurface = surf; st.HipToAnkle = hips0 - a0[f].Y;
                 }
                 st.Planted = planted; st.Since = since;
                 st.HadLanding = st.HasLanding; if (st.HasLanding) { st.PrevLanding = st.Landing; st.PrevLandSurface = st.LandSurface; st.PrevLandRun = st.LandRun; st.PrevLandCentre = st.LandCentre; }
                 st.HasLanding = false;
-                if (!planted && frame.Clip != null && !float.IsInfinity(untilClip) && until < LeadSeconds + 0.1f)
+                if (!planted && !sl.Active && frame.Clip != null && !float.IsInfinity(untilClip) && until < LeadSeconds + 0.1f)
                 {
                     // Where will this foot land? Sample the clip at the touchdown, take the ankle relative to the hips, and carry the body there at its velocity.
                     frame.Clip.Sample(frame.ClipTime + untilClip, _tmpPose);
@@ -264,6 +398,14 @@ namespace BTTYEngine.Animation
                     float capLen2 = legLen * 0.99f;
                     float dl = Math.Min(new Vector2(lx - (hipPos[f].X + vel.X * until), lz - (hipPos[f].Z + vel.Z * until)).Length(), capLen2 * 0.9f);
                     st.CapLand = st.Landing.Y + MathF.Sqrt(capLen2 * capLen2 - dl * dl) + (hips0 - hipPos[f].Y);
+                }
+                if (sl.Active)
+                {
+                    // A settling step: the foot follows its own arc to the goal (hips glide to the goal's height as it nears), the other foot holds.
+                    float u = Math.Clamp(sl.T / sl.Dur, 0f, 1f), e = Smooth(u), ev = Smooth(Math.Clamp(sl.Up ? u * 1.6f : u * 1.6f - 0.6f, 0f, 1f));
+                    var pos = new Vector3(Mathf(sl.Start.X, sl.Goal.X, e), Mathf(sl.Start.Y, sl.Goal.Y, ev) + 0.12f * MathF.Sin(MathF.PI * u) * scale / 0.22f, Mathf(sl.Start.Z, sl.Goal.Z, e));
+                    st.Landing = sl.Goal; st.LandSurface = sl.GoalSurface; st.HasLanding = true; st.Beta = e; st.CapLand = 1e9f; st.Until = Math.Max(0f, sl.Dur - sl.T); st.TooBig = false; st.Planted = false; st.Since = 0f;
+                    st.HoldW = 0f; st.W = 1f; st.DesireNow = st.LockSurface + clipHipsRel; target[f] = pos; continue;
                 }
                 float release = st.HasLock ? Math.Clamp(1f - since / ReleaseSeconds, 0f, 1f) : 0f, anticipate = Math.Clamp(1f - until / AnticipateSeconds, 0f, 1f);
                 bool anticipating = !planted && anticipate > release && st.HasLanding;
@@ -355,7 +497,7 @@ namespace BTTYEngine.Animation
                 {
                     var hp = scratch[_hip[f]].Translation;
                     var to3 = target[f] - hp; float reach = legLen;
-                    if (to3.Length() > reach) { target[f] = hp + Vector3.Normalize(to3) * reach; if (st.Planted && st.Raise < 0.001f) st.Lock = target[f]; }
+                    if (to3.Length() > reach) { target[f] = hp + Vector3.Normalize(to3) * reach; if (st.Planted && st.Raise < 0.001f && !Stopped) st.Lock = target[f]; }       // standing still the lock is not dragged along with the hips (it crept up the leg)
                     var pole = hp + fwd * (3f * scale) + new Vector3(0f, -0.3f * scale, 0f);
                     _leg[f].Solve(pose, root, target[f], pole, st.W, scratch);
                     _rig.EvaluateJoints(pose, root, scratch);
@@ -379,7 +521,7 @@ namespace BTTYEngine.Animation
             for (int f = 0; f < 2; f++)
             {
                 var st = _foot[f]; Vector3 unlifted = Vector3.Zero; bool haveUnlifted = false;
-                for (int pass = 0; pass < 4; pass++)
+                for (int pass = 0; pass < 10; pass++)
                 {
                     _rig.EvaluateJoints(pose, root, scratch);
                     var j = scratch[_ankle[f]]; float need = 0f;
@@ -416,7 +558,7 @@ namespace BTTYEngine.Animation
                 // pitch far enough, a heel that has risen), the foot hangs above the surface. Lower it until its lowest point rests on it.
                 if (st.Planted && st.HasLock && st.W > 0.5f && LandOnGround && Snapping)
                 {
-                    for (int pass = 0; pass < 4; pass++)
+                    for (int pass = 0; pass < 10; pass++)
                     {
                         _rig.EvaluateJoints(pose, root, scratch);
                         var ja = scratch[_ankle[f]]; float low = float.MaxValue;
@@ -463,6 +605,7 @@ namespace BTTYEngine.Animation
             }
 
             _rig.EvaluateJoints(pose, root, scratch);
+            for (int f = 0; f < 2; f++) _foot[f].LastAnkle = scratch[_ankle[f]].Translation;
             for (int f = 0; f < 2; f++)
             {
                 // What the swinging foot actually reaches (the ankle has limits): a landing rolls from this pitch, not from the one that was asked for.

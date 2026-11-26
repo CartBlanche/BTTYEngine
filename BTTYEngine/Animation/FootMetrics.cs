@@ -11,6 +11,14 @@ namespace BTTYEngine.Animation
     /// still in the world; a body moving faster or slower than that makes the planted foot slide.
     /// </summary>
     /// <summary>When each foot carries weight, as a solver needs to know it: now, how long until the next touchdown, how long since the last toe-off (clip seconds).</summary>
+    /// <summary>Standing still: both feet are planted all the time.</summary>
+    public sealed class BothFeetPlanted : IContactSource
+    {
+        public bool Planted(bool left, float clipTime) => true;
+        public float SecondsToPlanted(bool left, float clipTime) => 0f;
+        public float SecondsSincePlanted(bool left, float clipTime) => float.PositiveInfinity;
+    }
+
     public interface IContactSource
     {
         bool Planted(bool left, float clipTime);
@@ -192,6 +200,8 @@ namespace BTTYEngine.Animation
     /// <summary>What one run of the harness measured. Heights and distances are world units; <see cref="FootReport.Cm"/> turns them into centimetres at human scale.</summary>
     public sealed class FootReport
     {
+        /// <summary>For a scenario that stops (<see cref="FootScenario.StopAt"/>): the height of the surface under each foot at the end, and how far the lowest point of a foot is above (positive) or inside (negative) the surface.</summary>
+        public float StopSurfaceLeft, StopSurfaceRight, StopFloatMax, StopPenMax;
         public string Scenario, Solver;
         public int Frames, Touchdowns;
         public float GroundSpeed, NaturalSpeed;
@@ -224,6 +234,8 @@ namespace BTTYEngine.Animation
         public string Name; public IGroundProbe Ground; public float StartX, Z, Speed, TimeScale = 1f, Seconds;
         /// <summary>The direction of travel in the ground plane, in radians: 0 is along +X (square on to <see cref="StairProfile"/>, whose risers run across X), positive turns towards +Z. Speed is along this heading.</summary>
         public float Heading;
+        /// <summary>Seconds into the run at which the body stops and the animation drops to the rest pose with both feet planted (negative: never). Used to test the stop pose.</summary>
+        public float StopAt = -1f;
         public float XAt(float t) => StartX + Speed * t * MathF.Cos(Heading);
         public float ZAt(float t) => Z + Speed * t * MathF.Sin(Heading);
     }
@@ -286,7 +298,7 @@ namespace BTTYEngine.Animation
             // Points on the foot, in the ankle joint's own space (rig units; +Z is forward): under the ankle, at the toe tip and at the heel, all on the sole.
             var footPoints = new[] { new Vector3(0f, -ankleRestRig, 0f), new Vector3(0f, -ankleRestRig, 2.0f), new Vector3(0f, -ankleRestRig, -0.5f) };
 
-            int frames = (int)MathF.Ceiling(sc.Seconds / dt);
+            int frames = (int)MathF.Ceiling(sc.Seconds / dt); var standing = new BothFeetPlanted();
             float rootY = GroundAt(sc.Ground, sc.StartX, sc.Z);
             var hipsY = new float[frames];
             var r = new FootReport { Scenario = sc.Name, Solver = solver.Name, Frames = frames, GroundSpeed = sc.Speed, NaturalSpeed = Contacts.NaturalSpeed * rate };
@@ -298,12 +310,13 @@ namespace BTTYEngine.Animation
             for (int f = 0; f < frames; f++)
             {
                 float t = f * dt;
-                float rootX = sc.XAt(t), rootZ = sc.ZAt(t);
+                bool stopped = sc.StopAt >= 0f && t >= sc.StopAt; float tm = stopped ? sc.StopAt : t;
+                float rootX = sc.XAt(tm), rootZ = sc.ZAt(tm);
                 rootY = solver.RootHeight(rootY, GroundAt(sc.Ground, rootX, rootZ), dt);
                 var root = Matrix.CreateScale(scale) * Matrix.CreateRotationY(MathF.PI / 2f - sc.Heading) * Matrix.CreateTranslation(rootX, rootY, rootZ);   // faces the heading (+X at 0)
                 layer.TimeScale = rate * solver.RateScale;
-                anim.Update(dt); pose.Reset(); anim.Evaluate(pose);
-                solver.Apply(pose, new FootFrame(root, sc.Ground, scale, dt, layer.Time, layer.TimeScale, Contacts, Walk, new Vector3(sc.Speed * MathF.Cos(sc.Heading), 0f, sc.Speed * MathF.Sin(sc.Heading))), scratch);
+                if (stopped) pose.Reset(); else { anim.Update(dt); pose.Reset(); anim.Evaluate(pose); }
+                solver.Apply(pose, new FootFrame(root, sc.Ground, scale, dt, layer.Time, layer.TimeScale, stopped ? standing : Contacts, Walk, stopped ? Vector3.Zero : new Vector3(sc.Speed * MathF.Cos(sc.Heading), 0f, sc.Speed * MathF.Sin(sc.Heading))), scratch);
                 rig.EvaluateJoints(pose, root, joints);
                 hipsY[f] = joints[hips].Translation.Y;
 
@@ -331,7 +344,8 @@ namespace BTTYEngine.Animation
                     if (Trace != null) { var pts = new float[3]; for (int p2 = 0; p2 < 3; p2++) { var w2 = Vector3.Transform(footPoints[p2], j); pts[p2] = FootReport.Cm(w2.Y - GroundAt(sc.Ground, w2.X, w2.Z)); } Trace($"f{f} {(foot == 0 ? 'L' : 'R')} planted {(Contacts.Planted(foot == 0, layer.Time) ? 1 : 0)} sole/toe/heel cm above {pts[0]:0.0} {pts[1]:0.0} {pts[2]:0.0} ankle {j.Translation.X:0.00},{j.Translation.Y:0.00} g {GroundAt(sc.Ground, j.Translation.X, j.Translation.Z):0.00} fwd {j.Forward.X:0.00},{j.Forward.Z:0.00} hipxy {joints[foot == 0 ? hipL : hipR].Translation.X:0.000},{joints[foot == 0 ? hipL : hipR].Translation.Y:0.000} knee {KneeFlex(joints, foot == 0 ? hipL : hipR, foot == 0 ? kneeL : kneeR, foot == 0 ? ankleL : ankleR):0.0}"); }
                     float soleAbove = sole.Y - GroundAt(sc.Ground, sole.X, sole.Z);
 
-                    bool planted = Contacts.Planted(foot == 0, layer.Time);
+                    bool planted = stopped || Contacts.Planted(foot == 0, layer.Time);
+                    if (f == frames - 1) { if (foot == 0) r.StopSurfaceLeft = GroundAt(sc.Ground, sole.X, sole.Z); else r.StopSurfaceRight = GroundAt(sc.Ground, sole.X, sole.Z); r.StopFloatMax = Math.Max(r.StopFloatMax, minAbove); r.StopPenMax = Math.Max(r.StopPenMax, -minAbove); }
                     if (!measuring) { prevPlanted[foot] = planted; inStance[foot] = false; continue; }
                     if (planted && !prevPlanted[foot])                                  // touchdown
                     {

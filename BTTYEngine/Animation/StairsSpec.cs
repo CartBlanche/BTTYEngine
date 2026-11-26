@@ -22,6 +22,10 @@ namespace BTTYEngine.Animation
         public float MaxLeanDown { get; set; } = 0.08f;
         /// <summary>A jump in height at least this big is a riser (world units).</summary>
         public float RiserHeight { get; set; } = 0.15f;
+        /// <summary>Where the feet end when the walk stops partway up and partway down (0: one foot on each step, 1: both on the same step), and how long the settling step takes.</summary>
+        public float StopUp { get; set; } = 0f;
+        public float StopDown { get; set; } = 1f;
+        public float SettleSeconds { get; set; } = 0.4f;
 
         /// <summary>The spec for a package's params: defaults, with each present key (named as the property, first letter lower case) applied.</summary>
         public static StairsSpec From(IReadOnlyDictionary<string, float> p)
@@ -29,6 +33,7 @@ namespace BTTYEngine.Animation
             var s = new StairsSpec();
             if (p == null) return s;
             void Get(string k, ref float v) { if (p.TryGetValue(k, out var x)) v = x; }
+            float su = s.StopUp, sd = s.StopDown, ss = s.SettleSeconds; Get("stopUp", ref su); Get("stopDown", ref sd); Get("settleSeconds", ref ss); s.StopUp = su; s.StopDown = sd; s.SettleSeconds = ss;
             float a = s.EntryMarkUp, b = s.EntryMarkDown, c = s.ApproachMaxScale, d = s.UpSpeed, e = s.DownSpeed, f = s.LeanUp, g = s.LeanDown, h = s.MaxLeanUp, i = s.MaxLeanDown, j = s.RiserHeight;
             Get("entryMarkUp", ref a); Get("entryMarkDown", ref b); Get("approachMaxScale", ref c); Get("upSpeed", ref d); Get("downSpeed", ref e);
             Get("leanUp", ref f); Get("leanDown", ref g); Get("maxLeanUp", ref h); Get("maxLeanDown", ref i); Get("riserHeight", ref j);
@@ -36,7 +41,11 @@ namespace BTTYEngine.Animation
             return s;
         }
 
-        public void ApplyTo(FootStepSolver solver) { solver.ApproachMarkUp = EntryMarkUp; solver.ApproachMarkDown = EntryMarkDown; solver.ApproachMaxScale = ApproachMaxScale; }
+        public void ApplyTo(FootStepSolver solver)
+        {
+            solver.ApproachMarkUp = EntryMarkUp; solver.ApproachMarkDown = EntryMarkDown; solver.ApproachMaxScale = ApproachMaxScale;
+            solver.StopUp = StopUp >= 0.5f ? StopStyle.FeetTogether : StopStyle.OneFootPerStep; solver.StopDown = StopDown >= 0.5f ? StopStyle.FeetTogether : StopStyle.OneFootPerStep; solver.SettleSeconds = SettleSeconds;
+        }
         public void ApplyTo(TerrainGrade grade)
         {
             grade.UpSpeed = UpSpeed; grade.DownSpeed = DownSpeed; grade.LeanUp = LeanUp; grade.LeanDown = LeanDown;
