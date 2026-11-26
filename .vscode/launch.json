@@ -55,6 +55,15 @@
             "console": "internalConsole"
         },
         {
+            "name": "Demo: Hero World (stairs, chair, items, water, fire)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "Build HeroWorld Demo",
+            "program": "${workspaceFolder}/Demos/HeroWorldDemo/bin/Debug/net10.0/HeroWorldDemo",
+            "cwd": "${workspaceFolder}/Demos/HeroWorldDemo/bin/Debug/net10.0",
+            "console": "internalConsole"
+        },
+        {
             "name": "Demo: Wildfire (fire, water and bodies together)",
             "type": "coreclr",
             "request": "launch",

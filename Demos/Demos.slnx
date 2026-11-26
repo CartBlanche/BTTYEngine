@@ -8,6 +8,7 @@
     <Project Path="WildfireDemo/WildfireDemo.csproj" />
     <Project Path="AnimationDemo/AnimationDemo.csproj" />
     <Project Path="ArmedDemo/ArmedDemo.csproj" />
+    <Project Path="HeroWorldDemo/HeroWorldDemo.csproj" />
   </Folder>
   <Project Path="../BTTYEngine/BTTYEngine.csproj" />
 </Solution>
