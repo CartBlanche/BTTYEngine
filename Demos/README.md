@@ -11,7 +11,7 @@ Separate DesktopGL executables that prove each engine feature before VoxelShoote
 | `WildfireDemo` | **Everything joined** on a 64 x 64 level: the river-and-lake terrain, groves, a fence, a straw hut and floating crates. Fire stops at water, water puts fire out and gets boiled to steam, rain feeds the river, and you can dig, ignite, rain petrol or call a meteor. The bridge between the Chemistry and Fluids demos. |
 | `OsmosisDemo` | Capabilities from the world: walk up to a pistol, rifle, stairs and chair and gain what their JSON packages offer; overlapping sources are resolved and explained on screen. |
 | `ArmedDemo` | **Osmosis drives the animation** (A4.6): pick up a pistol or rifle and the package's `animationTags` and `ikHints` raise the arms and put both hands on the weapon's grips; drop it and the arms ease down after the linger time. The adult and a child (shorter arms) use the same packages. |
-| `HeroWorldDemo` | **A hero in a world** (phase 1 of 5): walk over terrain with stairs, each foot planted on the voxel beneath it, and sit in a chair. Items, a stream with floating crates, wetness, fire, torch and grenade follow in later phases. |
+| `HeroWorldDemo` | **A hero in a world** (phases 1 and 2 of 5): walk over terrain with stairs (each foot planted on the voxel beneath it), sit in a chair (offered by an Osmosis package only when near it), and pick up, swap, drop and fire a pistol, a rifle and a torch stick, all Osmosis packages. A stream with floating crates, wetness, fire and a grenade follow in later phases. |
 | `FireDemo` | The existing Doom-style fire on the host. Baseline for the Chemistry demo. |
 
 Run: `dotnet run --project Demos/AnimationDemo`, `Demos/ArmedDemo`, `Demos/HeroWorldDemo`, `Demos/WildfireDemo`, `Demos/ChemistryDemo`, `Demos/FluidsDemo`, `Demos/OsmosisDemo` or `Demos/FireDemo`.
@@ -20,7 +20,7 @@ AnimationDemo keys: 1, 2 and 3 pick 1, 25 or 100 puppets, M switches between one
 
 ArmedDemo keys: W and S walk, A and D turn (the camera zooms with Z and X here, since W and S are taken), F picks up the weapon within reach and G drops it, C swaps the adult for the child. The overlay lists the grants, the animation tags in use, tags with no art on this rig (listed, not an error) and each hand's socket and weight. Flags: `--child`, `--hold pistol1|rifle1` (start holding it). What a tag or hint means on a rig lives in `Defs/clips/humanoid.bindings.json`.
 
-HeroWorldDemo keys: W A S D walk relative to the camera, F sits in the chair when within reach (and stands again; moving also stands), arrows orbit, Z and X zoom. Flags: `--sit` (start seated), `--auto` (walk east up the stairs, for screenshots).
+HeroWorldDemo keys: W A S D walk relative to the camera, F picks up the nearest item within reach (swapping with the one in hand), or sits in the chair when it is granted (and stands again; moving also stands), G drops, Space fires a held gun at the rate its package sets, arrows orbit, Z and X zoom. Flags: `--sit`, `--hold pistol1|rifle1|stick1`, `--fire` (keep firing) and `--auto` (walk east up the stairs), for screenshots.
 
 WildfireDemo keys: Space starts and resets, LMB ignites the voxel under the mouse, hold RMB for the rain cloud (1 water, 2 petrol; water rain also adds to the water on the ground), M launches a burning meteor, hold G to dig, F toggles the spring, O opens and shuts the outlet, V cycles the wind, - and + change the spread rate, P pauses. `--auto` runs a script (fire in the east, a meteor into the west grove, then rain).
 

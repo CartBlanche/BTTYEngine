@@ -3,7 +3,8 @@
   "capabilityRegistry": [
     "weapon.fire", "weapon.reload", "weapon.aim",
     "movement.stairs.up", "movement.stairs.down",
-    "interact.sit", "interact.stand", "interact.push"
+    "interact.sit", "interact.stand", "interact.push",
+    "tool.light", "tool.ignite"
   ],
   // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them.
   // Weapons set requiresContact: they grant their capabilities only while the character is holding them (picking up and dropping are baseline abilities).
@@ -35,6 +36,19 @@
       "evictionRules": { "lingerSeconds": 0.5, "hardEvictDistance": 4.0 },
       "capabilities": [
         { "capabilityId": "weapon.fire", "inputHints": ["fire"], "conditions": ["standing"], "animationTags": ["aim_rifle", "recoil_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "foregrip_l" }, "cooldownSeconds": 0.12 }
+      ]
+    },
+    {
+      "id": "tool.torch.stick",
+      "displayName": "Torch stick",
+      "sourceKind": "item",
+      "priority": 8,
+      "conflictGroup": "weapon.primary",
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
+      "evictionRules": { "lingerSeconds": 0.3, "hardEvictDistance": 4.0 },
+      "capabilities": [
+        { "capabilityId": "tool.light", "conditions": ["standing"], "animationTags": ["carry_torch"], "ikHints": { "rightHand": "grip_r" } }
       ]
     },
     {

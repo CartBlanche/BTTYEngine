@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using BTTYDemoHost;
 using BTTYEngine;
+using System.Linq;
 using BTTYEngine.Animation;
+using BTTYEngine.Osmosis;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -20,8 +22,10 @@ namespace HeroWorldDemo
     }
 
     /// <summary>
-    /// A hero in a small world. Phase 1: a camera-relative walk over terrain with stairs (each foot is planted on whatever voxel it lands on, the
-    /// body drops or rises to suit) and a chair to sit in. Later phases add items, a stream, wetness, fire and grenades; see EnginePlan_Master.md.
+    /// A hero in a small world. Phase 2: items and Osmosis. A camera-relative walk over terrain with stairs (each foot is planted on whatever voxel it lands on, the
+    /// body drops or rises to suit), a chair to sit in, and three items (pistol, rifle, torch stick) that are Osmosis packages: pick one up (F) and its
+    /// capabilities, animation tags and grip sockets raise the arm(s) and put the hands on it; Space fires (rate from the package). One item in hand at a
+    /// time: F beside another swaps, G drops. Later phases add a stream, wetness, fire and grenades; see EnginePlan_Master.md.
     /// </summary>
     sealed class HeroWorldDemoGame : DemoGame
     {
@@ -30,6 +34,18 @@ namespace HeroWorldDemo
         const float MaxStep = Voxel.SIZE * 1.05f;   // the tallest ledge the hero walks up: one voxel
         const int PlateauX = 30, PlateauZ0 = 22, PlateauZ1 = 42, PlateauTop = 3;   // voxel indices
         const int ChairX = 38, ChairZ = 32;                                         // seat centre voxel; the chair faces west (-X)
+
+        sealed class Item
+        {
+            public string Id; public VoxelPart Part; public SourceInstance Source; public float Pitch; public float Muzzle; public bool Gun;
+            public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
+        }
+
+        OsmosisRuntime _osmosis; OsmosisDb _db; OsmosisAnimationBridge _bridge; CapabilityCooldowns _cooldowns;
+        readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree", "standing" };
+        readonly List<Item> _items = new List<Item>();
+        Item _held; Matrix _heldWorld; double _time; int _spine; Vector3 _shoulderRCells; float _armCells;
+        const float PickupReach = 1.3f;
 
         Skeleton _rig; Animator _anim; AnimLayer _idle, _walk, _sit;
         TwoBoneIk _legL, _legR;
@@ -42,7 +58,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        bool _startSeated, _auto;
+        bool _startSeated, _auto, _autoFire; string _startHold;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -52,6 +68,8 @@ namespace HeroWorldDemo
         protected override bool HandleArg(string arg, Func<string> next)
         {
             if (arg == "--sit") { _startSeated = true; return true; }              // start in the chair (for screenshots)
+            if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
+            if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
             if (arg == "--auto") { _auto = true; return true; }                    // walk east towards the stairs and up them (for screenshots)
             return false;
         }
@@ -72,6 +90,20 @@ namespace HeroWorldDemo
             _walk = _anim.Add(new AnimLayer("walk", new ClipSource(walk), LayerMode.Override, null, false) { BlendSeconds = 0.25f, DrivesPhase = true });
             _sit = _anim.Add(new AnimLayer("sit", new ClipSource(sit), LayerMode.Override, null, false) { BlendSeconds = 0.35f });
             _anim.Add(new AnimLayer("breathing", new BreathingModifier(_rig), LayerMode.Additive, null, true) { BlendSeconds = 0.25f });
+            var binds = BindingDb.LoadFromFiles(_rig, clips.Value, Path.Combine(defs, "clips", "humanoid.bindings.json"));
+            if (!binds.Ok) throw new InvalidDataException("Bindings are invalid:\n" + string.Join("\n", binds.Diagnostics));
+            _bridge = new OsmosisAnimationBridge(_anim, binds.Value);     // adds its layers above the base motion
+            var packs = OsmosisDb.LoadFromFiles(Path.Combine(defs, "osmosis", "packages.json"));
+            if (!packs.Ok) throw new InvalidDataException("Osmosis packages are invalid:\n" + string.Join("\n", packs.Diagnostics));
+            _db = packs.Value;
+            _osmosis = new OsmosisRuntime(_db, Telemetry) { Flags = _flags };
+            _osmosis.Contact = src => _held != null && src == _held.Source;       // items grant only while held
+            Clock.Add(_osmosis);
+            _cooldowns = new CapabilityCooldowns(_osmosis);
+            _osmosis.AddSource("chair1", "environment.chair.basic", ChairX * Voxel.SIZE - 0.35f, (PlateauTop + 1) * Voxel.SIZE, ChairZ * Voxel.SIZE);
+            int sh = _rig.IndexOf("shoulderR"); _spine = _rig.IndexOf("spine");
+            _shoulderRCells = _rig.Joints[sh].Offset / Voxel.SIZE;
+            _armCells = (Math.Abs(_rig.Joints[_rig.IndexOf("elbowR")].Offset.Y) + Math.Abs(_rig.Joints[_rig.IndexOf("handR")].Offset.Y)) / Voxel.SIZE;
             _legL = new TwoBoneIk(_rig, "hipL", "kneeL", "ankleL"); _legR = new TwoBoneIk(_rig, "hipR", "kneeR", "ankleR");
             _joints = new Matrix[_rig.JointCount]; _parts = new Matrix[_rig.Parts.Count]; _scratch = new Matrix[_rig.JointCount]; _pose = _rig.NewPose();
             _rig.EvaluateJoints(_rig.NewPose(), Matrix.Identity, _scratch);
@@ -80,10 +112,26 @@ namespace HeroWorldDemo
             World.AmbientColor = new Color(170, 170, 190); World.SunColor = new Color(220, 210, 185);
             BuildScene();
 
+            AddItem("pistol1", "weapon.pistol.basic", 11f, 18f, 0f, 5f, true, VoxelPart.Box("pistol", 1, 3, 5, new Color(70, 72, 80), new Vector3(0, 2, 0)),
+                ("grip_r", new Vector3(0, 0, 0)), ("support_l", new Vector3(0, -0.5f, 1.5f)));
+            AddItem("rifle1", "weapon.rifle.basic", 18f, 12f, 0f, 11f, true, VoxelPart.Box("rifle", 1, 2, 11, new Color(95, 78, 55), new Vector3(0, 1, 2)),
+                ("grip_r", new Vector3(0, 0, 0)), ("foregrip_l", new Vector3(0, 0.5f, 4f)));
+            // The stick lies flat and is held upright-ish: its far end (charred) is the end that will be lit in a later phase.
+            AddItem("stick1", "tool.torch.stick", 8f, 12.5f, -0.95f, 0f, false, VoxelPart.Box("stick", 1, 1, 10, new Color(120, 82, 48), new Vector3(0, 0, 2),
+                new[] { (0, 0, 9, new Color(45, 38, 34)), (0, 0, 8, new Color(70, 52, 38)) }),
+                ("grip_r", new Vector3(0, 0, 0)));
+            foreach (var d in _osmosis.Diagnostics) Telemetry.Event("error", d.ToString());
             _pos = new Vector3(9.5f, HeightAt(9.5f, 16f), 16f); _yaw = MathF.PI / 2; _lastGround = _pos.Y;
+            if (_startHold != null) { var it = _items.FirstOrDefault(i => i.Id == _startHold); if (it != null) Take(it); }
             if (_startSeated) Sit();
             Camera.ZoomInKey = Keys.Z; Camera.ZoomOutKey = Keys.X;       // W and S walk here
             Camera.Target = _pos + new Vector3(0, 1.2f, 0); Camera.Distance = 15f; Camera.Yaw = -2.2f; Camera.Pitch = 0.6f;
+        }
+
+        void AddItem(string id, string package, float x, float z, float pitch, float muzzle, bool gun, VoxelPart part, params (string, Vector3)[] sockets)
+        {
+            var src = _osmosis.AddSource(id, package, x, HeightAt(x, z) + 0.1f, z);
+            _items.Add(new Item { Id = id, Part = part, Source = src, Pitch = pitch, Muzzle = muzzle, Gun = gun, Sockets = sockets.ToDictionary(t => t.Item1, t => t.Item2) });
         }
 
         void Put(int x, int y, int z, Color top, Color? side = null) =>
@@ -143,12 +191,12 @@ namespace HeroWorldDemo
         // ---------------------------------------------------------------- hero
 
         Vector3 SeatPos => new Vector3((ChairX + 0.5f) * Voxel.SIZE, (PlateauTop + 1) * Voxel.SIZE + Voxel.HALF_SIZE, ChairZ * Voxel.SIZE);
-        bool NearChair => !_sitting && Vector3.Distance(new Vector3(_pos.X, 0, _pos.Z), new Vector3(SeatPos.X - 0.85f, 0, SeatPos.Z)) < 0.75f;
+        bool Granted(string capability) { foreach (var g in _osmosis.Resolved.Grants) if (g.CapabilityId == capability) return true; return false; }
 
-        void Sit() { _sitting = true; _pos = SeatPos; _yaw = -MathF.PI / 2; _lastGround = _pos.Y; }
+        void Sit() { _sitting = true; _flags.Remove("standing"); _flags.Add("seated"); _pos = SeatPos; _yaw = -MathF.PI / 2; _lastGround = _pos.Y; }
         void Stand()
         {
-            _sitting = false; _pos = new Vector3(SeatPos.X - 0.9f, 0, SeatPos.Z); _pos.Y = HeightAt(_pos.X, _pos.Z); _lastGround = _pos.Y;
+            _sitting = false; _flags.Remove("seated"); _flags.Add("standing"); _pos = new Vector3(SeatPos.X - 0.9f, 0, SeatPos.Z); _pos.Y = HeightAt(_pos.X, _pos.Z); _lastGround = _pos.Y;
         }
 
         protected override void UpdateDemo(GameTime gameTime)
@@ -167,11 +215,18 @@ namespace HeroWorldDemo
             if (_auto) move = new Vector2(1f, 0f);
             if (Pressed(Keys.F))
             {
-                if (_sitting) { Stand(); _message = "stood up"; _messageTicks = 90; }
-                else if (NearChair) { Sit(); _message = "sat down"; _messageTicks = 90; }
-                else { _message = "nothing to use here"; _messageTicks = 90; }
+                var near = _items.OrderBy(Dist).First();
+                if (!_sitting && Dist(near) <= PickupReach && near != _held)
+                {
+                    if (_held != null) Drop();                                     // swapping: the held item goes down first
+                    Take(near); Say($"picked up {near.Id}");
+                }
+                else if (_sitting) { Stand(); Say("stood up"); }
+                else if (Granted("interact.sit")) { Sit(); Say("sat down"); }
+                else Say("nothing to use here");
             }
             else if (_sitting && move != Vector2.Zero) { Stand(); }
+            if (Pressed(Keys.G) && _held != null) { Say($"dropped {_held.Id}"); Drop(); }
 
             _moving = false;
             if (!_sitting && move != Vector2.Zero)
@@ -197,12 +252,51 @@ namespace HeroWorldDemo
                 _lastGround = ground;
                 _pos.Y += (ground - _pos.Y) * Math.Min(1f, 14f * dt);       // the body eases up or down steps
             }
+            _time += dt;
+            if ((k.IsKeyDown(Keys.Space) || _autoFire) && _held != null && _held.Gun && _cooldowns.TryUse("weapon.fire", _time)) Fire();
             _prev = k;
             if (_messageTicks > 0) _messageTicks--;
+            _osmosis.CharacterPosition = _pos;
+            if (_held != null) { _held.Source.X = _pos.X; _held.Source.Y = _pos.Y; _held.Source.Z = _pos.Z; }
+            _bridge.Update(_osmosis.Resolved, dt);
 
             _idle.Enabled = !_moving && !_sitting; _walk.Enabled = _moving && !_sitting; _sit.Enabled = _sitting;
             _anim.Update(dt);
             Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
+        }
+
+        void Say(string text) { _message = text; _messageTicks = 90; }
+        float Dist(Item i) => MathF.Sqrt((i.Source.X - _pos.X) * (i.Source.X - _pos.X) + (i.Source.Z - _pos.Z) * (i.Source.Z - _pos.Z));
+
+        void Take(Item it)
+        {
+            _held = it; it.Source.X = _pos.X; it.Source.Y = _pos.Y; it.Source.Z = _pos.Z; _flags.Remove("handsFree");
+        }
+
+        void Drop()
+        {
+            var it = _held; _held = null;
+            float x = _pos.X + MathF.Sin(_yaw) * 0.8f, z = _pos.Z + MathF.Cos(_yaw) * 0.8f;
+            if (!Walkable(x, z, _lastGround)) { x = _pos.X; z = _pos.Z; }
+            it.Source.X = x; it.Source.Z = z; it.Source.Y = HeightAt(x, z) + 0.1f; _flags.Add("handsFree");
+        }
+
+        // A shot: a muzzle flash and a fast tracer along the barrel. The rate comes from the package's cooldown, not from this code.
+        void Fire()
+        {
+            var muzzle = Vector3.Transform(new Vector3(0, 0.5f, _held.Muzzle) * Voxel.SIZE, _heldWorld);
+            var dir = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, _heldWorld));
+            Particles.Spawn(muzzle, Vector3.Zero, 0.35f, new Color(255, 220, 120), 70, false);
+            Particles.Spawn(muzzle, dir * 28f, 0.14f, new Color(255, 245, 190), 450, false);
+        }
+
+        // The item's frame while held: a ready position in front of the chest, riding on the spine joint.
+        Matrix HeldFrame(Item it, Matrix root)
+        {
+            _rig.EvaluateJoints(_pose, root, _scratch);
+            float f = _armCells / 10f;
+            var origin = new Vector3(_shoulderRCells.X * 0.35f, _shoulderRCells.Y - 2f * f, 5f * f) * Voxel.SIZE;
+            return Matrix.CreateRotationX(it.Pitch) * Matrix.CreateScale(f) * Matrix.CreateTranslation(origin) * _scratch[_spine];
         }
 
         Matrix Root => Matrix.CreateScale(Scale) * Matrix.CreateRotationY(_yaw) * Matrix.CreateTranslation(_pos);
@@ -248,6 +342,12 @@ namespace HeroWorldDemo
                 // The feet rest on the floor below the seat, not on the seat itself: plant against the floor of the plateau.
             }
             PlantFeet(root);
+            if (_held != null) _heldWorld = HeldFrame(_held, root);
+            _bridge.SolveIk(_pose, root, name =>
+            {
+                if (_held == null || !_held.Sockets.TryGetValue(name, out var cells)) return null;
+                return Vector3.Transform(cells * Voxel.SIZE, _heldWorld);
+            }, _scratch);
             _rig.Evaluate(_pose, root, _joints, _parts);
             _batcher.Begin(); _batcher.Add(_rig, _parts);
             VoxelFx.SetTint(Vector3.One);
@@ -258,20 +358,41 @@ namespace HeroWorldDemo
                 if (batch.VertexCount == 0) continue;
                 GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, batch.Vertices, 0, batch.VertexCount, batch.Indices, 0, batch.QuadCount * 2);
             }
+            foreach (var it in _items)
+            {
+                Matrix world = it == _held ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * _heldWorld
+                    : Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationY(0.6f) * Matrix.CreateTranslation(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + 0.07f, it.Source.Z);
+                VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, it.Part.Vertices, 0, it.Part.VertexCount, it.Part.Indices, 0, it.Part.Indices.Length / 3);
+            }
         }
 
         protected override IEnumerable<string> ControlLines()
         {
             yield return "W A S D = Move";
-            yield return "F = Sit / stand";
+            yield return "F = Pick up / swap / sit";
+            yield return "G = Drop";
+            yield return "SPACE = Fire";
         }
 
         protected override IEnumerable<string> OverlayLines()
         {
-            yield return "HERO WORLD (phase 1: stairs and a chair)";
-            yield return _sitting ? "sitting (F or move to stand)" : NearChair ? "chair in reach: F to sit" : _moving ? "walking" : "standing";
-            yield return $"ground height {_lastGround:0.00}";
+            yield return "HERO WORLD (phase 2: items and Osmosis)";
+            yield return _sitting ? "sitting (F or move to stand)" : Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? "walking" : "standing";
+            yield return _held != null ? $"holding {_held.Id}" : "hands free";
             if (_messageTicks > 0) yield return _message;
+            yield return "granted:";
+            var res = _osmosis.Resolved.Grants;
+            if (res.Count == 0) yield return "  nothing";
+            foreach (var g in res) yield return $"  {g.CapabilityId}{(g.Lingering ? " (lingering)" : "")}";
+            if (_held != null && _held.Gun)
+            {
+                float r = _cooldowns.Remaining("weapon.fire", _time);
+                yield return r < 0 ? "fire: not granted" : r > 0 ? $"fire: ready in {r:0.00} s" : "fire: ready";
+            }
+            var tags = _bridge.ActiveTags.ToList();
+            if (tags.Count > 0) yield return "animation tags: " + string.Join(", ", tags);
+            if (_bridge.UnboundTags.Count > 0) yield return "no art for: " + string.Join(", ", _bridge.UnboundTags);
         }
     }
 }

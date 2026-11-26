@@ -1507,6 +1507,16 @@
     "elbowR": [ { "t": 0, "euler": [-65, 0, 0] }, { "t": 1.0, "euler": [-65, 0, 0] } ],
     "spine": [ { "t": 0, "euler": [0, 0, 0] }, { "t": 1.0, "euler": [0, 0, 0] } ]
    }
+  },
+  {
+   "id": "carry_torch",
+   "duration": 1.0,
+   "loop": false,
+   "additive": false,
+   "tracks": {
+    "shoulderR": [ { "t": 0, "euler": [-55, 0, 12] }, { "t": 1.0, "euler": [-55, 0, 12] } ],
+    "elbowR": [ { "t": 0, "euler": [-80, 0, 0] }, { "t": 1.0, "euler": [-80, 0, 0] } ]
+   }
   }
  ]
 }
