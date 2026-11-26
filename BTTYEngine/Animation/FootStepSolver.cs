@@ -268,10 +268,11 @@ namespace BTTYEngine.Animation
                 if (!st.HasLanding) st.Beta = 0f;
             }
             UpdateApproach(frame, ground, fwd, vel);
+            bool walking = frame.Contacts.CycleSeconds > 0.1f;
             for (int f = 0; f < 2; f++)
             {
                 var st = _foot[f]; var other = _foot[1 - f];
-                float k = st.Planted && st.HasLock && !other.Planted && !float.IsInfinity(other.Until) ? Smooth(1f - other.Until / HeelOffSeconds) : 0f;       // the heel comes off only when the other foot is about to land (both planted is standing)
+                float k = st.Planted && st.HasLock && walking && !float.IsInfinity(other.Until) ? Smooth(1f - other.Until / HeelOffSeconds) : 0f;       // the heel comes off only in a walk (a source with a cycle); standing, with both feet planted, is not a stance ending
                 bool simple = other.TooBig || st.TooBig;
                 st.Raise = simple ? 0f : HeelOffRise * k; st.HeelPitch = simple ? 0f : HeelOffPitch * k;
                 if (st.Planted && st.LandPitch > 3f && !simple)
