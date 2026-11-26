@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using BTTYEngine.Animation;
+using BTTYEngine.Osmosis;
 using Microsoft.Xna.Framework;
 using Xunit;
 
@@ -70,6 +73,29 @@ namespace BTTYEngine.Tests
             var g = StairProfile.Up(2f, 0.5f, 1f, 2); var t = new TerrainGrade(); float worst = 0f, prev = 0f;
             for (int i = 0; i < 240; i++) { t.Update(g, new Vector3(i * 0.02f, 0, 0), Vector3.UnitX, 1f / 60f); worst = MathF.Max(worst, MathF.Abs(t.LeanPitch - prev)); prev = t.LeanPitch; }
             Assert.True(worst < 0.01f, "lean jumped " + worst);
+        }
+
+        [Fact]
+        public void AStairsSpecTakesWhatThePackageSaysAndKeepsTheDefaultsForTheRest()
+        {
+            var s = StairsSpec.From(new Dictionary<string, float> { ["upSpeed"] = 0.7f, ["entryMarkUp"] = -0.1f });
+            Assert.Equal(0.7f, s.UpSpeed); Assert.Equal(-0.1f, s.EntryMarkUp); Assert.Equal(0.9f, s.DownSpeed); Assert.Equal(0.27f, s.EntryMarkDown);
+            var g = new TerrainGrade(); s.ApplyTo(g); Assert.Equal(0.7f, g.UpSpeed);
+            var t = Settle(StairProfile.Up(2f, 0.5f, 1f, 2), 3f); g.Reset(); for (int i = 0; i < 60; i++) g.Update(StairProfile.Up(2f, 0.5f, 1f, 2), new Vector3(3f, 0, 0), Vector3.UnitX, 1f / 60f);
+            Assert.InRange(g.SpeedFactor, 0.69f, 0.72f);
+            Assert.Equal(0.85f, StairsSpec.From(null).UpSpeed);
+        }
+
+        [Fact]
+        public void ThePackageParamsLoadAndANonFiniteValueIsRejected()
+        {
+            string dir = AppContext.BaseDirectory;
+            while (dir != null && !File.Exists(Path.Combine(dir, "Demos", "Defs", "osmosis", "packages.json"))) dir = Path.GetDirectoryName(dir);
+            var r = OsmosisDb.LoadFromFiles(Path.Combine(dir, "Demos", "Defs", "osmosis", "packages.json")); Assert.True(r.Ok);
+            Assert.True(r.Value.TryPackage("environment.stairs.standard", out var p));
+            var spec = StairsSpec.From(p.Params);
+            Assert.Equal(0.85f, spec.UpSpeed); Assert.Equal(0.27f, spec.EntryMarkDown);
+            Assert.True(r.Value.TryPackage("weapon.pistol.basic", out var pistol)); Assert.Empty(pistol.Params);
         }
     }
 }

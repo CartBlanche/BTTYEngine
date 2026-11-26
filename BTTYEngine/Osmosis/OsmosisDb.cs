@@ -171,6 +171,9 @@ namespace BTTYEngine.Osmosis
                     diags.Add(new Diagnostic(Severity.Warning, "OSM031", $"conflictGroup '{p.ConflictGroup}' is shared by several capabilities, and only one of them can win it. Give the others their own conflictGroup, or drop the package-level one.", where));
             }
 
+            foreach (var kv in p.Params ?? new Dictionary<string, float>())
+                if (float.IsNaN(kv.Value) || float.IsInfinity(kv.Value)) diags.Add(new Diagnostic(Severity.Error, "OSM040", $"params value '{kv.Key}' must be a finite number.", where));
+
             if (diags.Count(d => d.Severity == Severity.Error) > errorsBefore) return null;
 
             return new KnowledgePackage
@@ -181,6 +184,7 @@ namespace BTTYEngine.Osmosis
                 EnterRadius = act.EnterRadius, ExitRadius = act.ExitRadius,
                 RequiresLineOfSight = act.RequiresLineOfSight, RequiresContact = act.RequiresContact,
                 LingerSeconds = ev.LingerSeconds, HardEvictDistance = ev.HardEvictDistance,
+                Params = new Dictionary<string, float>(p.Params ?? new Dictionary<string, float>()),
                 Capabilities = caps.OrderBy(c => c.CapabilityId, StringComparer.Ordinal).ToArray(),
             };
         }

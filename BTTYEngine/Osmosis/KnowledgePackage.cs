@@ -40,6 +40,8 @@ namespace BTTYEngine.Osmosis
         public float LingerSeconds { get; init; }
         /// <summary>0 = none.</summary>
         public float HardEvictDistance { get; init; }
+        /// <summary>Numeric tuning data from the package ("params" in the JSON); empty when none.</summary>
+        public IReadOnlyDictionary<string, float> Params { get; init; } = new Dictionary<string, float>();
         public IReadOnlyList<PackageCapability> Capabilities { get; init; } = Array.Empty<PackageCapability>();
     }
 

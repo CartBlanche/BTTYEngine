@@ -1,0 +1,46 @@
+using System.Collections.Generic;
+
+namespace BTTYEngine.Animation
+{
+    /// <summary>
+    /// The tuning a staircase carries about itself, read from its package's numeric data ("params"): where the first step should land, how much the walk may be sped up or slowed
+    /// to get there, and the speed and lean the stairs ask for. A key that is missing keeps the engine default, so a package only lists what it changes. The stairs, not the hero,
+    /// know how they want to be approached: a tall step wants a different mark from a shallow one.
+    /// </summary>
+    public sealed class StairsSpec
+    {
+        /// <summary>Where the foot that meets the first riser should land, along the way, from the riser's edge (negative: short of it). Going up and going down.</summary>
+        public float EntryMarkUp { get; set; } = -0.03f;
+        public float EntryMarkDown { get; set; } = 0.27f;
+        /// <summary>The most the walk rate may be nudged before the stairs (0.25 is 25 percent).</summary>
+        public float ApproachMaxScale { get; set; } = 0.25f;
+        public float UpSpeed { get; set; } = 0.85f;
+        public float DownSpeed { get; set; } = 0.9f;
+        public float LeanUp { get; set; } = 0.25f;
+        public float LeanDown { get; set; } = 0.12f;
+        public float MaxLeanUp { get; set; } = 0.15f;
+        public float MaxLeanDown { get; set; } = 0.08f;
+        /// <summary>A jump in height at least this big is a riser (world units).</summary>
+        public float RiserHeight { get; set; } = 0.15f;
+
+        /// <summary>The spec for a package's params: defaults, with each present key (named as the property, first letter lower case) applied.</summary>
+        public static StairsSpec From(IReadOnlyDictionary<string, float> p)
+        {
+            var s = new StairsSpec();
+            if (p == null) return s;
+            void Get(string k, ref float v) { if (p.TryGetValue(k, out var x)) v = x; }
+            float a = s.EntryMarkUp, b = s.EntryMarkDown, c = s.ApproachMaxScale, d = s.UpSpeed, e = s.DownSpeed, f = s.LeanUp, g = s.LeanDown, h = s.MaxLeanUp, i = s.MaxLeanDown, j = s.RiserHeight;
+            Get("entryMarkUp", ref a); Get("entryMarkDown", ref b); Get("approachMaxScale", ref c); Get("upSpeed", ref d); Get("downSpeed", ref e);
+            Get("leanUp", ref f); Get("leanDown", ref g); Get("maxLeanUp", ref h); Get("maxLeanDown", ref i); Get("riserHeight", ref j);
+            s.EntryMarkUp = a; s.EntryMarkDown = b; s.ApproachMaxScale = c; s.UpSpeed = d; s.DownSpeed = e; s.LeanUp = f; s.LeanDown = g; s.MaxLeanUp = h; s.MaxLeanDown = i; s.RiserHeight = j;
+            return s;
+        }
+
+        public void ApplyTo(FootStepSolver solver) { solver.ApproachMarkUp = EntryMarkUp; solver.ApproachMarkDown = EntryMarkDown; solver.ApproachMaxScale = ApproachMaxScale; }
+        public void ApplyTo(TerrainGrade grade)
+        {
+            grade.UpSpeed = UpSpeed; grade.DownSpeed = DownSpeed; grade.LeanUp = LeanUp; grade.LeanDown = LeanDown;
+            grade.MaxLeanUp = MaxLeanUp; grade.MaxLeanDown = MaxLeanDown; grade.RiserHeight = RiserHeight;
+        }
+    }
+}

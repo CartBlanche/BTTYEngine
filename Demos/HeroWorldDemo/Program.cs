@@ -309,6 +309,9 @@ namespace HeroWorldDemo
             var packs = OsmosisDb.LoadFromFiles(Path.Combine(defs, "osmosis", "packages.json"));
             if (!packs.Ok) throw new InvalidDataException("Osmosis packages are invalid:\n" + string.Join("\n", packs.Diagnostics));
             _db = packs.Value;
+            // The stairs say how they want to be approached (entry marks, speed and lean): read from their package, applied to every body's solver and to the gradient sensor.
+            var stairs = _db.TryPackage("environment.stairs.standard", out var stairsPkg) ? StairsSpec.From(stairsPkg.Params) : new StairsSpec();
+            stairs.ApplyTo(_grade); foreach (var a in _actors) stairs.ApplyTo((FootStepSolver)a.FootSolver);
             _osmosis = new OsmosisRuntime(_db, Telemetry) { Flags = _flags };
             _osmosis.Contact = src => _held != null && src == _held.Source;       // items grant only while held
             Clock.Add(_osmosis);

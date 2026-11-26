@@ -27,6 +27,8 @@ namespace BTTYEngine.Osmosis
         [JsonPropertyName("activationRules")] public ActivationRulesEntry ActivationRules { get; set; }
         [JsonPropertyName("evictionRules")] public EvictionRulesEntry EvictionRules { get; set; }
         [JsonPropertyName("capabilities")] public List<CapabilityEntry> Capabilities { get; set; }
+        /// <summary>Free numeric tuning data the game or an engine system reads from the package (for example the entry mark of a staircase). Values must be finite.</summary>
+        [JsonPropertyName("params")] public Dictionary<string, float> Params { get; set; }
     }
 
     public sealed class ActivationRulesEntry
