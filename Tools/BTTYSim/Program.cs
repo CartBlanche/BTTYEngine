@@ -207,12 +207,13 @@ namespace BTTYSim
 
         static int FeetCommand(string[] a)
         {
-            string defs = null, which = "all", clipsFile = null;
+            string defs = null, which = "all", clipsFile = null; bool sweep = false;
             for (int i = 0; i < a.Length; i++)
             {
                 if (a[i] == "--defs" && i + 1 < a.Length) defs = a[++i];
                 else if (a[i] == "--clips" && i + 1 < a.Length) clipsFile = a[++i];
                 else if (a[i] == "--rig" && i + 1 < a.Length) which = a[++i];
+                else if (a[i] == "--sweep") sweep = true;
                 else throw new ArgumentException("unknown argument " + a[i]);
             }
             if (defs == null)
@@ -238,6 +239,19 @@ namespace BTTYSim
                 var derived = ClipContacts.Analyse(rig, walk, harness.Scale, preferAuthored: false);
                 Console.WriteLine($"   contacts {(harness.Contacts.Authored ? "authored in the clip file" : "derived from foot motion (none authored)")}; left {harness.Contacts.Describe(true)}, right {harness.Contacts.Describe(false)}" +
                                   (harness.Contacts.Authored ? $"   (motion suggests left {derived.Describe(true)}, right {derived.Describe(false)})" : ""));
+                if (sweep)
+                {
+                    // How the stepping depends on where the stairs are in the clip's phase: the same walk towards stairs that start a little nearer or further away.
+                    Console.WriteLine("   offset of the first riser (units), foot step (S2):");
+                    Console.WriteLine($"   {"offset",6} {"up td",6} {"up float",8} {"up bob",7} {"up accel",8} | {"dn td",6} {"dn float",8} {"dn bob",7} {"dn accel",8}");
+                    for (float off = 0f; off <= 1.101f; off += 0.1f)
+                    {
+                        var up = harness.Run(new FootScenario { Name = "up", Ground = StairProfile.Up(3f + off, 0.5f, 1.0f, 6), StartX = 0f, Speed = 2.4f, Seconds = 12f / 2.4f }, new FootStepSolver(rig));
+                        var dn = harness.Run(new FootScenario { Name = "down", Ground = StairProfile.Down(3f + off, 0.5f, 1.0f, 6), StartX = 0f, Speed = 2.4f, Seconds = 12f / 2.4f }, new FootStepSolver(rig));
+                        Console.WriteLine($"   {off,6:0.0} {FootReport.Cm(up.TouchdownErrorMax),6:0.0} {FootReport.Cm(up.FloatPlantedMax),8:0.0} {FootReport.Cm(up.PelvisBob),7:0.0} {up.PelvisAccelMax,8:0} | {FootReport.Cm(dn.TouchdownErrorMax),6:0.0} {FootReport.Cm(dn.FloatPlantedMax),8:0.0} {FootReport.Cm(dn.PelvisBob),7:0.0} {dn.PelvisAccelMax,8:0}");
+                    }
+                    continue;
+                }
                 var all = new List<FootReport>();
                 all.AddRange(harness.RunAll(new SinkOnlyFootPlanter(rig)));
                 all.AddRange(harness.RunAll(new FootLockSolver(rig)));
