@@ -298,21 +298,24 @@ namespace BTTYEngine.Tests
         [Fact]
         public void StoppingOnStairsEndsOneFootPerStepGoingUpAndFeetTogetherGoingDown()
         {
-            var h = Harness("humanoid"); int up = 0, down = 0, total = 0, rough = 0, wrong = 0; string firstWrong = null;
+            var h = Harness("humanoid"); int up = 0, down = 0, total = 0, rough = 0, wrong = 0, leaning = 0; string firstWrong = null;
             foreach (bool dn in new[] { false, true })
                 foreach (float deg in new[] { 0f, 30f })
                     for (float stop = 2.0f; stop < 3.3f; stop += 0.1f)
                     {
-                        float a = deg * MathF.PI / 180f;
-                        var r = h.Run(new FootScenario { Name = "s", Ground = dn ? StairProfile.Down(3f, 0.5f, 1f, 6) : StairProfile.Up(3f, 0.5f, 1f, 6), StartX = 0f, Speed = 2.4f, Seconds = stop + 1.5f, StopAt = stop, Heading = a }, new FootStepSolver(h.Rig) { ApproachAdjust = true });
+                        float a = deg * MathF.PI / 180f; var solver = new FootStepSolver(h.Rig) { ApproachAdjust = true };
+                        var r = h.Run(new FootScenario { Name = "s", Ground = dn ? StairProfile.Down(3f, 0.5f, 1f, 6) : StairProfile.Up(3f, 0.5f, 1f, 6), StartX = 0f, Speed = 2.4f, Seconds = stop + 1.5f, StopAt = stop, Heading = a }, solver);
                         float diff = MathF.Abs(r.StopSurfaceLeft - r.StopSurfaceRight); total++;
                         if (FootReport.Cm(r.StopPenMax) >= 2f || FootReport.Cm(r.StopFloatMax) >= 4f) rough++;
+                        if (dn && diff < 0.05f && !solver.FeetOnOneStep) leaning++;
+                        if (!dn && diff > 0.4f) Assert.False(solver.FeetOnOneStep);
                         if (dn) { if (diff >= 0.05f) { wrong++; firstWrong ??= $"down, stopped at {stop:0.0} s, {deg} degrees: the feet are {diff:0.00} apart"; } down++; }
                         else if (deg == 0f) { if (MathF.Abs(diff - 0.5f) >= 0.05f) { wrong++; firstWrong ??= $"up, stopped at {stop:0.0} s: the feet are {diff:0.00} apart"; } up++; }
                     }
             _out.WriteLine($"stops: {up} up, {down} down, {rough} of {total} with a foot floating 4 cm or sunk 2 cm, {wrong} on the wrong steps");
-            Assert.True(wrong <= 1, $"{wrong} stops end on the wrong steps, the first: {firstWrong}");
-            Assert.True(rough <= 3, $"{rough} of {total} stops end with a foot floating or sunk");      // the extreme ones: a leg already straight with the hips over a foot a whole step higher
+            Assert.True(leaning <= 3, $"{leaning} of {down} stops end with feet together but the solver still reports a lean");
+            Assert.True(wrong == 0, $"{wrong} stops end on the wrong steps, the first: {firstWrong}");
+            Assert.True(rough <= 2, $"{rough} of {total} stops end with a foot floating or sunk");      // the extreme ones: a leg already straight with the hips over a foot a whole step higher
         }
 
         [Fact]
