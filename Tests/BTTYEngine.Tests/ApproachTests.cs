@@ -179,12 +179,40 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void TheFirstLandingStaysWhereItShouldGoUpToThirtyFiveDegreesOffSquare()
+        {
+            var rigs = RigDb.LoadFromFiles(Find("rigs/humanoid.json"), Find("rigs/child.json")); rigs.Value.TryRig("humanoid", out var rig);
+            var clips = ClipDb.LoadFromFiles(rig, Find("clips/humanoid.clips.json")); clips.Value.TryClip("walk", out var walk);
+            var harness = new LocomotionHarness(rig, walk); var contacts = ClipContacts.Analyse(rig, walk, 0.22f);
+            foreach (float deg in new[] { 0f, 20f, 35f, -35f })
+                foreach (bool down in new[] { true, false })
+                {
+                    float a = deg * MathF.PI / 180f; var without = new System.Collections.Generic.List<float>(); var with = new System.Collections.Generic.List<float>();
+                    for (float off = 0f; off <= 1.101f; off += 0.1f)
+                        for (int k = 0; k < 2; k++)
+                        {
+                            var solver = new PacedSinkOnly(rig, walk, contacts, k == 1, 3f + off, 4f + off, down, down ? 3f : 0f);
+                            harness.Run(new FootScenario { Name = "x", Ground = down ? StairProfile.Down(3f + off, 0.5f, 1f, 6) : StairProfile.Up(3f + off, 0.5f, 1f, 6), StartX = 0f, Speed = 2.4f, Seconds = 4.5f / MathF.Cos(a), Heading = a }, solver);
+                            (k == 1 ? with : without).Add(solver.FirstMargin * 60f);
+                        }
+                    string F(System.Collections.Generic.List<float> v) { v.Sort(); return $"{v[0],6:0.0} to {v[^1],6:0.0}"; }
+                    _out.WriteLine($"{deg,4:0} deg {(down ? "down" : "up  ")}: without {F(without)} cm, with {F(with)} cm");
+                    if (MathF.Abs(deg) <= 35f)
+                    {
+                        with.Sort();
+                        if (down) Assert.True(with[0] > -8f && with[^1] < 12f, $"{deg} degrees down: the toe tip lands {with[0]:0.0} to {with[^1]:0.0} cm from the far edge (aim 5)");
+                        else Assert.True(with[0] > 0f, $"{deg} degrees up: the foot is not wholly on the tread ({with[0]:0.0} cm)");
+                    }
+                }
+        }
+
+        [Fact]
         public void OffSquareThePacerFadesAndAtASteepAngleItDoesNothing()
         {
             var rigs = RigDb.LoadFromFiles(Find("rigs/humanoid.json"), Find("rigs/child.json")); rigs.Value.TryRig("humanoid", out var rig);
             var clips = ClipDb.LoadFromFiles(rig, Find("clips/humanoid.clips.json")); clips.Value.TryClip("walk", out var walk);
             var harness = new LocomotionHarness(rig, walk); var contacts = ClipContacts.Analyse(rig, walk, 0.22f);
-            foreach (float deg in new[] { 0f, 20f, 35f, 50f, 70f })
+            foreach (float deg in new[] { 0f, 20f, 35f, 50f, 70f, 85f })
             {
                 float worst = 0f; float a = deg * MathF.PI / 180f;
                 for (float off = 0f; off <= 1.101f; off += 0.275f)
@@ -195,7 +223,7 @@ namespace BTTYEngine.Tests
                         worst = Math.Max(worst, Math.Max(solver.MaxScaleSeen - 1f, 1f - solver.MinScaleSeen));
                     }
                 _out.WriteLine($"{deg,3:0} degrees off square: the largest rate change is {worst * 100f:0.0} percent");
-                if (deg >= 50f) Assert.True(worst < 0.001f, $"{deg} degrees: the pacer should be silent ({worst * 100f:0.0} percent)");
+                if (deg >= 70f) Assert.True(worst < 0.001f, $"{deg} degrees: the pacer should be silent ({worst * 100f:0.0} percent)");
             }
         }
 

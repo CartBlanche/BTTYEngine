@@ -198,3 +198,17 @@ old feet's, to the printed digit. 473 tests pass.
 
 Not yet seen: the owner's judgement by eye (step 3's decision point), and the demo trace of the first landing against the edge: the headless demo does not advance frames while the screen is locked
 (the sandbox run stalled after frame 0 with the pacer bypassed too), so that has to be done with the owner at the machine.
+
+## 11. Angles (owner idea, 2026-11-27: at an angle the distance is longer, so lengthen the step with the angle)
+
+The idea is right and is the geometry of the cadence lock (3.4): the depth of a step along the heading is the square depth over cos(angle), so the stride that puts one foot on each step is
+the natural stride over cos(angle). Two things in the first pacer did not follow it, and are fixed:
+
+1. The mark used the square depth; it now uses the depth along the heading (`TreadDepth / cos(angle)`).
+2. The edge distance was the body centre's; the edge is diagonal, so each foot is nearer or further by its sideways offset times tan(angle). Each landing now compares against the edge at its own
+   foot's side.
+
+With those, and the fade moved to 40 to 70 degrees (it was 20 to 50 and halved the correction at 35 degrees), the first landing at 0, 20, 35 and -35 degrees: down, the toe tip 1 to 7 cm short of
+the far edge (aim 5); up, wholly on the tread, at every start offset, within the 15 percent cap. At 45 degrees the cap is not enough for every offset (down still ranges from -11 to 34 cm; 25 percent
+fixes the up case and not the down): the stride it asks for is 32 percent longer than the clip makes, and a longer stride from a slower rate makes the old feet slide. So the practical limit of
+"lengthen the step" is about 35 to 40 degrees; beyond that the plan stays: let the old behaviour show, and decide by eye whether an oblique correction (moving a landing off a nosing) is wanted.

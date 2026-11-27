@@ -22,8 +22,8 @@ namespace BTTYEngine.Animation
         /// <summary>Going up: where in the free run of the first tread the foot should lie (0 as far back as it can, 1 as far forward, 0.5 centred).</summary>
         public float FootFraction { get; set; } = 0.5f;
         /// <summary>Degrees off square at which the nudge starts to weaken, and at which it is gone.</summary>
-        public float AngleFadeStart { get; set; } = 20f;
-        public float AngleFadeEnd { get; set; } = 50f;
+        public float AngleFadeStart { get; set; } = 40f;
+        public float AngleFadeEnd { get; set; } = 70f;
         /// <summary>Slower than this (units a second) the pacer does nothing.</summary>
         public float MinSpeed { get; set; } = 0.3f;
         /// <summary>The ground must be level this far behind the walker for the approach to count (so the stairs themselves, once on them, are not another approach).</summary>
@@ -63,12 +63,14 @@ namespace BTTYEngine.Animation
                     Weight = 1f - Smooth((deg - AngleFadeStart) / Math.Max(1f, AngleFadeEnd - AngleFadeStart));
                     float toe = FootPitch.ToeRig * bodyScale, heel = -FootPitch.HeelRig * bodyScale, margin = 0.03f;
                     // Where the first landing should lie, as the ankle's distance past the edge.
+                    // At an angle the foot lies along the heading, so what matters is the depth of the step along the heading, which is the square depth over cos(angle).
+                    float depth = edge.TreadDepth > 0f ? edge.TreadDepth / Math.Max(0.3f, MathF.Cos(edge.Angle)) : 0f, tanA = MathF.Tan(edge.Angle); var side = new Vector3(heading.Z, 0f, -heading.X);
                     float markRel;
-                    if (edge.Rise < 0f) markRel = edge.TreadDepth > toe + heel ? edge.TreadDepth - toe - EntryMargin : 0.27f;       // a drop: toe tip near the far edge (without a known depth, the old fixed mark)
+                    if (edge.Rise < 0f) markRel = depth > toe + heel ? depth - toe - EntryMargin : 0.27f;       // a drop: toe tip near the far edge (without a known depth, the old fixed mark)
                     else
                     {
-                        float lo = heel + margin, hi = edge.TreadDepth > 0f ? edge.TreadDepth - toe - margin : lo + 0.3f;
-                        markRel = hi >= lo ? lo + FootFraction * (hi - lo) : edge.TreadDepth * 0.5f;                                  // a tread too short for the foot: as central as it can be
+                        float lo = heel + margin, hi = depth > 0f ? depth - toe - margin : lo + 0.3f;
+                        markRel = hi >= lo ? lo + FootFraction * (hi - lo) : depth * 0.5f;                                  // a tread too short for the foot: as central as it can be
                     }
                     float cyc = contacts.CycleSeconds / rate, along = Vector3.Dot(velocity, heading), step = along * cyc * 0.5f;        // real seconds a cycle takes; the distance of one step
                     float bestTime = float.MaxValue, bestErr = 0f;
@@ -77,11 +79,12 @@ namespace BTTYEngine.Animation
                         var p = predictor.Predict(f == 0, root, clipTime, rate, velocity);
                         if (!p.Valid) continue;
                         float s0 = Vector3.Dot(p.Ankle - from, heading);
+                        float edgeHere = edge.Distance + Vector3.Dot(p.Ankle - from, side) * tanA;      // the edge is diagonal: nearer or further for this foot's side of the body
                         for (int j = 0; j < 4; j++)
                         {
                             float t = p.Seconds + j * cyc, s = s0 + j * along * cyc;
-                            if (s - edge.Distance < markRel - step * 0.5f) continue;                                               // short of the stairs: not the landing that meets them
-                            if (t < bestTime) { bestTime = t; bestErr = s - edge.Distance - markRel; }
+                            if (s - edgeHere < markRel - step * 0.5f) continue;                                               // short of the stairs: not the landing that meets them
+                            if (t < bestTime) { bestTime = t; bestErr = s - edgeHere - markRel; }
                             break;
                         }
                     }

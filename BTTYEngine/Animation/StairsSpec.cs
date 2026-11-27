@@ -30,8 +30,8 @@ namespace BTTYEngine.Animation
         public float PacerMaxScale { get; set; } = 0.15f;
         public float EntryMargin { get; set; } = 0.08f;
         public float EntryFootFraction { get; set; } = 0.5f;
-        public float AngleFadeStart { get; set; } = 20f;
-        public float AngleFadeEnd { get; set; } = 50f;
+        public float AngleFadeStart { get; set; } = 40f;
+        public float AngleFadeEnd { get; set; } = 70f;
         public float ApproachRange { get; set; } = 4f;
 
         /// <summary>The spec for a package's params: defaults, with each present key (named as the property, first letter lower case) applied.</summary>
