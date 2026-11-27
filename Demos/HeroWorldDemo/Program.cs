@@ -68,7 +68,7 @@ namespace HeroWorldDemo
         PickPhase _pickPhase; Item _pickItem; float _pickT, _pickTimer, _reachW, _reachLean, _reachCrouch;
         bool _picking => _pickPhase >= PickPhase.Reach;
         float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
-        bool _footLock = true; float _curSpeed; Vector3 _rootVel; readonly TerrainGrade _grade = new TerrainGrade(); float _leanW = 1f;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
+        bool _footLock; float _curSpeed; Vector3 _rootVel; readonly TerrainGrade _grade = new TerrainGrade(); float _leanW = 1f;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
         IGroundProbe _probe; readonly IContactSource _standing = new BothFeetPlanted();
         float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
         Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
@@ -175,8 +175,8 @@ namespace HeroWorldDemo
             if (arg == "--ammo") { _startAmmo = int.Parse(next()); return true; }      // rounds in the magazine at the start (for screenshots)
             if (arg == "--reload-at") { _reloadAt = int.Parse(next()); return true; }   // press reload at this frame (for screenshots)
             if (arg == "--press-f-at") { _pressFAt = Array.ConvertAll(next().Split(','), int.Parse); return true; }   // press F at these frames, e.g. 20,200 (for screenshots)
-            if (arg == "--foot-lock") { _footLock = true; return true; }           // foot placement (the stairs work) is the default; kept so old command lines work
-            if (arg == "--no-foot-lock") { _footLock = false; return true; }       // start with the old sink-only feet; L toggles
+            if (arg == "--foot-lock") { _footLock = true; return true; }           // start with the experimental stepping foot placement (the stairs work); L toggles it
+            if (arg == "--no-foot-lock") { _footLock = false; return true; }       // the default: the old sink-only feet
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
             if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z[,y]
             if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
@@ -621,7 +621,7 @@ namespace HeroWorldDemo
             if (_walkDir != Vector2.Zero) move = _walkDir;
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
-            if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot placement on (stepping)" : "old foot placement (sink only)"); }
+            if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot placement: stepping (experimental)" : "foot placement: standard"); }
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitPhase == SitPhase.Seated) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.Back) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
             if (_held != null && _held.Gun && (Pressed(Keys.R) || (_reloadAt >= 0 && _frame == _reloadAt)))
@@ -1391,6 +1391,42 @@ namespace HeroWorldDemo
 
         // Plants each foot on the voxel surface beneath it. A foot that would sink is lifted onto the surface with IK; the body drops first
         // if the leg cannot reach.
+        // Stepping down, the foot about to land on a lower step points its toes at it and lands on them, the heel rolling down after: the pitch follows the drop to the step
+        // below (38 degrees for a half unit), builds over the last quarter second before the clip puts the foot down and rolls off over a tenth after it.
+        readonly float[] _toesPitch = new float[2];
+        void ToesFirstLanding(Matrix root)
+        {
+            var c = Me.WalkContacts; if (c == null || c.CycleSeconds < 0.1f) return;
+            float rate = Math.Max(0.1f, _walk.TimeScale); var inv = Matrix.Invert(root);
+            _rig.EvaluateJoints(_pose, root, _scratch);
+            var anklePos = new[] { _scratch[_rig.IndexOf("ankleL")].Translation, _scratch[_rig.IndexOf("ankleR")].Translation };
+            var pitches = _toesPitch;
+            for (int f = 0; f < 2; f++)
+            {
+                pitches[f] = 0f; bool left = f == 0; float to = c.SecondsToPlanted(left, _walk.Time) / rate;
+                if (float.IsInfinity(to) || to <= 0f) to = c.Planted(left, _walk.Time) ? -c.SecondsSincePlanted(left, _walk.Time) / rate : to;
+                if (float.IsInfinity(to)) continue;
+                var a = anklePos[f]; var o = anklePos[1 - f];
+                float mine = HeightAt(a.X + _rootVel.X * Math.Max(0f, to), a.Z + _rootVel.Z * Math.Max(0f, to)), other = HeightAt(o.X, o.Z);       // the step this foot will land on, and the step the other foot stands on
+                pitches[f] = FootPitch.DescentDegrees(other - mine, to);
+            }
+            for (int f = 0; f < 2; f++)
+            {
+                if (pitches[f] < 0.5f) continue;
+                int ankle = _rig.IndexOf(f == 0 ? "ankleL" : "ankleR"), knee = _rig.IndexOf(f == 0 ? "kneeL" : "kneeR");
+                // Never so far that the toe goes into the step: back off until it clears (the ankle is not moved).
+                float deg = pitches[f], ar = _ankleRest * Scale;
+                for (int tries = 0; tries < 8; tries++)
+                {
+                    FootPitch.Set(_rig, _pose, root, _scratch, knee, ankle, MathHelper.ToRadians(deg), 1f);
+                    _rig.EvaluateJoints(_pose, root, _scratch);
+                    var j = _scratch[ankle]; var toe = Vector3.Transform(new Vector3(0f, -_ankleRest, FootPitch.ToeRig), j); var heel = Vector3.Transform(new Vector3(0f, -_ankleRest, FootPitch.HeelRig), j);
+                    if (toe.Y >= HeightAt(toe.X, toe.Z) - 0.005f && heel.Y >= HeightAt(heel.X, heel.Z) - 0.005f) break;
+                    deg *= 0.7f;
+                }
+            }
+        }
+
         void PlantFeet(Matrix root)
         {
             var legs = new[] { (ik: _legL, ankle: _rig.IndexOf("ankleL"), hip: _rig.IndexOf("hipL")), (ik: _legR, ankle: _rig.IndexOf("ankleR"), hip: _rig.IndexOf("hipR")) };
@@ -1478,12 +1514,12 @@ namespace HeroWorldDemo
                 var contacts = _moving ? (IContactSource)Me.WalkContacts : _standing;
                 Me.FootSolver.Apply(_pose, new FootFrame(root, _probe, Scale, _dt, _walk.Time, _walk.TimeScale, contacts, Me.WalkClip, _rootVel), _scratch);
             }
-            else { if (_footLock) Me.FootSolver.Reset(); PlantFeet(root); }
+            else { if (_footLock) Me.FootSolver.Reset(); PlantFeet(root); if (_moving && !_sitting) ToesFirstLanding(root); }
             if (_trace && _frame % 30 == 0)
             {
                 _rig.EvaluateJoints(_pose, root, _scratch);
                 float Knee(string side) { var h = _scratch[_rig.IndexOf("hip" + side)].Translation; var k = _scratch[_rig.IndexOf("knee" + side)].Translation; var an = _scratch[_rig.IndexOf("ankle" + side)].Translation; return MathHelper.ToDegrees(MathF.Acos(Math.Clamp(Vector3.Dot(Vector3.Normalize(k - h), Vector3.Normalize(an - k)), -1f, 1f))); }
-                Console.WriteLine($"legs f{_frame} footPlacement {_footLock} kneeL {Knee("L"):0} kneeR {Knee("R"):0} hips above ground {_scratch[_rig.IndexOf("hips")].Translation.Y - _lastGround:0.000} ankleL above ground {_scratch[_rig.IndexOf("ankleL")].Translation.Y - _lastGround:0.000} fwd {Vector3.Dot(_scratch[_rig.IndexOf("ankleL")].Translation - _scratch[_rig.IndexOf("hipL")].Translation, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw))):0.00} hipJointAbove {_scratch[_rig.IndexOf("hipL")].Translation.Y - _lastGround:0.000} moving {_moving} burden {_burden:0.00} feet {((FootStepSolver)Me.FootSolver).Describe()} grade {_grade.Gradient:0.00} stairs {_grade.OnStairs} up {_grade.Ascending} down {_grade.Descending} speed {_grade.SpeedFactor:0.00} lean {_grade.LeanPitch:0.00}");
+                Console.WriteLine($"legs f{_frame} footPlacement {_footLock} kneeL {Knee("L"):0} kneeR {Knee("R"):0} hips above ground {_scratch[_rig.IndexOf("hips")].Translation.Y - _lastGround:0.000} ankleL above ground {_scratch[_rig.IndexOf("ankleL")].Translation.Y - _lastGround:0.000} fwd {Vector3.Dot(_scratch[_rig.IndexOf("ankleL")].Translation - _scratch[_rig.IndexOf("hipL")].Translation, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw))):0.00} hipJointAbove {_scratch[_rig.IndexOf("hipL")].Translation.Y - _lastGround:0.000} toesDeg {_toesPitch[0]:0}/{_toesPitch[1]:0} moving {_moving} burden {_burden:0.00} feet {((FootStepSolver)Me.FootSolver).Describe()} grade {_grade.Gradient:0.00} stairs {_grade.OnStairs} up {_grade.Ascending} down {_grade.Descending} speed {_grade.SpeedFactor:0.00} lean {_grade.LeanPitch:0.00}");
             }
             if (_picking && _pickItem != null && _reachW > 0.001f)
             {
