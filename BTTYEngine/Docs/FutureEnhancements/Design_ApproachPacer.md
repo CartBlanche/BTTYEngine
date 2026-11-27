@@ -58,8 +58,8 @@ Finds what is ahead on the flat: the first height change along the heading.
 * Output `EdgeInfo`: `Found`, `Distance` to the edge along the heading, `Rise` (signed: positive up, negative down), `TreadDepth` (the distance to the *next*
   height change, or unknown on a plateau), `Normal` (the horizontal direction the edge faces, found by probing sideways, so an angled edge is known) and
   `Angle` between the heading and the normal.
-* Rules: only reports an edge when the ground between the point and the edge is level (the flat before the stairs). On the stairs it reports nothing for
-  the approach (the pacer's cadence option, section 3.4, uses `TreadDepth` instead). It never mutates anything.
+* Rules: only reports an edge when the ground between the point and the edge is level (the flat before the stairs). Standing on a tread it reports the next riser (the ground
+  ahead is level up to it), so the pacer, not the finder, decides it is no longer approaching (state `Settling`, section 5); the cadence option (3.4) uses `TreadDepth`. It never mutates anything.
 * Overlap with `TerrainGrade` (which also looks ahead): they stay separate for now. `TerrainGrade` answers "what is the slope and am I on stairs" for
   speed and lean; `StairsAhead` answers "where exactly is the first edge". Both can share a scan helper later; merging them now would mean touching the
   solver-path code, which this design does not.
@@ -69,8 +69,8 @@ Finds what is ahead on the flat: the first height change along the heading.
 Answers "where will each foot next touch down, and when?" without a solver.
 
 * Input: rig, walk clip, `ClipContacts`, current clip time and rate, root matrix, ground velocity.
-* Method: the same as the solver uses today (sample the clip at the next touchdown, take the ankle relative to the hips, carry the body to that moment at
-  its velocity), moved into a pure class. Output per foot: seconds until touchdown, predicted ankle position (world xz), `Planted` now.
+* Method: sample the clip at the next touchdown, take the ankle where the clip puts it, and carry the body there at its ground velocity. (The solver
+  measured the ankle against the hips; that is only needed when something else moves the hips horizontally, which neither foot system does.) Output per foot: seconds until touchdown, predicted ankle position (world xz), `Planted` now.
 * Why a shared service: three consumers need it. The pacer (this design); `ToesFirstLanding` (which approximates a landing with `ankle + velocity * time`
   today, and would become more accurate); and the blended pick-up (where the hand and the feet both need "where will I be" answers). It is the piece that
   makes the next features not need another private copy.
@@ -168,3 +168,13 @@ States: `Off` (no stairs ahead), `Approaching` (edge ahead, nudging), `Settling`
 4. Only if wanted: cadence mode (3.4); an oblique correction; converting the solver to use the pacer and the predictor.
 
 Each step ends in a state where the project builds, tests pass and the old behaviour is unchanged unless a step says otherwise.
+
+## 9. Step 1 built (2026-11-27)
+
+`StairsAhead` and `LandingPredictor` are in `BTTYEngine/Animation` with tests in `ApproachTests.cs`; nothing in the game uses them yet, so no behaviour changed.
+
+* `StairsAhead.Find(probe, from, heading, range = 4)`: edge distance, rise, tread depth (square to the edge), and the angle off square. Tested on level ground, ramps (no edge),
+  beyond the range, walking away, up and down square on, and at 20, 45, 60 and -30 degrees (distance within 6 cm of 3 / cos(angle), angle within 0.05 radians, tread depth
+  within 0.1 of the true 1.0). The range is along the heading, so an angled approach needs a longer range (45 degrees puts a 3 unit edge at 4.2).
+* `LandingPredictor.Predict(left, root, clipTime, rate, velocity)`: over 32 predictions (both feet, all phases of the cycle) the worst position error is 0.2 cm and the worst
+  time error 3 ms.
