@@ -26,6 +26,13 @@ namespace BTTYEngine.Animation
         public float StopUp { get; set; } = 0f;
         public float StopDown { get; set; } = 1f;
         public float SettleSeconds { get; set; } = 0.4f;
+        /// <summary>The approach pacer (see Design_ApproachPacer.md): the most the walk rate may change on the approach, how far short of the far edge the toe lands going down, where on the first tread the foot lies going up (0 to 1), and the angles off square where the nudge fades.</summary>
+        public float PacerMaxScale { get; set; } = 0.15f;
+        public float EntryMargin { get; set; } = 0.08f;
+        public float EntryFootFraction { get; set; } = 0.5f;
+        public float AngleFadeStart { get; set; } = 20f;
+        public float AngleFadeEnd { get; set; } = 50f;
+        public float ApproachRange { get; set; } = 4f;
 
         /// <summary>The spec for a package's params: defaults, with each present key (named as the property, first letter lower case) applied.</summary>
         public static StairsSpec From(IReadOnlyDictionary<string, float> p)
@@ -33,6 +40,8 @@ namespace BTTYEngine.Animation
             var s = new StairsSpec();
             if (p == null) return s;
             void Get(string k, ref float v) { if (p.TryGetValue(k, out var x)) v = x; }
+            float pm = s.PacerMaxScale, em = s.EntryMargin, ef = s.EntryFootFraction, af = s.AngleFadeStart, ae = s.AngleFadeEnd, ar = s.ApproachRange; Get("pacerMaxScale", ref pm); Get("entryMargin", ref em); Get("entryFootFraction", ref ef); Get("angleFadeStart", ref af); Get("angleFadeEnd", ref ae); Get("approachRange", ref ar);
+            s.PacerMaxScale = pm; s.EntryMargin = em; s.EntryFootFraction = ef; s.AngleFadeStart = af; s.AngleFadeEnd = ae; s.ApproachRange = ar;
             float su = s.StopUp, sd = s.StopDown, ss = s.SettleSeconds; Get("stopUp", ref su); Get("stopDown", ref sd); Get("settleSeconds", ref ss); s.StopUp = su; s.StopDown = sd; s.SettleSeconds = ss;
             float a = s.EntryMarkUp, b = s.EntryMarkDown, c = s.ApproachMaxScale, d = s.UpSpeed, e = s.DownSpeed, f = s.LeanUp, g = s.LeanDown, h = s.MaxLeanUp, i = s.MaxLeanDown, j = s.RiserHeight;
             Get("entryMarkUp", ref a); Get("entryMarkDown", ref b); Get("approachMaxScale", ref c); Get("upSpeed", ref d); Get("downSpeed", ref e);
@@ -46,6 +55,7 @@ namespace BTTYEngine.Animation
             solver.ApproachMarkUp = EntryMarkUp; solver.ApproachMarkDown = EntryMarkDown; solver.ApproachMaxScale = ApproachMaxScale;
             solver.StopUp = StopUp >= 0.5f ? StopStyle.FeetTogether : StopStyle.OneFootPerStep; solver.StopDown = StopDown >= 0.5f ? StopStyle.FeetTogether : StopStyle.OneFootPerStep; solver.SettleSeconds = SettleSeconds;
         }
+        public void ApplyTo(ApproachPacer pacer) { pacer.MaxScale = PacerMaxScale; pacer.EntryMargin = EntryMargin; pacer.FootFraction = EntryFootFraction; pacer.AngleFadeStart = AngleFadeStart; pacer.AngleFadeEnd = AngleFadeEnd; pacer.Range = ApproachRange; }
         public void ApplyTo(TerrainGrade grade)
         {
             grade.UpSpeed = UpSpeed; grade.DownSpeed = DownSpeed; grade.LeanUp = LeanUp; grade.LeanDown = LeanDown;

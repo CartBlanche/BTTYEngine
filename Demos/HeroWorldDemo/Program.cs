@@ -108,7 +108,7 @@ namespace HeroWorldDemo
             public TwoBoneIk LegL, LegR; public Matrix[] Joints, Parts, Scratch; public Pose Pose; public float AnkleRest;   // ankle height above the sole, rig units
             public int Spine; public Vector3 ShoulderRCells; public float ArmCells; public float[] Wet;
             public TwoBoneIk ArmR, ArmL; public float ShoulderH, ArmLen;      // reach: the arms' IK chains, the shoulder's height above the root and an arm's length, in world units
-            public IFootSolver FootSolver; public ClipContacts WalkContacts; public AnimationClip WalkClip;      // the stairs foot placement (stepping, S2)
+            public IFootSolver FootSolver; public ClipContacts WalkContacts; public AnimationClip WalkClip; public ApproachPacer Pacer = new ApproachPacer(); public LandingPredictor Predictor;      // the stairs foot placement (stepping, S2)
             public AnimLayer Reload; public OneShotSource ReloadSource; public float ThighLen, PelvisDrop;      // thigh length, and how far the pelvis part's underside is below the hip joint, both in world units at the hero's scale
         }
         readonly RigBatcher _batcher = new RigBatcher();
@@ -208,7 +208,7 @@ namespace HeroWorldDemo
             a.ShoulderRCells = rig.Joints[sh].Offset / Voxel.SIZE;
             a.ArmCells = (Math.Abs(rig.Joints[rig.IndexOf("elbowR")].Offset.Y) + Math.Abs(rig.Joints[rig.IndexOf("handR")].Offset.Y)) / Voxel.SIZE;
             a.LegL = new TwoBoneIk(rig, "hipL", "kneeL", "ankleL"); a.LegR = new TwoBoneIk(rig, "hipR", "kneeR", "ankleR");
-            a.WalkContacts = ClipContacts.Analyse(rig, walk, Scale); a.WalkClip = walk; a.FootSolver = new FootStepSolver(rig) { ApproachAdjust = true };
+            a.WalkContacts = ClipContacts.Analyse(rig, walk, Scale); a.WalkClip = walk; a.Predictor = new LandingPredictor(rig, walk, a.WalkContacts); a.FootSolver = new FootStepSolver(rig) { ApproachAdjust = true };
             a.Wet = new float[rig.Parts.Count];
             a.ThighLen = Math.Abs(rig.Joints[rig.IndexOf("kneeL")].Offset.Y) * Scale;
             a.PelvisDrop = (rig.Parts[rig.Joints[rig.IndexOf("hips")].Part].Pivot.Y + 0.5f) * Voxel.SIZE * Scale;
@@ -305,7 +305,7 @@ namespace HeroWorldDemo
             _db = packs.Value;
             // The stairs say how they want to be approached (entry marks, speed and lean): read from their package, applied to every body's solver and to the gradient sensor.
             var stairs = _db.TryPackage("environment.stairs.standard", out var stairsPkg) ? StairsSpec.From(stairsPkg.Params) : new StairsSpec();
-            stairs.ApplyTo(_grade); foreach (var a in _actors) stairs.ApplyTo((FootStepSolver)a.FootSolver);
+            stairs.ApplyTo(_grade); foreach (var a in _actors) { stairs.ApplyTo((FootStepSolver)a.FootSolver); stairs.ApplyTo(a.Pacer); }
             _osmosis = new OsmosisRuntime(_db, Telemetry) { Flags = _flags };
             _osmosis.Contact = src => _held != null && src == _held.Source;       // items grant only while held
             Clock.Add(_osmosis);
@@ -823,7 +823,10 @@ namespace HeroWorldDemo
 
             _idle.Enabled = !_moving; _walk.Enabled = _moving && !_sitting;
             // With the foot lock the walk plays at the rate that stands the planted foot still at the speed the hero is going; without it, as before.
-            foreach (var actor in _actors) actor.Walk.TimeScale = _footLock && actor.WalkContacts.NaturalSpeed > 0.01f ? Math.Clamp(_curSpeed / actor.WalkContacts.NaturalSpeed, 0.35f, 2.2f) * (_moving ? actor.FootSolver.RateScale : 1f) : 1f;
+            // The approach pacer (standard feet only): the last step or two before stairs is a little longer or shorter so the first foot lands where it should. The stepping solver has its own.
+            if (!_footLock && _moving && !_sitting && !_picking && !_placing && Me.WalkContacts.NaturalSpeed > 0.01f) Me.Pacer.Update(_dt, _probe, Me.Predictor, Me.WalkContacts, Root, _walk.Time, Math.Max(0.1f, _walk.TimeScale), _rootVel, Scale, true);
+            else Me.Pacer.Reset();
+            foreach (var actor in _actors) actor.Walk.TimeScale = (actor == Me && !_footLock ? actor.Pacer.RateScale : 1f) * ( _footLock && actor.WalkContacts.NaturalSpeed > 0.01f ? Math.Clamp(_curSpeed / actor.WalkContacts.NaturalSpeed, 0.35f, 2.2f) * (_moving ? actor.FootSolver.RateScale : 1f) : 1f);
             // The sit layers follow the lowering (legs first, then the hands settle on the thighs) instead of easing in on their own clock.
             bool sitLayers = _sitPhase >= SitPhase.Lower; float es = Ease(_sitS), hands = Math.Clamp((es - 0.55f) / 0.45f, 0f, 1f); hands = hands * hands * (3f - 2f * hands);
             float sitBlend = _sitPhase == SitPhase.Seated ? 0.35f : 0.04f;
@@ -1519,7 +1522,7 @@ namespace HeroWorldDemo
             {
                 _rig.EvaluateJoints(_pose, root, _scratch);
                 float Knee(string side) { var h = _scratch[_rig.IndexOf("hip" + side)].Translation; var k = _scratch[_rig.IndexOf("knee" + side)].Translation; var an = _scratch[_rig.IndexOf("ankle" + side)].Translation; return MathHelper.ToDegrees(MathF.Acos(Math.Clamp(Vector3.Dot(Vector3.Normalize(k - h), Vector3.Normalize(an - k)), -1f, 1f))); }
-                Console.WriteLine($"legs f{_frame} footPlacement {_footLock} kneeL {Knee("L"):0} kneeR {Knee("R"):0} hips above ground {_scratch[_rig.IndexOf("hips")].Translation.Y - _lastGround:0.000} ankleL above ground {_scratch[_rig.IndexOf("ankleL")].Translation.Y - _lastGround:0.000} fwd {Vector3.Dot(_scratch[_rig.IndexOf("ankleL")].Translation - _scratch[_rig.IndexOf("hipL")].Translation, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw))):0.00} hipJointAbove {_scratch[_rig.IndexOf("hipL")].Translation.Y - _lastGround:0.000} toesDeg {_toesPitch[0]:0}/{_toesPitch[1]:0} moving {_moving} burden {_burden:0.00} feet {((FootStepSolver)Me.FootSolver).Describe()} grade {_grade.Gradient:0.00} stairs {_grade.OnStairs} up {_grade.Ascending} down {_grade.Descending} speed {_grade.SpeedFactor:0.00} lean {_grade.LeanPitch:0.00}");
+                Console.WriteLine($"legs f{_frame} footPlacement {_footLock} kneeL {Knee("L"):0} kneeR {Knee("R"):0} hips above ground {_scratch[_rig.IndexOf("hips")].Translation.Y - _lastGround:0.000} ankleL above ground {_scratch[_rig.IndexOf("ankleL")].Translation.Y - _lastGround:0.000} fwd {Vector3.Dot(_scratch[_rig.IndexOf("ankleL")].Translation - _scratch[_rig.IndexOf("hipL")].Translation, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw))):0.00} hipJointAbove {_scratch[_rig.IndexOf("hipL")].Translation.Y - _lastGround:0.000} toesDeg {_toesPitch[0]:0}/{_toesPitch[1]:0} pacer {Me.Pacer.RateScale:0.000} edge {(Me.Pacer.Edge.Found ? Me.Pacer.Edge.Distance.ToString("0.00") : "-")} err {Me.Pacer.Error:0.00} moving {_moving} burden {_burden:0.00} feet {((FootStepSolver)Me.FootSolver).Describe()} grade {_grade.Gradient:0.00} stairs {_grade.OnStairs} up {_grade.Ascending} down {_grade.Descending} speed {_grade.SpeedFactor:0.00} lean {_grade.LeanPitch:0.00}");
             }
             if (_picking && _pickItem != null && _reachW > 0.001f)
             {

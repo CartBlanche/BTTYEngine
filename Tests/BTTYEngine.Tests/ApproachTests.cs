@@ -109,5 +109,107 @@ namespace BTTYEngine.Tests
             var clips = ClipDb.LoadFromFiles(rig, Find("clips/humanoid.clips.json")); clips.Value.TryClip("walk", out var walk);
             Assert.False(new LandingPredictor(rig, walk, new BothFeetPlanted()).Predict(true, Matrix.Identity, 0f, 1f, Vector3.Zero).Valid);
         }
+
+        // --- the pacer against the old (sink-only) feet ----------------------------------------------------------------------------------------------
+
+        /// <summary>The old feet with the pacer in front of them, recording where the first foot that lands on the stairs lands.</summary>
+        sealed class PacedSinkOnly : IFootSolver
+        {
+            readonly SinkOnlyFootPlanter _inner; readonly ApproachPacer _pacer; readonly LandingPredictor _predictor; readonly Skeleton _rig; readonly float _edgeX, _farX; readonly bool _useIt; readonly bool[] _was = new bool[2];
+            public float FirstMargin = float.NaN;                        // down: how far short of the far edge the toe tip landed; up: the smaller of heel past the edge and toe short of the far edge
+            public float FirstError = float.NaN, MaxScaleSeen = 1f, MinScaleSeen = 1f; public int Landings;
+            readonly bool _down; readonly float _flat; bool _done;
+            public PacedSinkOnly(Skeleton rig, AnimationClip clip, ClipContacts contacts, bool usePacer, float edgeX, float farX, bool down, float flat, ApproachPacer pacer = null)
+            { _rig = rig; _inner = new SinkOnlyFootPlanter(rig); _pacer = pacer ?? new ApproachPacer(); _predictor = new LandingPredictor(rig, clip, contacts); _useIt = usePacer; _edgeX = edgeX; _farX = farX; _down = down; _flat = flat; }
+            public string Name => "sink-only + pacer"; public bool WantsSpeedMatch => false; public void Reset() { _pacer.Reset(); _done = false; FirstMargin = float.NaN; }
+            public float RootHeight(float current, float groundUnderRoot, float dt) => _inner.RootHeight(current, groundUnderRoot, dt);
+            public float RateScale => _useIt ? _pacer.RateScale : 1f;
+            public void Apply(Pose pose, in FootFrame frame, Matrix[] scratch)
+            {
+                if (_useIt) _pacer.Update(frame.Dt, frame.Ground, _predictor, frame.Contacts, frame.Root, frame.ClipTime, frame.TimeScale, frame.RootVelocity, frame.Scale, true);
+                MaxScaleSeen = Math.Max(MaxScaleSeen, RateScale); MinScaleSeen = Math.Min(MinScaleSeen, RateScale);
+                _inner.Apply(pose, frame, scratch);
+                _rig.EvaluateJoints(pose, frame.Root, scratch);
+                for (int f = 0; f < 2; f++)
+                {
+                    bool now = frame.Contacts.Planted(f == 0, frame.ClipTime);
+                    if (now && !_was[f] && !_done)
+                    {
+                        var j = scratch[_rig.IndexOf(f == 0 ? "ankleL" : "ankleR")]; float rest = 1f;
+                        var toe = Vector3.Transform(new Vector3(0f, -rest * 0f, FootPitch.ToeRig) + new Vector3(0f, 0f, 0f), j); var heel = Vector3.Transform(new Vector3(0f, 0f, FootPitch.HeelRig), j);
+                        float under = frame.Ground.TryGround(j.Translation.X, j.Translation.Z, 1e4f, -1e4f, out var h) ? h.Height : 0f;
+                        if (MathF.Abs(under - _flat) > 0.15f && (_down ? under < _flat : under > _flat))
+                        {
+                            _done = true; FirstError = _pacer.Error;
+                            FirstMargin = _down ? _farX - toe.X : Math.Min(heel.X - _edgeX, _farX - toe.X);
+                        }
+                    }
+                    _was[f] = now; if (_done) continue;
+                }
+                if (frame.Contacts.CycleSeconds > 0.1f) Landings++;
+            }
+        }
+
+        [Fact]
+        public void ThePacerPutsTheFirstLandingWhereItShouldGoSquareOnAtEveryStartingOffset()
+        {
+            var rigs = RigDb.LoadFromFiles(Find("rigs/humanoid.json"), Find("rigs/child.json")); rigs.Value.TryRig("humanoid", out var rig);
+            var clips = ClipDb.LoadFromFiles(rig, Find("clips/humanoid.clips.json")); clips.Value.TryClip("walk", out var walk);
+            var harness = new LocomotionHarness(rig, walk); var contacts = ClipContacts.Analyse(rig, walk, 0.22f);
+            foreach (bool down in new[] { true, false })
+            {
+                _out.WriteLine(down ? "DOWN: toe tip short of the far edge (cm, human scale); the aim is 5 cm" : "UP: smaller of heel past the edge and toe short of the far edge (cm); the aim is a foot wholly on the tread");
+                _out.WriteLine("  offset | without pacer | with pacer (max rate change)");
+                for (float off = 0f; off <= 1.101f; off += 0.1f)
+                {
+                    var g = down ? StairProfile.Down(3f + off, 0.5f, 1f, 6) : StairProfile.Up(3f + off, 0.5f, 1f, 6);
+                    var res = new float[2]; var scale = new float[2];
+                    for (int k = 0; k < 2; k++)
+                    {
+                        var solver = new PacedSinkOnly(rig, walk, contacts, k == 1, 3f + off, 4f + off, down, down ? 3f : 0f);
+                        harness.Run(new FootScenario { Name = "x", Ground = g, StartX = 0f, Speed = 2.4f, Seconds = 4.5f }, solver);
+                        res[k] = solver.FirstMargin * 60f; scale[k] = Math.Max(solver.MaxScaleSeen - 1f, 1f - solver.MinScaleSeen);
+                    }
+                    _out.WriteLine($"  {off,5:0.0}  | {res[0],8:0.0}      | {res[1],8:0.0}  ({scale[1] * 100f:0}%)");
+                    if (down) Assert.InRange(res[1], 0f, 10f);                       // the toe tip lands before the far edge, within 10 cm of it (the aim is 5)
+                    else Assert.True(res[1] > 8f, $"up, offset {off:0.0}: the foot is not wholly on the tread ({res[1]:0.0} cm)");
+                    Assert.True(scale[1] <= 0.1501f, $"the rate changed by {scale[1] * 100f:0.0} percent");
+                }
+            }
+        }
+
+        [Fact]
+        public void OffSquareThePacerFadesAndAtASteepAngleItDoesNothing()
+        {
+            var rigs = RigDb.LoadFromFiles(Find("rigs/humanoid.json"), Find("rigs/child.json")); rigs.Value.TryRig("humanoid", out var rig);
+            var clips = ClipDb.LoadFromFiles(rig, Find("clips/humanoid.clips.json")); clips.Value.TryClip("walk", out var walk);
+            var harness = new LocomotionHarness(rig, walk); var contacts = ClipContacts.Analyse(rig, walk, 0.22f);
+            foreach (float deg in new[] { 0f, 20f, 35f, 50f, 70f })
+            {
+                float worst = 0f; float a = deg * MathF.PI / 180f;
+                for (float off = 0f; off <= 1.101f; off += 0.275f)
+                    foreach (bool down in new[] { true, false })
+                    {
+                        var solver = new PacedSinkOnly(rig, walk, contacts, true, 3f + off, 4f + off, down, down ? 3f : 0f);
+                        harness.Run(new FootScenario { Name = "x", Ground = down ? StairProfile.Down(3f + off, 0.5f, 1f, 6) : StairProfile.Up(3f + off, 0.5f, 1f, 6), StartX = 0f, Speed = 2.4f, Seconds = 4.5f / MathF.Cos(a), Heading = a }, solver);
+                        worst = Math.Max(worst, Math.Max(solver.MaxScaleSeen - 1f, 1f - solver.MinScaleSeen));
+                    }
+                _out.WriteLine($"{deg,3:0} degrees off square: the largest rate change is {worst * 100f:0.0} percent");
+                if (deg >= 50f) Assert.True(worst < 0.001f, $"{deg} degrees: the pacer should be silent ({worst * 100f:0.0} percent)");
+            }
+        }
+
+        [Fact]
+        public void OnLevelGroundThePacerDoesNothingAtAll()
+        {
+            var rigs = RigDb.LoadFromFiles(Find("rigs/humanoid.json"), Find("rigs/child.json")); rigs.Value.TryRig("humanoid", out var rig);
+            var clips = ClipDb.LoadFromFiles(rig, Find("clips/humanoid.clips.json")); clips.Value.TryClip("walk", out var walk);
+            var harness = new LocomotionHarness(rig, walk); var contacts = ClipContacts.Analyse(rig, walk, 0.22f);
+            var with = new PacedSinkOnly(rig, walk, contacts, true, 99f, 100f, false, 0f);
+            var a = harness.Run(new FootScenario { Name = "flat", Ground = new FlatGround(0f), StartX = 0f, Speed = 2.4f, Seconds = 8f }, with);
+            var b = harness.Run(new FootScenario { Name = "flat", Ground = new FlatGround(0f), StartX = 0f, Speed = 2.4f, Seconds = 8f }, new SinkOnlyFootPlanter(rig));
+            Assert.Equal(1f, with.MaxScaleSeen); Assert.Equal(1f, with.MinScaleSeen);
+            Assert.Equal(b.ToString(), a.ToString().Replace("sink-only + pacer", "sink-only (today)"));       // the same numbers, to the printed digit
+        }
     }
 }

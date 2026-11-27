@@ -34,15 +34,17 @@ namespace BTTYEngine.Animation
         public const float MinStep = 0.15f;
         const float Scan = 0.03f, Level = 0.06f, Lateral = 0.4f;
 
-        static float GroundAt(IGroundProbe g, float x, float z) => g.TryGround(x, z, 1e4f, -1e4f, out var h) ? h.Height : float.NaN;
+        /// <summary>How far above and below the walker's height the probe looks (a voxel world scans a column between them, so an unbounded window is slow).</summary>
+        public const float Window = 3f;
+        static float GroundAt(IGroundProbe g, float x, float z, float y) => g.TryGround(x, z, y + Window, y - Window, out var h) ? h.Height : float.NaN;
 
         /// <summary>The distance along <paramref name="heading"/> (a unit vector in the ground plane) from <paramref name="from"/> to the first edge, or null when the ground is not level up to one.</summary>
-        static float? EdgeAlong(IGroundProbe g, float x, float z, Vector3 h, float range, float baseHeight, out float rise)
+        static float? EdgeAlong(IGroundProbe g, float x, float z, Vector3 h, float range, float baseHeight, float y, out float rise)
         {
             rise = 0f; float prev = baseHeight;
             for (float d = Scan; d <= range; d += Scan)
             {
-                float here = GroundAt(g, x + h.X * d, z + h.Z * d);
+                float here = GroundAt(g, x + h.X * d, z + h.Z * d, y);
                 if (float.IsNaN(here)) return null;
                 if (MathF.Abs(here - baseHeight) > Level)
                 {
@@ -57,26 +59,26 @@ namespace BTTYEngine.Animation
         public static EdgeInfo Find(IGroundProbe ground, Vector3 from, Vector3 heading, float range = 4f)
         {
             heading.Y = 0f; if (heading.LengthSquared() < 1e-6f) return EdgeInfo.None; heading.Normalize();
-            float h0 = GroundAt(ground, from.X, from.Z); if (float.IsNaN(h0)) return EdgeInfo.None;
-            var d0 = EdgeAlong(ground, from.X, from.Z, heading, range, h0, out float rise);
+            float y0 = from.Y, h0 = GroundAt(ground, from.X, from.Z, y0); if (float.IsNaN(h0)) return EdgeInfo.None;
+            var d0 = EdgeAlong(ground, from.X, from.Z, heading, range, h0, y0, out float rise);
             if (d0 == null) return EdgeInfo.None;
 
             // The edge's direction: the same search along lines to the right and left of the walker.
             var p = new Vector3(heading.Z, 0f, -heading.X); float angle = 0f; bool known = false;
-            float hr = GroundAt(ground, from.X + p.X * Lateral, from.Z + p.Z * Lateral), hl = GroundAt(ground, from.X - p.X * Lateral, from.Z - p.Z * Lateral);
+            float hr = GroundAt(ground, from.X + p.X * Lateral, from.Z + p.Z * Lateral, y0), hl = GroundAt(ground, from.X - p.X * Lateral, from.Z - p.Z * Lateral, y0);
             if (!float.IsNaN(hr) && !float.IsNaN(hl) && MathF.Abs(hr - h0) <= Level && MathF.Abs(hl - h0) <= Level)
             {
-                var dr = EdgeAlong(ground, from.X + p.X * Lateral, from.Z + p.Z * Lateral, heading, range * 2f, hr, out float riseR);
-                var dl = EdgeAlong(ground, from.X - p.X * Lateral, from.Z - p.Z * Lateral, heading, range * 2f, hl, out float riseL);
+                var dr = EdgeAlong(ground, from.X + p.X * Lateral, from.Z + p.Z * Lateral, heading, range * 2f, hr, y0, out float riseR);
+                var dl = EdgeAlong(ground, from.X - p.X * Lateral, from.Z - p.Z * Lateral, heading, range * 2f, hl, y0, out float riseL);
                 if (dr != null && dl != null && MathF.Sign(riseR) == MathF.Sign(rise) && MathF.Sign(riseL) == MathF.Sign(rise)) { angle = MathF.Atan2(dr.Value - dl.Value, 2f * Lateral); known = true; }
             }
 
             // How deep the first step is: on along the heading to the next height change, then square to the edge.
-            float x1 = from.X + heading.X * (d0.Value + 0.05f), z1 = from.Z + heading.Z * (d0.Value + 0.05f), tread = 0f, hEdge = GroundAt(ground, x1, z1);
+            float x1 = from.X + heading.X * (d0.Value + 0.05f), z1 = from.Z + heading.Z * (d0.Value + 0.05f), tread = 0f, hEdge = GroundAt(ground, x1, z1, y0);
             if (!float.IsNaN(hEdge))
                 for (float d = Scan; d <= 4f; d += Scan)
                 {
-                    float here = GroundAt(ground, x1 + heading.X * d, z1 + heading.Z * d);
+                    float here = GroundAt(ground, x1 + heading.X * d, z1 + heading.Z * d, y0);
                     if (float.IsNaN(here)) break;
                     if (MathF.Abs(here - hEdge) > Level) { tread = (d + 0.05f - Scan * 0.5f) * MathF.Cos(angle); break; }
                 }

@@ -178,3 +178,23 @@ Each step ends in a state where the project builds, tests pass and the old behav
   within 0.1 of the true 1.0). The range is along the heading, so an angled approach needs a longer range (45 degrees puts a 3 unit edge at 4.2).
 * `LandingPredictor.Predict(left, root, clipTime, rate, velocity)`: over 32 predictions (both feet, all phases of the cycle) the worst position error is 0.2 cm and the worst
   time error 3 ms.
+
+## 10. Steps 2 and 3 built (2026-11-27)
+
+`ApproachPacer`, the `StairsSpec` keys (`pacerMaxScale`, `entryMargin`, `entryFootFraction`, `angleFadeStart`, `angleFadeEnd`, `approachRange`, on the stairs package) and the Hero World wiring
+(standard feet only: the walk layer's time scale is multiplied by `Pacer.RateScale`; under L the stepping solver keeps its own) are in, with the pacer reset while picking up, putting down, sitting or
+stopped. The probe is asked for a window of 3 units above and below the walker (a voxel world scans a column between them, so an unbounded window is slow).
+
+**Harness result against the old feet** (`ApproachTests`, adult, 0.5 x 1.0 stairs, first riser from 3.0 to 4.1 in steps of 0.1, square on; the mark is 5 cm, in human-scale centimetres):
+
+| | without the pacer | with the pacer |
+|---|---|---|
+| Down: toe tip short of the far edge | from -29 (a foot past the far edge) to +29 | 2.7 to 7.0 at every offset |
+| Up: the smaller of heel past the edge and toe short of the far edge | from -25 (the foot hanging off a nosing) to +15 | 12.7 to 15.8 at every offset (wholly on the tread) |
+| Largest rate change | none | 15 percent (the cap) at some offsets, usually well under |
+
+Off square: the largest rate change is 14.7 percent at 0 degrees, 13.9 at 20, 7.5 at 35 and 0.0 at 50 and 70. On level ground the pacer changes nothing and the reports are identical to the
+old feet's, to the printed digit. 473 tests pass.
+
+Not yet seen: the owner's judgement by eye (step 3's decision point), and the demo trace of the first landing against the edge: the headless demo does not advance frames while the screen is locked
+(the sandbox run stalled after frame 0 with the pacer bypassed too), so that has to be done with the owner at the machine.
