@@ -160,7 +160,7 @@ namespace BTTYEngine.Chemistry
             long key = Key(c.X, c.Y, c.Z);
             if (_cells.TryGetValue(key, out var cell))
             {
-                _cells.Remove(key);
+                _cells[key] = default; // Step evicts it; removing here would let a re-light list the key twice
                 if (cell.Fire != 0) BurningChanged?.Invoke(c.X, c.Y, c.Z, false);
                 if (cell.Wet > 0 || cell.Fuel > 0) CoatingChanged?.Invoke(c.X, c.Y, c.Z, false, false);
             }
@@ -272,7 +272,8 @@ namespace BTTYEngine.Chemistry
         void Store(long key, Cell cell)
         {
             bool had = _cells.ContainsKey(key);
-            if (cell.Fire == 0 && cell.Wet == 0 && cell.Fuel == 0) { if (had) _cells.Remove(key); return; }
+            // An emptied cell stays in the layer (and in _order) until Step evicts it, so lighting it again before then cannot list it twice.
+            if (cell.Fire == 0 && cell.Wet == 0 && cell.Fuel == 0 && !had) return;
             _cells[key] = cell;
             if (!had) _order.Add(key);
         }
@@ -538,6 +539,7 @@ namespace BTTYEngine.Chemistry
             foreach (var k in keys)
             {
                 var c = _cells[k];
+                if (c.Fire == 0 && c.Wet == 0 && c.Fuel == 0) continue;
                 h.Add(k); h.Add(c.Fire); h.Add(c.BurnLeft); h.Add(c.Wet); h.Add(c.Fuel); h.Add(c.Factor);
             }
             return h.Value;

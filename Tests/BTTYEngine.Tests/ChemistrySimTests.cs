@@ -185,6 +185,33 @@ namespace BTTYEngine.Tests
             Assert.Equal(0, sim.WetCount);
         }
 
+        [Fact]
+        public void ARestingWorldCostsNothingAndMatchesAFreshSimulation()
+        {
+            var (w, db, sim, _) = Setup();
+            sim.WetSteps = 30;
+            for (int i = 0; i < 6; i++) Put(w, db, "grass", 2 + i, 2, 2);
+            sim.Apply("water", 2, 2, 2);
+            sim.Apply("fire", 4, 2, 2);
+            Run(sim, 300);
+            Assert.Equal(0, sim.BurningCount);
+            Assert.Equal(0, sim.WetCount);
+            var fresh = new ChemistrySim(new VoxelWorld(2, 2, 2), db);
+            Assert.Equal(fresh.StateHash(), sim.StateHash());
+        }
+
+        [Fact]
+        public void ACellPutOutAndRelitInTheSameStepStillBurnsAtTheNormalRate()
+        {
+            var (w, db, sim, _) = Setup();
+            Put(w, db, "straw", 3, 3, 3);
+            sim.Apply("fire", 3, 3, 3);
+            sim.Apply("water", 3, 3, 3);   // straw takes no water, so the cell is empty and leaves the layer
+            sim.Apply("fire", 3, 3, 3);    // and comes straight back
+            Run(sim, 7);                   // burnTicks 10: still alight if each step counts once
+            Assert.True(sim.IsBurning(3, 3, 3));
+        }
+
         static int Ignited(bool wet)
         {
             int n = 0;
