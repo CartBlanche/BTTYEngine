@@ -30,10 +30,41 @@ Fix found while checking eviction (done, 476 tests pass): a cell emptied and the
 - `HeatCoupler.Evaluate(sim, position, mass, area)` returns an upward force, like `FluidCoupler.Evaluate`. The caller applies it through the pose integrator callbacks for light bodies (gliders, ash, paper).
 - Data: `liftPerCell`, `liftRadius`, `maxLift` on the `fire` element.
 
-### 4.2 Wet surfaces change grip
-- Expose `ChemistrySim.WetLevel` as a cheap query (exists). A `SurfaceGrip` service maps wet level to a friction multiplier: `grip = 1 - wetSlip * wet/255`.
-- Two consumers: BEPU contact friction (currently a constant 0.2 in `NarrowPhaseCallbacks`) and the hero's foot and walk speed (slows on wet stairs, reuses the `TerrainGrade` speed factor).
-- Data: `wetSlip` per material (a wet stone floor is slick, wet grass less so).
+### 4.2 Surface grip and slipping (see section 4A)
+Moved to its own section below, because it is a feature in its own right and the first one to build.
+
+## 4A. Surface grip and slipping
+
+Owner's requirement: careful walking down wet stairs should rarely slip; running down them should. There is a speed at which grip runs out. Stairs carry their own dry friction as package data, water lowers it, soap lowers it further.
+
+### 4A.1 Split of responsibility
+- **Engine:** friction as data, how wet and soap change it, a grip query per cell, and a slip-speed query. Also the hero's visible reaction (slide and lean) so the feet agree with the numbers.
+- **Game:** what a slip means (stumble, fall, damage, nothing). The engine raises an event and a flag; it never decides the consequence.
+
+### 4A.2 Data
+- Material: `friction` (dry, around 0.6 for stone, 0.8 for wood, 0.4 for ice-like). Falls back to the current constant 0.2 only where a material gives none, so nothing existing changes.
+- Element rules, same machinery as `wet`: `water` + material `wet` with `slip` (fraction of friction lost at full wet, per material, since wet stone is slicker than wet grass); a new element `soap` + `wet`-style rule with a larger `slip`. Soap on top of water multiplies.
+- Stairs package `params` (Osmosis): `friction`, `slipWet`, `slipSoap`, so a staircase can be made treacherous in data.
+
+### 4A.3 Queries
+- `SurfaceGrip.At(cell)` returns `mu = friction * (1 - slip * wet/255)` and takes soap into account. Cheap: one dictionary lookup, already used for wetness.
+- `SurfaceGrip.SlipSpeed(mu, slope, direction)` returns the walking speed at which the grip the foot needs equals `mu`. Needed grip rises with speed squared for turning and linearly with the stride impulse, rises on a downward slope and falls on an upward one. First version: `needed = base + k * speed + slopeTerm`; `k` and `base` are package params so they can be tuned by feel. Slip when `needed > mu`.
+- The hero reads this each frame under the feet (both feet, worst of the two).
+
+### 4A.4 Hero behaviour
+- Below the slip speed: nothing changes, so dry stairs and careful wet stairs are untouched.
+- Near it (say 80 percent): a warning band. Feet slide a few centimetres on landing and the lean eases, so a player can feel the limit.
+- Over it: raise `Slipped` (event with cell, speed, direction). The engine plays a small slide and then returns control; the game decides if it becomes a fall.
+- Uses `TerrainGrade` for slope and direction and the foot planter for the slide, so it sits on top of the stairs work, not inside it.
+
+### 4A.5 Physics bodies
+- BEPU friction is a constant 0.2 in `NarrowPhaseCallbacks`. A coupling layer reads `SurfaceGrip` for the contact cell and sets `FrictionCoefficient` per pair. Behind a switch, off by default, so existing physics is identical until a game turns it on.
+
+### 4A.6 Tests
+- Grip falls with wet and again with soap; falls back to the old value with no data.
+- Slip speed is lower going down than up, and lower wet than dry.
+- Harness: hero walking dry stairs and walking wet stairs slowly never raises `Slipped`; running wet stairs does; the speed at which it first happens matches `SlipSpeed` within a tolerance.
+- Dry flat ground unchanged, existing 476 tests green.
 
 ## 5. Electricity (new element)
 
@@ -62,15 +93,21 @@ A `Heat` byte on `Cell` (rises near fire, falls otherwise, ignites at a per-mate
 
 ## 7. Order of work
 
-1. Surface grip (4.2): smallest, uses data that already exists, visible in the Hero World on stairs.
-2. Impact sparks (3): small, needs the static-terrain decision.
-3. Updraft (4.1): medium, needs one body to demo it (a leaf or a glider).
-4. Electricity (5): largest; design review again before code.
+1. Surface grip and slipping (4A): the owner's first priority, uses wetness data that already exists, visible on the Hero World stairs.
+2. Updraft (4.1): most visible effect, needs one light demo body (a leaf or a glider).
+3. Impact sparks (3): small, needs the static-terrain decision.
+4. Electricity (5): largest. Wanted for engine completeness, since other games may need it; nothing else depends on it. Design review again before code.
 
-Each step: its own test file, package params, and a harness or demo check; the existing 476 tests must stay green.
+Each step: its own test file, package params, and a harness or demo check; the existing tests must stay green.
 
-## 8. Questions for review
+## 8. Decisions so far
 
-1. Is electricity wanted for the games, or only for engine completeness?
-2. Should wet stairs slow the hero (4.2), or is that a separate gameplay decision?
-3. Do we want the updraft before sparks, as it is the more visible effect?
+1. Electricity: for engine completeness, last in the order.
+2. Wet stairs: friction and slip speed are engine data and queries; the consequence of a slip is the game's decision.
+3. Order: grip, updraft, sparks, electricity.
+
+## 9. Still open
+
+1. First-version constants for `base`, `k` and the slope term in 4A.3 (tune by feel in the demo).
+2. Whether the slip warning band (80 percent) should be visible to the player or only in the feet.
+3. How impacts against static terrain are detected (section 3).
