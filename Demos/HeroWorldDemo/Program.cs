@@ -97,7 +97,7 @@ namespace HeroWorldDemo
         // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
         // Surface grip: each footfall is checked against the grip under it; the engine reports a slip, the game decides what it means (here only a message).
-        readonly AirField _air = new AirField(); HeatSystem _heat; PointHeat _campHeat, _torchHeat; readonly RunPosture _run = new RunPosture(); readonly SlipMonitor _slip = new SlipMonitor(); readonly FootfallDetector _footfalls = new FootfallDetector(); IGripProbe _grip; float _prevYaw, _turnRate;
+        ChemistryBody _heroBody; FireEmitter _heroFire; readonly PatDown _pat = new PatDown(); readonly AirField _air = new AirField(); HeatSystem _heat; PointHeat _campHeat, _torchHeat; readonly RunPosture _run = new RunPosture(); readonly SlipMonitor _slip = new SlipMonitor(); readonly FootfallDetector _footfalls = new FootfallDetector(); IGripProbe _grip; float _prevYaw, _turnRate;
         float[] _wet => Me.Wet; float _dt = 1f / 60f; readonly SimRng _rng = SimRng.ForStream(5, "drips");
         const float DryTime = 30f;                                   // seconds for a soaked part to dry completely
         float AverageWet() { float t = 0; foreach (var w in _wet) t += w; return t / _wet.Length; }
@@ -339,6 +339,8 @@ namespace HeroWorldDemo
             _heat = new HeatSystem(_air, _chem); _heat.Add(new ChemistryHeat(_chem));
             _heat.Add(_campHeat = new PointHeat(CampPos + new Vector3(0f, 0.15f, 0f), 6f)); _heat.Add(_torchHeat = new PointHeat(Vector3.Zero, 2f) { Enabled = false });
             Clock.Add(_heat);
+            NewHeroBody();
+            _chem.BodyBurningChanged += OnBodyBurning;
             _fire = new FireManager(Seed, setAsInstance: false); _adapter = new FireVisualAdapter(); _tint = new VoxelTint();
             _chem.BurningChanged += (x, y, z, on) => _tint.Burning(World, x, y, z, on);
             _chem.CoatingChanged += (x, y, z, wet, soaked) => _tint.Coating(World, x, y, z, wet, soaked);
@@ -622,6 +624,7 @@ namespace HeroWorldDemo
             var k = Keyboard.GetState();
             bool Pressed(Keys key) => k.IsKeyDown(key) && !_prev.IsKeyDown(key);
             float dt = Math.Min(0.1f, (float)gameTime.ElapsedGameTime.TotalSeconds);
+            SyncHero();
 
             // Camera-relative movement: W goes away from the camera, A to its left.
             var fwd = new Vector2(-MathF.Sin(Camera.Yaw), -MathF.Cos(Camera.Yaw));
@@ -864,6 +867,7 @@ namespace HeroWorldDemo
             _anim.Update(dt);
             if (!_camFixed) Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
             if (_trace && _frame % 10 == 0) foreach (var t in _thrown) Console.WriteLine($"  {t.It.Id} at {t.Pos.X:0.00},{t.Pos.Y:0.00},{t.Pos.Z:0.00} vel {t.Vel.X:0.0},{t.Vel.Y:0.0},{t.Vel.Z:0.0}");
+            if (_trace && _frame % 30 == 0 && _heroBody != null) Console.WriteLine($"hero f{_frame} pos {_pos.X:0.00},{_pos.Z:0.00} wet {_heroBody.Wet} exposure {_heroBody.Exposure:0.00} heat {_heroBody.Heat:0.00} burning {_heroBody.IsBurning} level {_heroBody.FireLevel:0.00} pat {_pat.Weight:0.00} depth {_waterDepth:0.00}");
             if (_trace && _frame % 20 == 0 && _scrapsAt >= 0 && _frame >= _scrapsAt) { float top = -9f, sum = 0f; int n = 0; foreach (var d in _debris) if (d.Air) { top = Math.Max(top, d.P.Y); sum += d.P.Y; n++; } if (n > 0) Console.WriteLine($"scraps f{_frame} n {n} mean y {sum / n:0.00} top {top:0.00} campTop {CampPos.Y:0.00}"); }
             if (_trace && _frame % 10 == 0) Console.WriteLine($"f{_frame} pos {_pos.X:0.00},{_pos.Y:0.00},{_pos.Z:0.00} ground {_lastGround:0.00} water {_waterDepth:0.00} moving {_moving}");
             PushCrates();
@@ -1138,8 +1142,11 @@ namespace HeroWorldDemo
             if (_torchEmitter != null) { _fire.RemoveEmitter(_torchEmitter); _torchEmitter = null; }
             _torchLit = false; _torchHeat.Enabled = false;
             foreach (var b in new List<ChemistryBody>(_chem.Bodies)) _chem.RemoveBody(b);
+            if (_heroFire != null) { _fire.RemoveEmitter(_heroFire); _heroFire = null; }
+            _flags.Remove("burning"); _flags.Remove("patting"); _pat.Reset();
             _chem.Reset(); _fluid.Reset(); _crates.Clear(); _grenades.Clear(); _thrown.Clear(); _debris.Clear(); _knock = Vector3.Zero; _flash = 0f;
             _blocked.Clear(); BuildScene(); World.UpdateWorldMeshes();
+            NewHeroBody();
             StartStream();
             for (int i = 0; i < 1200; i++) Clock.Advance(1.0 / 60.0);
             foreach (var it in _items) { it.Spent = false; it.Flying = false; it.Heading = it.HomeHeading; it.Source.X = it.HomeX; it.Source.Z = it.HomeZ; it.Source.Y = HeightAt(it.HomeX, it.HomeZ) + 0.1f; }
@@ -1214,8 +1221,6 @@ namespace HeroWorldDemo
             }
         }
 
-        // Heat from the campfire at a point: 1 beside it, fading to 0 about three units away. Used to dry the hero.
-        static float HeatAt(Vector3 p) => MathHelper.Clamp(1f - Vector3.Distance(p, CampPos) / 3f, 0f, 1f);
 
         // Surface of the water in the column under a world position, or -1 when there is none.
         float WaterSurfaceAt(float wx, float wz)
@@ -1424,6 +1429,46 @@ namespace HeroWorldDemo
         // below (38 degrees for a half unit), builds over the last quarter second before the clip puts the foot down and rolls off over a tenth after it.
         readonly float[] _toesPitch = new float[2];
         // The stairs of the demo (two steps, voxel indices), for the wet and soapy test flags.
+        // The hero as something that can burn: a cloth body that follows him. His wetness stays per part (it tints each part), and the average is what the body sees.
+        void NewHeroBody()
+        {
+            if (!_defs.TryMaterial("cloth", out var cloth)) return;
+            _heroBody = new ChemistryBody(_pos + new Vector3(0f, 1.45f, 0f), 0.4f, cloth.Id) { Height = 2.9f, WetManaged = true, Tag = "hero" };
+            _chem.AddBody(_heroBody);
+            if (_torchHeat != null) _torchHeat.Owner = _heroBody;      // the torch he holds never warms him
+        }
+
+        void SyncHero()
+        {
+            if (_heroBody == null) return;
+            float h = _who == 0 ? 2.9f : 2.0f;
+            _heroBody.Height = h; _heroBody.Radius = _who == 0 ? 0.4f : 0.3f;
+            _heroBody.Position = _pos + new Vector3(0f, h * 0.5f, 0f);
+            _heroBody.Wet = (byte)Math.Clamp((int)MathF.Round(AverageWet() * 255f), 0, 255);
+            if (_heroBody.IsBurning && _waterDepth > 0.5f) { _chem.ApplyToBody("water", _heroBody); Say("the water puts him out"); }
+            _pat.Update(_dt, _heroBody.IsBurning && !_sitting, _heroBody.FireLevel);
+            if (_pat.Patting) _flags.Add("patting"); else _flags.Remove("patting");
+            if (_heroFire != null) _heroFire.Position = _pos + new Vector3(0f, Math.Max(0.3f, _heroBody.FireLevel * h * 0.9f), 0f);
+        }
+
+        void OnBodyBurning(ChemistryBody b, bool on)
+        {
+            if (b != _heroBody) return;
+            if (on)
+            {
+                _flags.Add("burning"); Say("HE IS ON FIRE! Into the stream!");
+                _heroFire = _fire.AddEmitter(3, 4, 3, _heroBody.Position);
+                _heroFire.CellWidth = _heroFire.CellHeight = _heroFire.LayerSpacing = 0.1f;
+                _heroFire.ParticleScale = 0.12f; _heroFire.ParticleSpawnRate = 60f; _heroFire.MaxParticlesPerFrame = 4;
+                _heroFire.LightRadius = 6f; _heroFire.LightRadiusOverdrive = 3f; _heroFire.LightIntensity = 0.45f; _heroFire.LightIntensityOverdrive = 0.35f; _heroFire.SourceStrength = 0.9f;
+            }
+            else
+            {
+                _flags.Remove("burning"); if (!_heroBody.Burnt) Say("the fire is out");
+                if (_heroFire != null) { _fire.RemoveEmitter(_heroFire); _heroFire = null; }
+            }
+        }
+
         void SpawnScraps()
         {
             for (int i = 0; i < 14; i++)
@@ -1567,6 +1612,7 @@ namespace HeroWorldDemo
                 }
             }
             if (!_sitting) _run.Apply(_pose, _spine, _rig.IndexOf("elbowL"), _rig.IndexOf("elbowR"), _held == null);
+            if (!_sitting) _pat.ApplyBend(_pose, _spine);
             _leanW += ((_footLock && ((FootStepSolver)Me.FootSolver).FeetOnOneStep ? 0f : 1f) - _leanW) * Math.Min(1f, _dt / 0.25f);       // feet together on a step is standing on the flat: no lean
             if (_footLock && !_sitting && MathF.Abs(_grade.LeanPitch * _leanW) > 1e-4f)
             {
@@ -1586,6 +1632,7 @@ namespace HeroWorldDemo
                 float Knee(string side) { var h = _scratch[_rig.IndexOf("hip" + side)].Translation; var k = _scratch[_rig.IndexOf("knee" + side)].Translation; var an = _scratch[_rig.IndexOf("ankle" + side)].Translation; return MathHelper.ToDegrees(MathF.Acos(Math.Clamp(Vector3.Dot(Vector3.Normalize(k - h), Vector3.Normalize(an - k)), -1f, 1f))); }
                 Console.WriteLine($"legs f{_frame} footPlacement {_footLock} kneeL {Knee("L"):0} kneeR {Knee("R"):0} hips above ground {_scratch[_rig.IndexOf("hips")].Translation.Y - _lastGround:0.000} ankleL above ground {_scratch[_rig.IndexOf("ankleL")].Translation.Y - _lastGround:0.000} fwd {Vector3.Dot(_scratch[_rig.IndexOf("ankleL")].Translation - _scratch[_rig.IndexOf("hipL")].Translation, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw))):0.00} hipJointAbove {_scratch[_rig.IndexOf("hipL")].Translation.Y - _lastGround:0.000} toesDeg {_toesPitch[0]:0}/{_toesPitch[1]:0} pacer {Me.Pacer.RateScale:0.000} edge {(Me.Pacer.Edge.Found ? Me.Pacer.Edge.Distance.ToString("0.00") : "-")} err {Me.Pacer.Error:0.00} moving {_moving} burden {_burden:0.00} feet {((FootStepSolver)Me.FootSolver).Describe()} grade {_grade.Gradient:0.00} stairs {_grade.OnStairs} up {_grade.Ascending} down {_grade.Descending} speed {_grade.SpeedFactor:0.00} lean {_grade.LeanPitch:0.00}");
             }
+            if (_pat.Patting && !_sitting && !_picking) _pat.ApplyHands(_rig, _pose, root, _scratch, Me.ArmL, Me.ArmR, leftFree: _held == null || !_held.TwoHanded, rightFree: _held == null);       // a hand that holds an item does not pat: one-handed items sit in the right hand, heavy ones need both
             if (_picking && _pickItem != null && _reachW > 0.001f)
             {
                 // The hand (both hands for a heavy item) reaches the item's grip. One arm for a light item: the one on the item's side.
@@ -1674,7 +1721,7 @@ namespace HeroWorldDemo
                 if (under > 0) _wet[p] = Math.Min(1f, _wet[p] + (0.35f + 0.65f * under / 3f) * 2.5f * dt);
                 else
                 {
-                    float heat = HeatAt(Vector3.Transform(new Vector3(size.X * 0.5f, size.Y * 0.5f, size.Z * 0.5f), _parts[p]));
+                    float heat = _air.Heat.RadiantAt(Vector3.Transform(new Vector3(size.X * 0.5f, size.Y * 0.5f, size.Z * 0.5f), _parts[p]), _heroBody);       // any fire dries him, faster the closer
                     _wet[p] = Math.Max(0f, _wet[p] - dt / DryTime * (1f + 9f * heat));       // up to ten times faster beside the fire
                     if (heat > 0.15f && _wet[p] > 0.1f && _rng.NextFloat() < heat * 2.5f * dt)
                     {
@@ -1712,6 +1759,7 @@ namespace HeroWorldDemo
             yield return $"body: {(_who == 0 ? "adult" : "child")}   " + (_held != null ? $"holding {_held.Id}" : "hands free");
             yield return $"torch: {(_items.Any(i => i.Id == "stick1") && _torchLit ? $"lit ({_torchFuel:0}s)" : "unlit")}   fire cells {_adapter.ActiveEmitters}";
             yield return $"water {_waterDepth:0.00}  wetness {AverageWet():0.00}{(_flags.Contains("wet") ? " (wet)" : "")}";
+            yield return $"clothes: wet {AverageWet():0.00}  radiant heat {_heroBody?.Exposure ?? 0f:0.00}  heat {_heroBody?.Heat ?? 0f:0.00}{(_heroBody != null && _heroBody.IsBurning ? $"  ON FIRE up to {_heroBody.FireLevel * 100f:0}% of his height" : "")}{(_heroBody != null && _heroBody.Burnt ? "  (clothes burnt out)" : "")}";
             yield return $"hot air above the campfire {_air.VelocityAt(CampPos + new Vector3(0f, 0.8f, 0f)).Y:0.0}, above the hero {_air.VelocityAt(_pos + new Vector3(0f, 2f, 0f)).Y:0.0}   (P drops paper scraps over the fire)";
             yield return $"stairs: {(_soapStairs ? "soapy" : _wetStairs ? "wet" : "dry")}   (B wet, N soap, V dry; Shift runs)   slips so far {_slip.Episodes}";
             if (_slip.HasLast) yield return $"last footfall: speed {_slip.Last.Speed:0.0}, needed grip {_slip.Last.Needed:0.00}, grip {_slip.Last.Grip:0.00}{(_slip.Last.Slipped ? "  SLIP" : "")}";

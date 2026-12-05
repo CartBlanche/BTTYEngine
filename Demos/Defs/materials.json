@@ -9,6 +9,8 @@
     { "id": "straw", "tags": ["organic", "flammable"], "flammability": 0.9,  "burnTicks": 30,                       "color": "#D8C060", "density": 150 },
     { "id": "dirt",  "tags": ["earth"],                                                                              "color": "#6B4A2B", "porosity": 0.3, "density": 1500, "friction": 0.7, "slipWet": 0.5 },
     { "id": "stone", "tags": ["solid"],                                                                              "color": "#7A7A86", "absorbency": 0, "density": 2500, "friction": 0.6, "slipWet": 0.5 },
+    // cloth: what the hero wears. ignitionHeat: seconds of full heat a dry body takes to catch fire from heat alone (0 = never); dryBoost: how many times faster heat dries it.
+    { "id": "cloth", "tags": ["organic", "flammable"], "flammability": 0.5, "burnTicks": 360, "burnsInto": "ash", "color": "#B8A27A", "absorbency": 1, "density": 200, "ignitionHeat": 3, "dryBoost": 8 },
     { "id": "ball",  "tags": ["toy"],                                                                                "color": "#E04040", "absorbency": 0, "density": 110 },
     { "id": "ash",   "tags": ["burnt"],                                                                              "color": "#3A3A3E", "absorbency": 0.3, "density": 600 }
   ]

@@ -162,7 +162,7 @@ namespace BTTYEngine.Tests
         {
             var (sim, _, _, db) = World();
             var b = Person(db, Vector3.Zero); sim.AddBody(b);
-            var low = new float[] { 1f, 0.9f, 0.1f, 0f };
+            var low = new float[] { 0.6f, 1f, 0.2f, 0f };
             for (int i = 0; i < 400 && !b.IsBurning; i++) sim.Expose(b, low, 1f / 30f);
             Assert.True(b.IsBurning);
             Assert.Equal(0.375f, b.FireLevel, 3);                // sample 1 of 4: (1 + 0.5) / 4

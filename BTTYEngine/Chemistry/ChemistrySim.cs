@@ -333,18 +333,16 @@ namespace BTTYEngine.Chemistry
         public float FireClimbPerSecond { get; set; } = 0.08f;
         /// <summary>How fast a body's heat falls when it is not being heated, as a fraction of full per second.</summary>
         public float HeatCoolPerSecond { get; set; } = 0.25f;
-        /// <summary>A heat sample must be at least this strong to count towards where the flames start.</summary>
-        public float HeatLevelThreshold { get; set; } = 0.25f;
 
         /// <summary>
         /// Radiant heat acts on a body from outside: <paramref name="samples"/> are the heat (0 to 1) from the feet up. A wet body only dries (faster, see StepBodies); a dry one
-        /// heats while the exposure is high enough and cools when it is not; at full heat it ignites, with the flames starting at the highest sample that is warm.
+        /// heats while the exposure is high enough and cools when it is not; at full heat it ignites, with the flames starting at the sample where the heat is strongest.
         /// Rule 1 stays true: ignition needs an ignite rule from <see cref="HeatElement"/> on the material, and the material needs ignitionHeat.
         /// </summary>
         public void Expose(ChemistryBody b, ReadOnlySpan<float> samples, float dt)
         {
             float e = 0f; int top = -1;
-            for (int i = 0; i < samples.Length; i++) { if (samples[i] > e) e = samples[i]; if (samples[i] >= HeatLevelThreshold) top = i; }
+            for (int i = 0; i < samples.Length; i++) if (samples[i] > e) { e = samples[i]; top = i; }       // the flames start where the heat is strongest
             b.Exposure = e;
             if (b.Burnt || b.Fire != 0 || b.Material == 0) { if (b.Fire != 0) b.Heat = 0f; return; }
             var mat = _db.Material(b.Material);
