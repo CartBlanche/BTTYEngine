@@ -94,6 +94,46 @@ Everything is read on the main thread between simulation steps. The field is bui
 2. Should wind from `ChemistrySim` move to the field (the field owns the wind and the sim reads it) or stay where it is and be copied? Moving is cleaner but changes where two demos set it.
 3. Do you want ash flakes spawned from burn-out (a voxel that burns into ash releases a few light flakes that ride the plume)? It is a good use of the field and is its own small feature.
 
+## 4C. Radiant heat and catching fire (design, reviewed against the code, awaiting approval)
+
+Owner's requirements: the closer the hero stands to a fire, the faster his clothes dry. Standing in the fire, once the clothes are dry, he catches fire. Section 6 (heat accumulation) is promoted from "optional" to this feature.
+
+### 4C.1 What exists today (found in review)
+- **Drying near a fire already works,** but in the demo only: `UpdateWetness` keeps a wetness per rig part (0 to 1) and dries it up to ten times faster beside the campfire, using `HeatAt`, a hard-coded linear falloff to 3 units from the campfire position. The torch, burning grass and any other fire do nothing.
+- **Chemistry bodies catch fire only from burning voxel cells they overlap** (`StepBodies`). The campfire and torch are point heat (not cells), so standing in the campfire cannot ignite anything today. (The demo's torch lights voxels by explicit `Apply` calls around its tip.)
+- **A `ChemistryBody` has one wet byte,** not one per part. The hero is not a chemistry body at all.
+- **The campfire logs block the hero** (`_blocked`), so "standing in the fire" means standing right beside the logs.
+
+### 4C.2 Design
+- **Radiant heat query** on `HeatField`: `RadiantAt(Vector3 p, object ignore = null)` returns 0 to 1: `1 - exp(-scale * sum(power_i * (1 - d_i / R)^2))` over sources within R. Smooth, saturating, 3D distance. Data: optional `radiant` block on the fire element: `radius` (R, units) and `scale`. Absent means 0 everywhere, so nothing changes.
+- **Cost:** burning cells are merged at rebuild into coarse cells (one unit wide: summed power and a power-weighted centre), so a big fire is tens of points, not hundreds, and a query is a short loop over them. Point sources with an owner are kept separate (below). No allocation after warm-up.
+- **No self-ignition from what you hold.** `PointHeat.Owner`: a source whose owner is the body being asked is ignored (`RadiantAt(p, ignore: owner)`). Without this the hero holding a lit torch would burn after a few seconds (found in review). Found by reasoning, tested.
+- **Heat exposure on bodies.** A `ChemistryBody` gets `Heat` (0 to 1, how close to igniting). `ChemistrySim.Expose(body, exposure, dt)` is another way an element acts from outside (like `ApplyToBody`):
+  1. Exposure first dries the body: `Wet` falls by `exposure * dryBoost` extra per second.
+  2. Only when the body is dry does `Heat` rise by `exposure * dt / ignitionHeat`. A wet body does not heat.
+  3. Below a small exposure `Heat` cools at a set rate.
+  4. At `Heat >= 1` the body ignites with the heat-ignition element (fire), exactly as `ApplyToBody("fire")` does: the same `BodyBurningChanged` event and burn timer.
+  Rule 1 stays true: the ignition needs an `ignite` rule from that element on the body's material (its chance is not used).
+- **`HeatSystem` drives it** after rebuilding the field: for each chemistry body in the simulation, `Expose(b, field.RadiantAt(b.Position, owner: b.Tag), dt)`. No circular dependency: the sim does not read the field.
+- **Wetness owned by the game.** `ChemistryBody.WetManaged` (default false): when true the simulation does not drain `Wet`; the owner sets it. The hero keeps his per-part wetness (it drives the per-part tint) and writes the average into his body each frame. "Dry" means all parts dry, so the clothes are dry.
+- **Data:** material `ignitionHeat` (full-exposure seconds for a dry body to ignite; 0 or absent means not heat-ignitable) and `dryBoost`; a `cloth` material in the demo (flammable, burnTicks, burnsInto ash) with an `ignite` rule from fire and a `wet` rule from water. Wood is left without `ignitionHeat`, so the crates near the campfire do not start burning by themselves in this version (they still can from contact with fire). Validation: new DEF codes for radiant, ignitionHeat and dryBoost.
+- **The game decides what burning means.** The engine raises `BodyBurningChanged` and sets `IsBurning`; the Hero World shows a fire emitter on the hero, a message, an Osmosis flag `burning`, and puts him out in water (`ApplyToBody("water")` when he is in deep enough water, using the existing water-extinguishes-fire rule). No damage or death logic in the engine.
+- **Hero drying** switches from `HeatAt` to `RadiantAt` per part, with the same ten-times maximum, so the torch and burning grass dry him too and the 3 unit hard-code goes away.
+
+### 4C.3 Tests
+- Radiant heat falls with distance, is zero beyond R and with no data, saturates below 1, is 3D (more above the fire than far to the side at equal distance), and ignores an owner's own source.
+- A wet body dries faster the closer it is; a wet body does not heat; a dry body ignites after about `ignitionHeat` seconds at full exposure, later at half, never at the edge of the radius; `Heat` cools when exposure stops.
+- Ignition needs an `ignite` rule and `ignitionHeat`; a material without them never heat-ignites; water extinguishes and a managed `Wet` is not drained by the sim.
+- Burning cells count as heat; the torch held by its owner does not burn him; the field and ignition are deterministic; no allocation after warm-up; existing tests and demos unchanged with no radiant data.
+
+### 4C.4 Hero World demo (after approval and build)
+Stand by the campfire: steam, and the status line shows exposure, heat and wetness. Soak him in the stream, dry him by the fire (faster closer), keep standing there and he catches fire; walk into the water and he is put out. A held torch does not set him alight.
+
+### 4C.5 Open questions
+1. Should the hero burn at all in this demo, or only show a "clothes on fire" effect with no consequence? (My default: the effect and the flag only; consequences are the game's.)
+2. Heat exposure only for bodies with `ignitionHeat`: wood crates stay as they are. Do you also want crates to ignite from a long time next to the fire?
+3. When the clothes have burnt out (`Burnt`), the hero keeps walking with a message and a flag. Is that enough for now?
+
 ## 4A. Surface grip and slipping (revised after review)
 
 Owner's requirement: careful walking down wet stairs should rarely slip; running down them should. There is a speed at which grip runs out. Stairs are made of a material with a dry friction, water lowers it, soap lowers it further.
