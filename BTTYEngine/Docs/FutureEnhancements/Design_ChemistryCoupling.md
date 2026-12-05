@@ -74,10 +74,20 @@ BEPU calls `ConfigureContactManifold` on worker threads. Reading `ChemistrySim` 
 - Dry flat ground and all existing tests unchanged.
 
 ### 4A.7 Integration checklist
+- `ChemistryBody`: `Slick` and `SlickFactor`, same as a cell (see 4A.8).
 - `MaterialDef` and the defs loader: one new optional field.
 - `ChemistrySim`: one new pair of `Cell` fields, one effect, one validation rule, `StateHash` includes them.
 - `Animation`: `IGripProbe`, `SlipMonitor`. The Hero World wires them up; flags and package params are data.
 - No change to feet, pacer, `TerrainGrade`, `GroundHit` or physics.
+
+### 4A.8 Hands and held objects (owner's addition)
+A wet stone is harder to pick up than a dry one, and a soapy stone harder still. This is the same rule as feet: grip needed against grip available.
+
+- **One grip value per thing.** `ChemistryBody` already has `Wet` and a `Material`. It gets `Slick` and `SlickFactor` like a voxel cell, so `mu = friction * (1 - slipWet * wet/255) * lerp(1, SlickFactor, slick/255)` is the same function for a floor cell and for a held object. `IGripProbe` gets a second method, `GripOf(body)`, so the pick-up code never touches chemistry directly.
+- **Needed grip for a held object:** `needed = base + kWeight * mass + kMotion * handAcceleration`. Heavy objects, and carrying one while running or turning (see the blended pick-up while walking), need more grip. Holding still needs the least.
+- **What the engine reports, not what it does.** Two numbers go to the game: the grip margin (`mu - needed`, which can be negative) and a `Dropped`/`SlippedFromGrasp` event on the same once-per-episode monitor as foot slips. Whether a low margin makes the reach slower, makes the pick-up fail, or makes the item fall out of the hand later is the pick-up feature's decision. Nothing happens in the engine unless the game uses it.
+- **Fit with the pick-up design.** It belongs in the blended pick-up design (already queued), as an input to the hand phase: a slick item could lengthen the grasp, and carrying it fast could risk a drop. It must not be a patch on the current stop-to-pick-up code. Build it after that design is reviewed; version 1 of grip (feet) does not depend on it.
+- **Tests:** a wet body has lower grip than a dry one, soapy lower again; the same body needs more grip while moving than at rest; heavier needs more; the event fires once per episode.
 
 ## 5. Electricity (new element)
 
