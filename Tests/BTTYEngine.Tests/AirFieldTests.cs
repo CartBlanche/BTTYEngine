@@ -148,6 +148,94 @@ namespace BTTYEngine.Tests
             Assert.True(Rise(air, 0.004f, 0.04f) <= 0f);                              // no fire: it only falls
         }
 
+        // ---------------------------------------------------------------- turbulence
+
+        static AirField Gusty(float turbulence)
+        {
+            var (_, air, _, _, _) = Fire(4);
+            air.Heat.Profile.Turbulence = turbulence;
+            return air;
+        }
+
+        // A scrap dropped into the plume; returns its height each second for 40 s.
+        static float[] Flight(AirField air, int seconds = 40)
+        {
+            var p = Above(0.2f); var v = Vector3.Zero; float dt = 1f / 60f; var ys = new float[seconds];
+            for (int i = 0; i < seconds * 60; i++)
+            {
+                air.Time = i * dt;
+                v += (new Vector3(0f, -9.81f, 0f) + AirCoupler.Evaluate(air, p, v, 0.004f, 0.04f, 1f, dt)) * dt;
+                p += v * dt;
+                if (p.Y < 0f) { p.Y = 0f; v = Vector3.Zero; }
+                if (i % 60 == 59) ys[i / 60] = p.Y;
+            }
+            return ys;
+        }
+
+        [Fact]
+        public void TurbulenceIsOffByDefaultAndTheAirIsSteady()
+        {
+            var air = Gusty(0f); var at = Above(0.5f);
+            air.Time = 0f; var a = air.VelocityAt(at); air.Time = 3.7f; var b = air.VelocityAt(at);
+            Assert.Equal(a, b); Assert.Equal(0f, a.X); Assert.Equal(0f, a.Z);
+        }
+
+        [Fact]
+        public void GustsAreDeterministicMoveWithTimeAndVanishAwayFromThePlume()
+        {
+            var air = Gusty(0.5f); var at = Above(0.5f);
+            air.Time = 1f; var a = air.VelocityAt(at); var a2 = air.VelocityAt(at); air.Time = 1.6f; var b = air.VelocityAt(at);
+            Assert.Equal(a, a2); Assert.NotEqual(a, b);
+            Assert.True(Math.Abs(a.X) > 0.01f || Math.Abs(a.Z) > 0.01f);
+            air.Time = 1f;
+            Assert.Equal(Vector3.Zero, air.VelocityAt(Above(0.5f, side: 8f)));                    // far from the fire: calm
+            Assert.True(Math.Abs(AirField.Gust(at, 1f).X) <= 1f && Math.Abs(AirField.Gust(at, 1f).Y) <= 1f);
+        }
+
+        [Fact]
+        public void TheAirIsStirredAboveTheTopOfTheUpdraftSoThingsCanBeLetDown()
+        {
+            var air = Gusty(0.5f);
+            float topOfUpdraft = 1.2f * 2f;                                  // height 1.2 times sqrt(4 cells)
+            var above = Above(topOfUpdraft + 0.4f);
+            Assert.Equal(0f, air.Heat.UpdraftAt(above));
+            air.Heat.UpdraftAt(above, out float presence);
+            Assert.True(presence > 0f);
+            bool down = false, up = false;
+            for (int i = 0; i < 200; i++) { air.Time = i * 0.1f; float y = air.VelocityAt(above).Y; down |= y < -0.3f; up |= y > 0.3f; }
+            Assert.True(down && up);
+        }
+
+        [Fact]
+        public void AScrapWithTurbulenceDoesNotHoverAtOneHeightAndASmoothPlumeLetsItSettle()
+        {
+            float Spread(float[] ys, int from) { float lo = float.MaxValue, hi = float.MinValue; for (int i = from; i < ys.Length; i++) { lo = Math.Min(lo, ys[i]); hi = Math.Max(hi, ys[i]); } return hi - lo; }
+            var smooth = Flight(Gusty(0f)); var gusty = Flight(Gusty(0.5f));
+            Assert.True(smooth[30] > 0.5f && Spread(smooth, 20) < 0.05f, $"smooth {smooth[30]} spread {Spread(smooth, 20)}");      // hovers at one height for ever
+            Assert.True(gusty[39] < smooth[39] - 0.5f, "gusty ends at " + gusty[39] + " smooth at " + smooth[39]);       // the smooth one hovers for ever, the stirred one is let down
+        }
+
+        [Fact]
+        public void TurbulenceIsReplayableAndDoesNotAllocate()
+        {
+            Assert.Equal(Flight(Gusty(0.5f)), Flight(Gusty(0.5f)));
+            var air = Gusty(0.5f); var at = Above(1f);
+            for (int i = 0; i < 5; i++) air.VelocityAt(at);
+            long before = GC.GetAllocatedBytesForCurrentThread(); float sink = 0f;
+            for (int i = 0; i < 1000; i++) { air.Time = i * 0.01f; sink += air.VelocityAt(at).Y; }
+            Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 512); Assert.True(sink > -1e9f);
+        }
+
+        [Fact]
+        public void TurbulenceDataLoadsAndANegativeValueIsRejected()
+        {
+            var ok = Db(DefsJson.Replace("\"countFull\":4", "\"countFull\":4,\"turbulence\":0.5"));
+            ok.TryElement("fire", out var fire); Assert.Equal(0.5f, fire.PlumeTurbulence);
+            Db().TryElement("fire", out var plain); Assert.Equal(0f, plain.PlumeTurbulence);
+            var bad = DefinitionDb.Load(("t.json", new MemoryStream(Encoding.UTF8.GetBytes(DefsJson.Replace("\"countFull\":4", "\"countFull\":4,\"turbulence\":-1")))));
+            Assert.Contains(bad.Diagnostics, d => d.Code == "DEF048");
+        }
+
         [Fact]
         public void WindAloneMovesALightBodyAndNotAHeavyOne()
         {

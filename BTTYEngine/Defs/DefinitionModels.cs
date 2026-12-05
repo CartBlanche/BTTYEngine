@@ -31,6 +31,8 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("radius")] public float Radius { get; set; } = 0.5f;
         /// <summary>Burning cells in one column that give full strength.</summary>
         [JsonPropertyName("countFull")] public float CountFull { get; set; } = 4f;
+        /// <summary>Gust strength inside the plume as a fraction of speed: it wobbles what it carries and lets things fall out at the top. 0 (default) is a smooth steady updraft.</summary>
+        [JsonPropertyName("turbulence")] public float Turbulence { get; set; }
     }
 
     /// <summary>How far a burning thing warms what stands near it (optional, on an element such as fire). Absent or radius 0 means no radiant heat.</summary>

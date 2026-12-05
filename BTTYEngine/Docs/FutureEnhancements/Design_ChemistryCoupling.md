@@ -153,6 +153,9 @@ Stand by the campfire: steam, and the status line shows exposure, heat and wetne
 - Found while running it: taking the highest warm sample as the starting level put the flames at his head (the radius is wide). It is now the strongest sample.
 - Not built: patting does not put the fire out (a game decision), crates do not heat-ignite, no damage.
 
+### 4B.x Turbulence (added after the first demo)
+The first updraft was smooth, so a scrap rose until the plume faded and then hovered where its fall speed matched the air. The plume now has an optional `turbulence` (fraction of speed, default 0, 0.5 in the demo): `AirField.Gust` is a deterministic swirl (sums of sines in position and `AirField.Time`, set from the sim tick by `HeatSystem`), scaled by how much plume is at the point. The stirred region reaches half as high again as the updraft, so at the top the vertical gusts let scraps down and the sideways ones carry them out. Tests: steady when 0, deterministic, calm away from the fire, a smooth plume hovers and a stirred one lets the scrap down, no allocation, DEF048.
+
 ### 4C.7 Open questions (answered by the owner above)
 Resolved: no consequences beyond effect and flag; crates unchanged; burnt-out is a message and a flag.
 

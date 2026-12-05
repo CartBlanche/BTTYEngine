@@ -9,6 +9,8 @@ namespace BTTYEngine.Chemistry
     public struct PlumeProfile
     {
         public float Speed, Height, Radius, CountFull;
+        /// <summary>Strength of the gusts in the plume as a fraction of Speed (0 = a smooth steady updraft).</summary>
+        public float Turbulence;
         public bool Active => Speed > 0f && Height > 0f && Radius > 0f && CountFull > 0f;
     }
 
@@ -134,9 +136,17 @@ namespace BTTYEngine.Chemistry
         }
 
         /// <summary>The upward air speed at a point (world units per second). Zero with no heat, no profile, below the heat or away from it.</summary>
-        public float UpdraftAt(Vector3 p)
+        public float UpdraftAt(Vector3 p) => UpdraftAt(p, out _);
+
+        /// <summary>
+        /// As <see cref="UpdraftAt(Vector3)"/>, and also how much plume there is at the point (0 to 1), counting a margin above the top where the updraft has faded but
+        /// the air is still stirred. The gusts use it, so they are strongest in the plume and carry things out of it at the top.
+        /// </summary>
+        public float UpdraftAt(Vector3 p, out float presence)
         {
+            presence = 0f;
             if (_cols.Count == 0 || !Profile.Active) return 0f;
+            float pres = 0f;
             int cx = (int)MathF.Round(p.X / Voxel.SIZE), cz = (int)MathF.Round(p.Z / Voxel.SIZE);
             float sum = 0f;
             for (int dx = -Reach; dx <= Reach; dx++)
@@ -150,13 +160,17 @@ namespace BTTYEngine.Chemistry
                     float above = Math.Max(0f, h);
                     float plumeHeight = Profile.Height * MathF.Sqrt(Math.Max(1f, col.Power));
                     float decay = 1f - above / plumeHeight;
-                    if (decay <= 0f) continue;
+                    float stir = 1f - above / (plumeHeight * 1.5f);                  // the stirred air reaches half as high again as the updraft
+                    if (stir <= 0f) continue;
                     float sigma = Profile.Radius * (1f + above / Profile.Height);   // widens with height
                     float ddx = p.X - ix * Voxel.SIZE, ddz = p.Z - iz * Voxel.SIZE;
                     float side = MathF.Exp(-(ddx * ddx + ddz * ddz) / (2f * sigma * sigma));
                     float strength = Math.Min(1f, col.Power / Profile.CountFull);
+                    pres += strength * side * ramp * stir;
+                    if (decay <= 0f) continue;
                     sum += Profile.Speed * strength * side * ramp * decay;
                 }
+                presence = Math.Min(1f, pres);
             return Profile.Speed * (1f - MathF.Exp(-sum / Profile.Speed));          // several columns add, smoothly up to the full speed and no further
         }
     }
@@ -178,7 +192,7 @@ namespace BTTYEngine.Chemistry
         public void Add(IHeatSource source) { if (!_sources.Contains(source)) _sources.Add(source); }
         public bool Remove(IHeatSource source) => _sources.Remove(source);
 
-        public void Step(in SimStep step) { Rebuild(); ExposeBodies(step.Dt); }
+        public void Step(in SimStep step) { _air.Time = (float)(step.Tick % 12000000L * SimClock.BaseDt); Rebuild(); ExposeBodies(step.Dt); }
 
         /// <summary>Gives every body of the simulation the radiant heat at its feet, knees, waist and chest (or at its centre when it has no height).</summary>
         public void ExposeBodies(float dt)

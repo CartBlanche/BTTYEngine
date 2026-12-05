@@ -15,14 +15,36 @@ namespace BTTYEngine.Chemistry
         /// <summary>World units per second of wind for a chemistry wind strength of 1 (used by <see cref="FollowWind"/>).</summary>
         public float WindSpeedPerStrength { get; set; } = 3f;
 
-        public Vector3 VelocityAt(Vector3 position) => Wind + new Vector3(0f, Heat.UpdraftAt(position), 0f);
+        /// <summary>Seconds on the simulation clock, set by <see cref="HeatSystem"/> each step. The gusts move with it, so the same time and place always give the same air.</summary>
+        public float Time;
+
+        public Vector3 VelocityAt(Vector3 position)
+        {
+            float up = Heat.UpdraftAt(position, out float presence);
+            var v = Wind + new Vector3(0f, up, 0f);
+            float tu = Heat.Profile.Turbulence;
+            if (tu > 0f && presence > 0f) v += Gust(position, Time) * (tu * Heat.Profile.Speed * presence);
+            return v;
+        }
+
+        /// <summary>
+        /// A smooth swirl in each direction, between about -1 and 1: sums of sines of different frequencies in position and time (no tables, no allocation, the same answer
+        /// for the same inputs). Vertical gusts go both ways, so a scrap near the top of the plume is sometimes let down, and the sideways ones carry it out of the column.
+        /// </summary>
+        public static Vector3 Gust(Vector3 p, float t)
+        {
+            float gx = 0.55f * MathF.Sin(2.3f * p.Z + 1.9f * t + 0.7f * p.Y) + 0.45f * MathF.Sin(3.7f * p.Y - 2.6f * t + 1.1f * p.X);
+            float gz = 0.55f * MathF.Sin(2.1f * p.X - 1.7f * t + 0.9f * p.Y) + 0.45f * MathF.Sin(3.1f * p.Y + 2.9f * t + 1.3f * p.Z);
+            float gy = 0.55f * MathF.Sin(2.7f * p.X + 2.2f * t + 1.7f * p.Z) + 0.45f * MathF.Sin(3.3f * p.Z - 1.5f * t + 2.1f * p.Y);
+            return new Vector3(gx, gy, gz);
+        }
 
         /// <summary>Takes the wind from a chemistry simulation's direction and strength, so the same wind that biases fire also moves bodies.</summary>
         public void FollowWind(ChemistrySim sim) => Wind = sim.WindDirection * (sim.WindStrength * WindSpeedPerStrength);
 
         public void SetProfile(Defs.ElementDef element)
         {
-            Heat.Profile = element == null ? default : new PlumeProfile { Speed = element.PlumeSpeed, Height = element.PlumeHeight, Radius = element.PlumeRadius, CountFull = element.PlumeCountFull };
+            Heat.Profile = element == null ? default : new PlumeProfile { Speed = element.PlumeSpeed, Height = element.PlumeHeight, Radius = element.PlumeRadius, CountFull = element.PlumeCountFull, Turbulence = element.PlumeTurbulence };
             Heat.Radiant = element == null ? default : new RadiantProfile { Radius = element.RadiantRadius, Scale = element.RadiantScale };
         }
     }

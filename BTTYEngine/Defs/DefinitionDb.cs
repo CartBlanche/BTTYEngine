@@ -53,6 +53,7 @@ namespace BTTYEngine.Defs
         public float PlumeHeight { get; init; }
         public float PlumeRadius { get; init; }
         public float PlumeCountFull { get; init; }
+        public float PlumeTurbulence { get; init; }
         /// <summary>How far this element's heat reaches and how strongly it adds up: both zero when it gives no radiant heat.</summary>
         public float RadiantRadius { get; init; }
         public float RadiantScale { get; init; }
@@ -197,6 +198,7 @@ namespace BTTYEngine.Defs
                     if (pl.Speed > 0f && !(pl.Height > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF041", "plume height must be greater than 0.", pw));
                     if (pl.Speed > 0f && !(pl.Radius > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF042", "plume radius must be greater than 0.", pw));
                     if (pl.Speed > 0f && !(pl.CountFull > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF043", "plume countFull must be greater than 0.", pw));
+                    if (pl.Turbulence < 0f || float.IsNaN(pl.Turbulence) || float.IsInfinity(pl.Turbulence)) diags.Add(new Diagnostic(Severity.Error, "DEF048", "plume turbulence must be 0 or more.", pw));
                 }
                 var rd = e.Radiant;
                 if (rd != null)
@@ -206,7 +208,7 @@ namespace BTTYEngine.Defs
                     if (rd.Radius > 0f && !(rd.Scale > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF045", "radiant scale must be greater than 0.", rw));
                 }
                 elementDefs.Add(new ElementDef { Id = ElementId(name), Name = name, Tags = Mask(e.Tags),
-                    PlumeSpeed = pl?.Speed ?? 0f, PlumeHeight = pl?.Height ?? 0f, PlumeRadius = pl?.Radius ?? 0f, PlumeCountFull = pl?.CountFull ?? 0f,
+                    PlumeSpeed = pl?.Speed ?? 0f, PlumeHeight = pl?.Height ?? 0f, PlumeRadius = pl?.Radius ?? 0f, PlumeCountFull = pl?.CountFull ?? 0f, PlumeTurbulence = pl != null && pl.Turbulence > 0f ? pl.Turbulence : 0f,
                     RadiantRadius = rd?.Radius ?? 0f, RadiantScale = rd != null && rd.Radius > 0f ? rd.Scale : 0f });
             }
 
