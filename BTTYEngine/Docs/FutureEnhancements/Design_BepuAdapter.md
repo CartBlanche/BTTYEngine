@@ -1,0 +1,188 @@
+# Design: the BEPU adapter (real rigid-body physics for the voxel world)
+
+Status: design v0.1, no code yet. For review.
+Related: [Design_ChemistryCoupling.md](./Design_ChemistryCoupling.md) (sections 3, 4A, 4B), [Fluids.md](./Fluids.md), [EnginePlan_Master.md](./EnginePlan_Master.md), `BTTYEngine/Physics/`, `BTTYEngine/Fluids/FluidCoupler.cs`, `BTTYEngine/Chemistry/AirField.cs`
+
+## 1. Why, and where we are
+
+The Hero World crates, thrown items, grenades and debris are moved by small hand-written integrators in the demo (a velocity, a gravity constant, a ground-height check). That is why the demos do not "mimic real physics": nothing stacks, tumbles, rolls off a stair or slides on a wet step, and the couplers (`FluidCoupler`, `AirCoupler`) return forces that nothing real applies.
+
+What exists (read from the code, `BTTYEngine/Physics/`, 195 lines in all):
+
+| Piece | State |
+|---|---|
+| `PhysicsManager` | Creates a BEPU 2.4.0 `Simulation` with **zero gravity**, 4 velocity iterations, 1 substep, single threaded, one static `Instance`. Used only by the VoxelShooter side-scroller (`BaseEntity`, `Hero`, `EnemyController`). |
+| `PoseIntegratorCallbacks` | Global gravity vector (zero), added to every body's velocity. Vectorised and global: it cannot hold a force for one body without a lookup. |
+| `NarrowPhaseCallbacks` | Friction fixed at 0.2 for every pair, `PhysicsLayers.ShouldCollide` always true. Every contact manifold of every step calls `CollisionEventHandler.OnContact`. |
+| `CollisionEventHandler` | A `ConcurrentQueue` of `(BodyHandle, BodyHandle)`, enqueued for dynamic-dynamic pairs only, **every step a pair touches** (a resting crate floods it) and each enqueue allocates. No speed, no point, no material. |
+| Terrain | **None.** Voxels have no colliders at all. |
+
+So the adapter is mostly new: terrain, gravity, body lifecycle, friction and events, with the existing five files kept working for the side-scroller (section 9).
+
+## 2. Principles
+
+1. **One-way coupling, as everywhere else.** Chemistry, fluids and air publish facts; thin couplers turn them into accelerations; the adapter applies them. Physics never calls chemistry. Impacts and positions flow back as plain data.
+2. **The adapter is the only code that touches BEPU types.** Demos and game code hold an opaque `PhysicsBody` handle struct; BEPU types do not leak into game code or the other engine namespaces.
+3. **Fixed step on the shared clock.** Physics is an `ISimSystem` (divisor 2, 60 Hz, as the fluid is) so it cannot drift from chemistry and fluids, replays match, and rendering interpolates with `SimClock.Alpha`.
+4. **Zero garbage in the step.** No `ConcurrentQueue`, no LINQ, no closures, no per-step arrays; per-worker preallocated buffers and arrays that grow only during setup. Measured with `GC.GetAllocatedBytesForCurrentThread()`.
+5. **Workers read, the main thread writes.** Narrow-phase callbacks run on BEPU worker threads and may only read arrays the main thread filled before the step and write to their own event buffer.
+6. **Data, not code.** Densities, friction and restitution live in the definitions (`materials.json`); the adapter reads them through `DefinitionDb`.
+7. **Do not change existing public APIs unasked.** `PhysicsManager` keeps its constructor and zero-gravity default; the side-scroller must behave exactly as before. New behaviour is new classes (section 9).
+8. **Units.** World units treated as metres, y up, voxel size 0.5, as `FluidCoupler` and `AirCoupler` already do. Right-handed, -Z forward. Conversion between XNA and `System.Numerics` vectors is a free reinterpret (same layout), isolated in one helper.
+
+## 3. Terrain colliders
+
+Voxels need static collision. The world is 3D (stairs, overhangs, burnt holes), destructible, and changes through `VoxelWorld.VoxelChanged`.
+
+### 3.1 Options
+
+| Option | For | Against |
+|---|---|---|
+| A. One box static per surface voxel | Trivial; exact | Thousands of statics for a hill; every voxel face is a seam where a rolling body can catch on an internal edge (the "ghost bump"); broadphase churn |
+| **B. Per-chunk compound of greedily merged boxes** | Few shapes (a flat floor is one box); fewer seams; an edit rebuilds one chunk; exact to the voxel; box-box and box-sphere are BEPU's cheapest pairs | Seams remain between boxes where merging stops; rebuild cost on edit (small, section 3.3) |
+| C. Per-chunk triangle mesh from the render mesh | Smooth, seamless faces | Heavier to build and to collide; BEPU meshes are one-sided and need care for thin walls; a burnt-away voxel rebuilds a whole mesh |
+| D. Heightfield | Cheapest | No overhangs, stairs undersides, caves or bridges; wrong for this world |
+
+**Recommendation: B.** A chunk is 16 by 16 by 32 voxels. For each chunk, find solid voxels that have at least one open face (interior voxels need nothing), merge them into boxes by sweeping runs along X then growing across Z then Y (the usual greedy merge), and build one `Compound` static per chunk. One static per non-empty chunk, handle stored in a table indexed by chunk coordinate.
+
+Which voxels are solid: `VoxelWorld.CanCollideWith(VoxelType)` already answers this; the adapter uses it so the physics world agrees with what the hero walks on.
+
+### 3.2 When to build
+
+- **Lazy, by interest.** Build a chunk's collider only when a dynamic body's expanded bounds (position plus `velocity * dt * 2` plus its radius) overlap that chunk. Retire colliders after N seconds with no body near. A level of 25 by 25 chunks is never fully built.
+- **Guaranteed before the step.** The chunks a body needs this step are built synchronously before `Timestep`, so a fast body never falls through unbuilt ground. The per-frame time budget applies only to prefetching the neighbours and to rebuilds of chunks nobody is near.
+- **Worker thread builds the data, main thread touches BEPU.** The merge (flat arrays of box centre and size) may run on a worker; creating the shape and adding or replacing the static happens on the main thread. Rule 3 of the project.
+
+### 3.3 Edits
+
+`VoxelWorld.VoxelChanged` marks the chunk dirty (and its neighbour when the voxel is on a chunk edge, since merging looks across the boundary only for open faces). Dirty chunks rebuild before the next step if a body is near, otherwise within the budget. Replacing a static: remove the old static and its compound shape (BEPU does not free shapes for you; shapes are disposed explicitly, see section 5), add the new one. A burnt-out grass voxel becoming ash changes material, not shape, so it does not rebuild (only the per-chunk material table in 3.4 changes).
+
+### 3.4 Terrain material
+
+Friction and restitution depend on the voxel material (`friction`, `slipWet` already exist in `materials.json`). The compound keeps the merge **per material** (a box never spans two materials), and a static's child index maps to a material id through a small per-chunk table. The narrow phase asks "what material is the child I touched", which is a flat array lookup. See section 6.
+
+### 3.5 Open items for the terrain
+
+- Seams: boxes merged by greedy runs still have edges at every merge boundary. Expected to be fine at 0.5 voxels and rounded or spherical bodies; box crates sliding across a seam are the test (section 11). If it catches, the fallback is C for floors only.
+- Unit tests build a small world, drop a sphere and a box, assert they come to rest at the surface height and never below it.
+
+## 4. Gravity and per-body forces
+
+### 4.1 Gravity
+
+`PhysicsManager.Initialize` is zero-gravity because the side-scroller wanted that. The adapter creates its own `Simulation` through a new constructor path with gravity (0, -9.81, 0) from configuration. Per-body gravity scale (a floating balloon, a glider, a kinematic body) is a per-body float read in the integrator callback.
+
+### 4.2 Why couplers return accelerations, and how to apply them
+
+BEPU's integrator callbacks are vectorised: they receive a block of body *indices* and positions as `Vector<float>` lanes. A per-body force from `AirCoupler` or `FluidCoupler` cannot be computed there without reaching into chemistry and fluids from a SIMD callback (and from worker threads).
+
+Chosen approach: **before each `Timestep` the main thread loops over the adapter's dynamic bodies** (dozens, not thousands), calls the couplers, and applies the result as `velocity += acceleration * dt` (and angular for fluid torque) through `BodyReference.Velocity`. Straightforward, allocation-free, deterministic, and the couplers stay physics-engine independent.
+
+Facts that matter, checked against the BEPU 2.4.0 documentation: `ApplyImpulse` and `ApplyLinearImpulse` **do not wake a sleeping body**. A resting scrap lifted by a plume must be awakened explicitly (`Simulation.Awakener.AwakenBody`) when the coupler returns a non-zero acceleration above a small threshold; otherwise a paper scrap sleeping on the logs stays asleep in a gale. The adapter owns this rule: it wakes a body only when a coupler acts on it above a threshold, so a calm world still sleeps.
+
+If the body count ever reaches thousands, the alternative is a per-handle array of acceleration written by the main thread and gathered inside `IntegrateVelocity` through the body index to handle map. That is a later optimisation, not needed now.
+
+### 4.3 What the adapter does each step (order)
+
+1. Build any terrain colliders needed (3.2), apply queued add and remove requests (5).
+2. Refresh the per-body friction array (6).
+3. Run the couplers: air drag, fluid buoyancy and drag; wake bodies they act on.
+4. `Timestep(dt)`.
+5. Drain the event buffers (7), write poses back for the game to read, sync `ChemistryBody.Position`, run the removals queued during the step.
+
+## 5. Body lifecycle
+
+### 5.1 The handle
+
+Game code gets a small struct `PhysicsBody { int Id; }` backed by slot arrays in the adapter (position, rotation, velocity read on demand; the BEPU `BodyHandle`, the shape index, the owner tag, a flag set). Ids are reused with a generation count so a stale handle is detected, not dereferenced.
+
+### 5.2 Creation
+
+`Create(in BodySpec)`: shape (sphere, box, capsule from the spec), mass from **density times volume** (`MaterialDef.Density` already exists), friction material id, linear and angular damping, gravity scale, continuous detection for small fast bodies (thrown items, grenades; voxels are 0.5 wide), initial pose and velocity, an optional `ChemistryBody` to keep in sync, an optional owner `object`. Creation requests are queued and applied at the start of the step, never during.
+
+### 5.3 Removal and ownership
+
+Everything that BEPU does not own is owned by the adapter and freed together: the body, its shape (`Simulation.Shapes.Remove`), its slot. Bodies are removed **after** the step (never from inside a callback or while workers run). `Dispose` of the adapter removes everything and clears the buffer pool. The side-scroller's `BaseEntity.DestroyPhysics` is unaffected.
+
+### 5.4 Limits and cleanup
+
+A configurable cap on dynamic bodies (default 256); when the cap is hit the oldest *debris* body (flagged expendable) is recycled before a request fails. Bodies that fall below the world floor or far outside the loaded area are removed and reported to the owner. Burnt-out chemistry bodies (`ChemistryBody.Burnt` with `burnsInto`) may swap material and density on the fly; the adapter exposes `SetMaterial`.
+
+### 5.5 Kinematic bodies (the hero)
+
+The hero is animated procedurally, not simulated. He gets a **kinematic** capsule the controller moves every frame (velocity set so BEPU resolves pushes against crates correctly), so he shoves a crate and a crate does not move him. Whether the hero is ever pushed (a rolling boulder) is a game decision; the adapter exposes a one-way force on request.
+
+## 6. Friction and materials (per-body friction array)
+
+Surface grip (design 4A) already computes a friction coefficient per surface point from material, wetness and slick (`ChemistryGripProbe`, `IGripProbe.TryGrip`). A physics body should slide on a wet or soapy stair for the same reason the hero does.
+
+- **Main thread, once per step:** for each dynamic body, probe the grip at the cell below it (`TryGrip`), then store `mu[bodyIndex]` in a flat array together with the body's own material friction. The probe reads chemistry state; nothing writes it during the physics step, so it is deterministic.
+- **Narrow phase (worker):** `ConfigureContactManifold` reads only that array (and, for terrain, the static material table of 3.4): `FrictionCoefficient = combine(mu[A], mu[B])`, restitution from the two material entries. No dictionary lookups, no chemistry calls, no allocation on worker threads.
+- Combination rule: product of the two coefficients' square roots by default (geometric mean), configurable. Wet makes both bodies slide because the surface film is on both.
+- Held-object grip (a wet stone is harder to pick up, a soapy one harder still) is **not** part of this; it needs the blended pick-up design and consumes the same `mu`.
+
+## 7. Collision events
+
+Replaces the current handler. What is wrong now: a resting contact reports every step, the queue allocates, there is no impact speed, no point, no material, and terrain contacts are not reported at all (`ChemistryBody` documents that BEPU reports no terrain contacts; in fact `ConfigureContactManifold` is called for dynamic-static pairs, it was simply filtered out).
+
+### 7.1 What an event is
+
+A blittable struct `ImpactEvent { PhysicsBody A, B; Vector3 Point; Vector3 Normal; float ApproachSpeed; byte MaterialA, MaterialB; }`. `B` is none for terrain, with the terrain material from 3.4.
+
+### 7.2 How it is gathered
+
+- In `ConfigureContactManifold` the worker computes the approach speed along the contact normal from the two bodies' velocities (read-only, before the solver changes them) and the contact point from the manifold (`GetContact`, offset relative to A).
+- A pair reports **only when** the approach speed is above a threshold (`minImpactSpeed`, data), and **at most once per cooldown** for the same pair (a small per-body "last reported step" array, indexed by handle, written by the worker that owns the pair; each pair is processed by exactly one worker per step, so no locking).
+- Events go into **one preallocated buffer per worker** (fixed capacity, dropped and counted when full). The main thread merges them in worker-index order after the step. Deterministic, no allocation, no queue.
+
+### 7.3 Consumers
+
+- **Impact sparks (design 3):** `ChemistryImpactCoupler` reads events, looks up the two materials, and a rule with effect `spark` (source material, target material, `minSpeed`, `chance`) ignites the contact cell. Rule 3 holds: it is data on the rule table, and a materials-act-on-materials special case is not created.
+- Audio and particles (thud, dust) by speed and material, game side.
+- Damage, if a game wants it, reads the same event.
+
+## 8. Chemistry, fluid and air interplay
+
+- `ChemistryBody.Position` follows the physics pose each step for bodies that have one, so a burning crate that is thrown or pushed keeps burning where it lands. A body that is burning heats the air (`ChemistryHeat` already supports `PointHeat`); a plume lifts light bodies through the coupling in 4.2.
+- Fluids: `FluidCoupler.Evaluate` samples the body's shape; the adapter feeds it position, velocity, angular velocity and the sample points of the shape and applies buoyancy, drag and torque (the same step 3 of 4.3).
+- Wind: `AirField.Wind` already moves light bodies through `AirCoupler`.
+- Sleeping: a body sleeping in a still, dry, cool place costs nothing. Anything that can act on it (air above a threshold, water, a collision) wakes it through the adapter.
+
+## 9. Compatibility with the side-scroller and project layout
+
+- `PhysicsManager`, `NarrowPhaseCallbacks`, `PoseIntegratorCallbacks`, `CollisionEventHandler`, `PhysicsLayers` keep their public shape and the side-scroller keeps working untouched. The new adapter lives in new files (`BTTYEngine/Physics/Voxel/`: `VoxelPhysics`, `TerrainColliders`, `PhysicsBody`, `BodySpec`, `ImpactEvents`, plus a narrow-phase struct of its own that reads the friction and material arrays). It uses its own `Simulation`, so the two cannot interfere.
+- No change to `PhysicsManager.Instance` behaviour. Whether to later fold the side-scroller onto the adapter is a separate decision.
+- Tests live in `Tests/BTTYEngine.Tests` (the engine project already references BEPU), headless, no graphics.
+
+## 10. Build order (each step ships with tests and a demo run)
+
+1. **P1 Terrain and gravity.** `VoxelPhysics` with lazy per-chunk merged compound statics, gravity, a fixed-step `ISimSystem`, one body type (box and sphere). Tests: rests on the surface; falls into a hole when a voxel is removed; stairs; allocation after warm-up.
+2. **P2 Lifecycle.** `PhysicsBody`, `BodySpec`, density from material, removal after step, caps, cleanup, kinematic hero capsule.
+3. **P3 Friction array.** Per-body friction fed by `ChemistryGripProbe`; test: a box slides farther on a soaped stair than a dry one.
+4. **P4 Events.** Preallocated per-worker buffers, threshold and cooldown, terrain contacts; test: a resting crate emits none, a dropped one emits one with the right speed.
+5. **P5 Impact sparks.** `spark` rule effect and the coupler; hitting stone with metal lights dry grass, not wet.
+6. **P6 Couplers on rigid bodies.** Plume and wind on scraps (including waking), buoyancy on crates in the stream.
+7. **P7 Hero World migration.** Crates, thrown items, grenades and scraps move to the adapter; the hand-written integrators are deleted. Demo run to compare.
+
+## 11. Risks and tests that decide them
+
+| Risk | Test |
+|---|---|
+| Seams catch a sliding box | A box pushed across a flat floor of merged boxes keeps its speed within a tolerance; if not, fall back for floors |
+| Tunnelling through a 0.5 voxel | A fast small body thrown at a wall at 30 units a second stops at it (continuous detection) |
+| Replays diverge | Same seed and inputs give the same poses after N steps; include a physics hash in the state check |
+| Allocation | `GC.GetAllocatedBytesForCurrentThread()` over 300 steps with 50 bodies after warm-up is below a small bound |
+| Rebuild spikes | An edit in a chunk with bodies near rebuilds within the frame; many edits are budgeted; time reported through telemetry |
+| Sleeping bodies ignore forces | A sleeping scrap above a fire wakes and rises; one far away stays asleep |
+
+## 12. Questions for review
+
+Numbered once, for the whole document.
+
+1. **Terrain shape (3.1).** Agree with B (merged boxes per chunk), with C held back as a floor-only fallback if seams show?
+2. **Lazy colliders (3.2).** Agree that colliders exist only near dynamic bodies and are built synchronously for chunks bodies are entering?
+3. **Step rate (principle 3).** 60 Hz physics (divisor 2) like the fluid, or 120 Hz for better stacking at the cost of CPU? Recommendation: 60 Hz with 2 substeps.
+4. **Hero (5.5).** A kinematic capsule that pushes crates and is never pushed back. Is that the right default for the Hero World?
+5. **Body cap (5.4).** 256 dynamic bodies with oldest-debris recycling. Reasonable for the demos and a game?
+6. **Friction combine (6).** Geometric mean of the two coefficients. Acceptable, or should the lower of the two win?
+7. **Scope.** Build P1 to P4 first and stop for a demo (crates, items and scraps on real physics, stairs included), then P5 to P7?
