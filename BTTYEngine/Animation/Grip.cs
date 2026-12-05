@@ -50,6 +50,8 @@ namespace BTTYEngine.Animation
         public float KSpeed { get; set; } = 0.07f;
         /// <summary>Extra grip needed per radian per second of turning, per multiple of <see cref="ReferenceSpeed"/>.</summary>
         public float KTurn { get; set; } = 0.04f;
+        /// <summary>The turn rate (radians per second) beyond which turning harder asks for no more grip. A game that snaps the heading round would otherwise slip on every turn.</summary>
+        public float MaxTurnRate { get; set; } = 3f;
         /// <summary>Extra grip needed per unit of downward gradient (a negative gradient, going up, reduces it).</summary>
         public float SlopeK { get; set; } = 0.20f;
         /// <summary>The walking speed (world units per second) that counts as 1.</summary>
@@ -58,7 +60,7 @@ namespace BTTYEngine.Animation
         public float Needed(float speed, float turnRate, float gradientDown)
         {
             float r = Math.Max(0f, speed) / Math.Max(0.01f, ReferenceSpeed);
-            return Math.Max(0f, Base + KSpeed * r + KTurn * Math.Abs(turnRate) * r + SlopeK * gradientDown);
+            return Math.Max(0f, Base + KSpeed * r + KTurn * Math.Min(Math.Abs(turnRate), MaxTurnRate) * r + SlopeK * gradientDown);
         }
 
         /// <summary>The speed at which the grip needed equals <paramref name="mu"/>. 0 when even creeping slips; infinity when nothing speeds it up.</summary>
@@ -66,7 +68,7 @@ namespace BTTYEngine.Animation
         {
             float room = mu - Base - SlopeK * gradientDown;
             if (room <= 0f) return 0f;
-            float perUnit = (KSpeed + KTurn * Math.Abs(turnRate)) / Math.Max(0.01f, ReferenceSpeed);
+            float perUnit = (KSpeed + KTurn * Math.Min(Math.Abs(turnRate), MaxTurnRate)) / Math.Max(0.01f, ReferenceSpeed);
             return perUnit <= 0f ? float.PositiveInfinity : room / perUnit;
         }
     }

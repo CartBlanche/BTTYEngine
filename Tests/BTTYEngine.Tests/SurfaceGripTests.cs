@@ -214,6 +214,14 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void TurningHarderThanTheCapAsksForNoMoreGrip()
+        {
+            var m = new SlipModel();
+            Assert.Equal(m.Needed(3f, m.MaxTurnRate, 0f), m.Needed(3f, 50f, 0f));
+            Assert.True(m.Needed(3f, 1f, 0f) < m.Needed(3f, 3f, 0f));
+        }
+
+        [Fact]
         public void NeededGripAtTheSlipSpeedEqualsTheGripThereIs()
         {
             var m = new SlipModel();

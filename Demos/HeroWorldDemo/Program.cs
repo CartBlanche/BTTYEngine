@@ -97,7 +97,7 @@ namespace HeroWorldDemo
         // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
         // Surface grip: each footfall is checked against the grip under it; the engine reports a slip, the game decides what it means (here only a message).
-        readonly SlipMonitor _slip = new SlipMonitor(); readonly FootfallDetector _footfalls = new FootfallDetector(); IGripProbe _grip; float _prevYaw, _turnRate;
+        readonly RunPosture _run = new RunPosture(); readonly SlipMonitor _slip = new SlipMonitor(); readonly FootfallDetector _footfalls = new FootfallDetector(); IGripProbe _grip; float _prevYaw, _turnRate;
         float[] _wet => Me.Wet; float _dt = 1f / 60f; readonly SimRng _rng = SimRng.ForStream(5, "drips");
         const float DryTime = 30f;                                   // seconds for a soaked part to dry completely
         float AverageWet() { float t = 0; foreach (var w in _wet) t += w; return t / _wet.Length; }
@@ -148,7 +148,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float _stopX = float.NaN; int _exitAt = -1; float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold; bool _wetStairs, _soapStairs; float _speedMul = 1f;
+        float _stopX = float.NaN; int _exitAt = -1; float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold; bool _wetStairs, _soapStairs, _runFlag; float _speedMul = 1f;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -172,6 +172,7 @@ namespace HeroWorldDemo
             if (arg == "--lit") { _startLit = true; return true; }                // start with the torch lit
             if (arg == "--wet-stairs") { _wetStairs = true; return true; }         // keep the stairs wet (water lowers their grip; a fast footfall on them slips)
             if (arg == "--speed") { _speedMul = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }   // walking speed multiplier (a test aid: there is no run yet)
+            if (arg == "--run") { _runFlag = true; return true; }                 // run all the time (Shift runs)
             if (arg == "--soap-stairs") { _soapStairs = true; return true; }       // keep the stairs soapy (grip lower still)
             if (arg == "--wet") { _startWet = true; return true; }                // start soaked (to watch the drying)
             if (arg == "--wade") { _wade = true; return true; }                    // start on the east bank and walk west through the stream (for screenshots)
@@ -750,6 +751,8 @@ namespace HeroWorldDemo
             _aimTarget = aimAt;
             bool aiming = aimAt.HasValue;
 
+            // Shift runs: the walk played faster with a forward lean and bent elbows. Not while sitting, burdened, picking up or wading deep.
+            _run.Update(dt, (k.IsKeyDown(Keys.LeftShift) || k.IsKeyDown(Keys.RightShift) || _runFlag) && move != Vector2.Zero && !_sitting && !_picking && !_placing && !Granted("movement.burdened") && _waterDepth < 0.5f);
             _moving = false; var posBefore = _pos;
             _grade.Update(_probe, _pos, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw)), dt);                     // the gradient ahead: stairs flags, speed factor, lean
             if (!_sitting && move != Vector2.Zero)
@@ -763,7 +766,7 @@ namespace HeroWorldDemo
                     _moving = true;
                     float surface = WaterSurfaceAt(_pos.X, _pos.Z);
                     _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - _lastGround);
-                    _curSpeed = Speed * _speedMul * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f) * (_footLock ? _grade.SpeedFactor : 1f);
+                    _curSpeed = Speed * _speedMul * _run.Scale * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f) * (_footLock ? _grade.SpeedFactor : 1f);
                     var step = move * _curSpeed * dt;      // wading is slower the deeper it gets
                     // Try the full move, then each axis alone so the hero slides along walls.
                     if (Walkable(_pos.X + step.X, _pos.Z + step.Y, _lastGround)) { _pos.X += step.X; _pos.Z += step.Y; }
@@ -834,7 +837,7 @@ namespace HeroWorldDemo
             if (!_footLock && _moving && !_sitting && !_picking && !_placing && Me.WalkContacts.NaturalSpeed > 0.01f) Me.Pacer.Update(_dt, _probe, Me.Predictor, Me.WalkContacts, Root, _walk.Time, Math.Max(0.1f, _walk.TimeScale), _rootVel, Scale, true);
             else Me.Pacer.Reset();
             UpdateSlip();
-            foreach (var actor in _actors) actor.Walk.TimeScale = (actor == Me && !_footLock ? actor.Pacer.RateScale : 1f) * ( _footLock && actor.WalkContacts.NaturalSpeed > 0.01f ? Math.Clamp(_curSpeed / actor.WalkContacts.NaturalSpeed, 0.35f, 2.2f) * (_moving ? actor.FootSolver.RateScale : 1f) : 1f);
+            foreach (var actor in _actors) actor.Walk.TimeScale = (actor == Me && !_footLock ? actor.Pacer.RateScale * _run.Scale : 1f) * ( _footLock && actor.WalkContacts.NaturalSpeed > 0.01f ? Math.Clamp(_curSpeed / actor.WalkContacts.NaturalSpeed, 0.35f, 2.2f) * (_moving ? actor.FootSolver.RateScale : 1f) : 1f);
             // The sit layers follow the lowering (legs first, then the hands settle on the thighs) instead of easing in on their own clock.
             bool sitLayers = _sitPhase >= SitPhase.Lower; float es = Ease(_sitS), hands = Math.Clamp((es - 0.55f) / 0.45f, 0f, 1f); hands = hands * hands * (3f - 2f * hands);
             float sitBlend = _sitPhase == SitPhase.Seated ? 0.35f : 0.04f;
@@ -1112,6 +1115,7 @@ namespace HeroWorldDemo
         // Rebuilds everything: terrain (burnt grass, a burnt chair), water, crates, items, torch, wetness and the hero.
         void ResetWorld()
         {
+            _run.Reset();
             if (_sitPhase != SitPhase.None) { _sitPhase = SitPhase.None; _sitS = 0f; _flags.Remove("seated"); _flags.Add("standing"); }
             _held = null; _flags.Add("handsFree"); _pickPhase = PickPhase.None; _reachW = 0f;
             for (int x = 0; x < 48; x++) for (int y = 0; y < 32; y++) for (int z = 0; z < 48; z++)
@@ -1415,7 +1419,7 @@ namespace HeroWorldDemo
         // One check per footfall: the foot that has just touched down, the speed and turn the hero has, the slope there and the grip there.
         void UpdateSlip()
         {
-            if (_frame % 60 == 0) { if (_wetStairs) CoatStairs("water"); if (_soapStairs) CoatStairs("soap"); }
+            if (_frame % 10 == 0) { if (_wetStairs) CoatStairs("water"); if (_soapStairs) CoatStairs("soap"); }
             _turnRate = _dt > 0f ? MathHelper.WrapAngle(_yaw - _prevYaw) / _dt : 0f; _prevYaw = _yaw;
             var c = Me.WalkContacts;
             if (!_moving || _sitting || c == null || c.CycleSeconds < 0.1f) { _footfalls.Reset(); return; }
@@ -1537,6 +1541,7 @@ namespace HeroWorldDemo
                     _pose.RootTranslation += new Vector3(0, -1.2f * crouch, 0);
                 }
             }
+            if (!_sitting) _run.Apply(_pose, _spine, _rig.IndexOf("elbowL"), _rig.IndexOf("elbowR"), _held == null);
             _leanW += ((_footLock && ((FootStepSolver)Me.FootSolver).FeetOnOneStep ? 0f : 1f) - _leanW) * Math.Min(1f, _dt / 0.25f);       // feet together on a step is standing on the flat: no lean
             if (_footLock && !_sitting && MathF.Abs(_grade.LeanPitch * _leanW) > 1e-4f)
             {
@@ -1678,7 +1683,7 @@ namespace HeroWorldDemo
         protected override IEnumerable<string> OverlayLines()
         {
             yield return "HERO WORLD (stairs, items, water, fire)";
-            yield return _sitPhase switch { SitPhase.Approach => "walking to the chair (F or move to cancel)", SitPhase.Turn => "turning to sit", SitPhase.Lower => "sitting down", SitPhase.Raise => "standing up", SitPhase.Seated => "sitting (F or move to stand)", _ => Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? "walking" : "standing" };
+            yield return _sitPhase switch { SitPhase.Approach => "walking to the chair (F or move to cancel)", SitPhase.Turn => "turning to sit", SitPhase.Lower => "sitting down", SitPhase.Raise => "standing up", SitPhase.Seated => "sitting (F or move to stand)", _ => Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? (_run.Running ? "running" : "walking") : "standing" };
             yield return $"body: {(_who == 0 ? "adult" : "child")}   " + (_held != null ? $"holding {_held.Id}" : "hands free");
             yield return $"torch: {(_items.Any(i => i.Id == "stick1") && _torchLit ? $"lit ({_torchFuel:0}s)" : "unlit")}   fire cells {_adapter.ActiveEmitters}";
             yield return $"water {_waterDepth:0.00}  wetness {AverageWet():0.00}{(_flags.Contains("wet") ? " (wet)" : "")}";

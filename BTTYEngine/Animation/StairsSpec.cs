@@ -40,6 +40,7 @@ namespace BTTYEngine.Animation
         public float SlipTurn { get; set; } = 0.04f;
         public float SlipSlope { get; set; } = 0.20f;
         public float SlipReferenceSpeed { get; set; } = 2.4f;
+        public float SlipMaxTurn { get; set; } = 3f;
 
         /// <summary>The spec for a package's params: defaults, with each present key (named as the property, first letter lower case) applied.</summary>
         public static StairsSpec From(IReadOnlyDictionary<string, float> p)
@@ -49,6 +50,7 @@ namespace BTTYEngine.Animation
             void Get(string k, ref float v) { if (p.TryGetValue(k, out var x)) v = x; }
             float pm = s.PacerMaxScale, em = s.EntryMargin, ef = s.EntryFootFraction, af = s.AngleFadeStart, ae = s.AngleFadeEnd, ar = s.ApproachRange; Get("pacerMaxScale", ref pm); Get("entryMargin", ref em); Get("entryFootFraction", ref ef); Get("angleFadeStart", ref af); Get("angleFadeEnd", ref ae); Get("approachRange", ref ar);
             s.PacerMaxScale = pm; s.EntryMargin = em; s.EntryFootFraction = ef; s.AngleFadeStart = af; s.AngleFadeEnd = ae; s.ApproachRange = ar;
+            float smt = s.SlipMaxTurn; Get("slipMaxTurn", ref smt); s.SlipMaxTurn = smt;
             float sb = s.SlipBase, sp = s.SlipSpeed, st = s.SlipTurn, sl = s.SlipSlope, sr = s.SlipReferenceSpeed;
             Get("slipBase", ref sb); Get("slipSpeed", ref sp); Get("slipTurn", ref st); Get("slipSlope", ref sl); Get("slipReferenceSpeed", ref sr);
             s.SlipBase = sb; s.SlipSpeed = sp; s.SlipTurn = st; s.SlipSlope = sl; s.SlipReferenceSpeed = sr;
@@ -65,7 +67,7 @@ namespace BTTYEngine.Animation
             solver.ApproachMarkUp = EntryMarkUp; solver.ApproachMarkDown = EntryMarkDown; solver.ApproachMaxScale = ApproachMaxScale;
             solver.StopUp = StopUp >= 0.5f ? StopStyle.FeetTogether : StopStyle.OneFootPerStep; solver.StopDown = StopDown >= 0.5f ? StopStyle.FeetTogether : StopStyle.OneFootPerStep; solver.SettleSeconds = SettleSeconds;
         }
-        public void ApplyTo(SlipModel m) { m.Base = SlipBase; m.KSpeed = SlipSpeed; m.KTurn = SlipTurn; m.SlopeK = SlipSlope; m.ReferenceSpeed = SlipReferenceSpeed; }
+        public void ApplyTo(SlipModel m) { m.Base = SlipBase; m.KSpeed = SlipSpeed; m.KTurn = SlipTurn; m.SlopeK = SlipSlope; m.ReferenceSpeed = SlipReferenceSpeed; m.MaxTurnRate = SlipMaxTurn; }
         public void ApplyTo(ApproachPacer pacer) { pacer.MaxScale = PacerMaxScale; pacer.EntryMargin = EntryMargin; pacer.FootFraction = EntryFootFraction; pacer.AngleFadeStart = AngleFadeStart; pacer.AngleFadeEnd = AngleFadeEnd; pacer.Range = ApproachRange; }
         public void ApplyTo(TerrainGrade grade)
         {
