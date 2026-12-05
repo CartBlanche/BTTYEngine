@@ -45,6 +45,11 @@ namespace BTTYEngine.Defs
         public byte Id { get; init; }
         public string Name { get; init; }
         public ulong Tags { get; init; }
+        /// <summary>The updraft above this element when it burns: all zero when it has none.</summary>
+        public float PlumeSpeed { get; init; }
+        public float PlumeHeight { get; init; }
+        public float PlumeRadius { get; init; }
+        public float PlumeCountFull { get; init; }
     }
 
     public sealed class RuleDef
@@ -178,7 +183,17 @@ namespace BTTYEngine.Defs
             foreach (var name in elementNames.Take(MaxIds))
             {
                 var e = elements.First(x => x.e?.Id == name).e;
-                elementDefs.Add(new ElementDef { Id = ElementId(name), Name = name, Tags = Mask(e.Tags) });
+                var pl = e.Plume;
+                if (pl != null)
+                {
+                    string pw = $"element '{name}' plume";
+                    if (pl.Speed < 0f || float.IsNaN(pl.Speed) || float.IsInfinity(pl.Speed)) diags.Add(new Diagnostic(Severity.Error, "DEF040", "plume speed must be 0 or more.", pw));
+                    if (pl.Speed > 0f && !(pl.Height > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF041", "plume height must be greater than 0.", pw));
+                    if (pl.Speed > 0f && !(pl.Radius > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF042", "plume radius must be greater than 0.", pw));
+                    if (pl.Speed > 0f && !(pl.CountFull > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF043", "plume countFull must be greater than 0.", pw));
+                }
+                elementDefs.Add(new ElementDef { Id = ElementId(name), Name = name, Tags = Mask(e.Tags),
+                    PlumeSpeed = pl?.Speed ?? 0f, PlumeHeight = pl?.Height ?? 0f, PlumeRadius = pl?.Radius ?? 0f, PlumeCountFull = pl?.CountFull ?? 0f });
             }
 
             var materialDefs = new List<MaterialDef>();

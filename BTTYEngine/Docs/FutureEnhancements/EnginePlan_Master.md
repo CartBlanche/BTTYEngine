@@ -652,3 +652,5 @@ Left open on this feature (owner to schedule):
 - A game-facing flag when a slip happens (for Osmosis rules); today the demo only shows a message.
 - A real run (flight phase, own clip and contacts, gait switching by speed).
 - Slip constants are first guesses; tune by feel as package data.
+
+Updraft version 1 (air field and plume) is built: `HeatField`, `AirField`, `AirCoupler`, `HeatSystem`, plume data on the fire element, tests in `AirFieldTests.cs`, and in the Hero World (P drops paper scraps over the campfire). It acts on hand-integrated light bodies. Next in the agreed order: write the BEPU adapter design (terrain colliders, gravity, body lifecycle, friction array, collision events), then impact sparks, per-body friction and the plume on rigid bodies. Not yet done: turbulence, ash flakes from burn-out, a plume that bends foliage.

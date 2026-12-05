@@ -16,6 +16,20 @@ namespace BTTYEngine.Defs
     {
         [JsonPropertyName("id")] public string Id { get; set; }
         [JsonPropertyName("tags")] public List<string> Tags { get; set; }
+        [JsonPropertyName("plume")] public PlumeEntry Plume { get; set; }
+    }
+
+    /// <summary>How hot air rises above something burning (optional, on an element such as fire). Absent or speed 0 means no updraft.</summary>
+    public sealed class PlumeEntry
+    {
+        /// <summary>Upward air speed in world units per second at full strength.</summary>
+        [JsonPropertyName("speed")] public float Speed { get; set; }
+        /// <summary>How far the plume reaches above one burning cell, in world units (it grows with the square root of the burning cells in a column).</summary>
+        [JsonPropertyName("height")] public float Height { get; set; } = 1f;
+        /// <summary>Width of the plume at its base, in world units; it widens with height.</summary>
+        [JsonPropertyName("radius")] public float Radius { get; set; } = 0.5f;
+        /// <summary>Burning cells in one column that give full strength.</summary>
+        [JsonPropertyName("countFull")] public float CountFull { get; set; } = 4f;
     }
 
     public sealed class MaterialEntry

@@ -1,6 +1,6 @@
 {
   "elements": [
-    { "id": "fire",  "tags": ["hot"] },
+    { "id": "fire",  "tags": ["hot"], "plume": { "speed": 4, "height": 1.2, "radius": 0.5, "countFull": 4 } },
     { "id": "water", "tags": ["wet"] },
     { "id": "petrol", "tags": ["liquid", "accelerant"] },
     { "id": "soap",  "tags": ["liquid", "slippery"] }

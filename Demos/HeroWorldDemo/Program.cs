@@ -97,7 +97,7 @@ namespace HeroWorldDemo
         // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
         // Surface grip: each footfall is checked against the grip under it; the engine reports a slip, the game decides what it means (here only a message).
-        readonly RunPosture _run = new RunPosture(); readonly SlipMonitor _slip = new SlipMonitor(); readonly FootfallDetector _footfalls = new FootfallDetector(); IGripProbe _grip; float _prevYaw, _turnRate;
+        readonly AirField _air = new AirField(); HeatSystem _heat; PointHeat _campHeat, _torchHeat; readonly RunPosture _run = new RunPosture(); readonly SlipMonitor _slip = new SlipMonitor(); readonly FootfallDetector _footfalls = new FootfallDetector(); IGripProbe _grip; float _prevYaw, _turnRate;
         float[] _wet => Me.Wet; float _dt = 1f / 60f; readonly SimRng _rng = SimRng.ForStream(5, "drips");
         const float DryTime = 30f;                                   // seconds for a soaked part to dry completely
         float AverageWet() { float t = 0; foreach (var w in _wet) t += w; return t / _wet.Length; }
@@ -148,7 +148,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        float _stopX = float.NaN; int _exitAt = -1; float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold; bool _wetStairs, _soapStairs, _runFlag; float _speedMul = 1f;
+        float _stopX = float.NaN; int _exitAt = -1; float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold; bool _wetStairs, _soapStairs, _runFlag; int _scrapsAt = -1; float _speedMul = 1f;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
@@ -172,6 +172,7 @@ namespace HeroWorldDemo
             if (arg == "--lit") { _startLit = true; return true; }                // start with the torch lit
             if (arg == "--wet-stairs") { _wetStairs = true; return true; }         // keep the stairs wet (water lowers their grip; a fast footfall on them slips)
             if (arg == "--speed") { _speedMul = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }   // walking speed multiplier (a test aid: there is no run yet)
+            if (arg == "--scraps") { _scrapsAt = int.Parse(next()); return true; }   // drop paper scraps over the campfire at this frame (the P key, for tests)
             if (arg == "--run") { _runFlag = true; return true; }                 // run all the time (Shift runs)
             if (arg == "--soap-stairs") { _soapStairs = true; return true; }       // keep the stairs soapy (grip lower still)
             if (arg == "--wet") { _startWet = true; return true; }                // start soaked (to watch the drying)
@@ -333,6 +334,11 @@ namespace HeroWorldDemo
             _crateSamples = FluidCoupler.BoxSamples(new Vector3(CrateRadius), 5);
             Clock.Add(_fluid);          // water first, then chemistry reads it
             Clock.Add(_chem);
+            // Hot air: burning cells, the campfire and the lit torch heat the air above them; light bodies are carried up (the fire element's plume is data).
+            if (_defs.TryElement("fire", out var fireEl)) _air.SetProfile(fireEl);
+            _heat = new HeatSystem(_air, _chem); _heat.Add(new ChemistryHeat(_chem));
+            _heat.Add(_campHeat = new PointHeat(CampPos + new Vector3(0f, 0.15f, 0f), 6f)); _heat.Add(_torchHeat = new PointHeat(Vector3.Zero, 2f) { Enabled = false });
+            Clock.Add(_heat);
             _fire = new FireManager(Seed, setAsInstance: false); _adapter = new FireVisualAdapter(); _tint = new VoxelTint();
             _chem.BurningChanged += (x, y, z, on) => _tint.Burning(World, x, y, z, on);
             _chem.CoatingChanged += (x, y, z, wet, soaked) => _tint.Coating(World, x, y, z, wet, soaked);
@@ -630,6 +636,8 @@ namespace HeroWorldDemo
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
             // B wets the stairs, N makes them soapy, V dries them (and stops the keeping-wet). Wet and soap are kept topped up so they last while testing.
+            // P drops paper scraps above the campfire (light: the hot air carries them up). A scrap is 4 grams and 20 cm across; the crates are heavy and stay put.
+            if (Pressed(Keys.P) || (_scrapsAt >= 0 && _frame == _scrapsAt)) SpawnScraps();
             if (Pressed(Keys.B)) { _wetStairs = true; _soapStairs = false; CoatStairs("water"); Say("stairs: wet (B wet, N soap, V dry)"); }
             if (Pressed(Keys.N)) { _wetStairs = true; _soapStairs = true; CoatStairs("water"); CoatStairs("soap"); Say("stairs: soapy"); }
             if (Pressed(Keys.V)) { _wetStairs = false; _soapStairs = false; CoatStairs(null); Say("stairs: dry"); }
@@ -856,6 +864,7 @@ namespace HeroWorldDemo
             _anim.Update(dt);
             if (!_camFixed) Camera.Target += (_pos + new Vector3(0, 1.2f, 0) - Camera.Target) * Math.Min(1f, 6f * dt);
             if (_trace && _frame % 10 == 0) foreach (var t in _thrown) Console.WriteLine($"  {t.It.Id} at {t.Pos.X:0.00},{t.Pos.Y:0.00},{t.Pos.Z:0.00} vel {t.Vel.X:0.0},{t.Vel.Y:0.0},{t.Vel.Z:0.0}");
+            if (_trace && _frame % 20 == 0 && _scrapsAt >= 0 && _frame >= _scrapsAt) { float top = -9f, sum = 0f; int n = 0; foreach (var d in _debris) if (d.Air) { top = Math.Max(top, d.P.Y); sum += d.P.Y; n++; } if (n > 0) Console.WriteLine($"scraps f{_frame} n {n} mean y {sum / n:0.00} top {top:0.00} campTop {CampPos.Y:0.00}"); }
             if (_trace && _frame % 10 == 0) Console.WriteLine($"f{_frame} pos {_pos.X:0.00},{_pos.Y:0.00},{_pos.Z:0.00} ground {_lastGround:0.00} water {_waterDepth:0.00} moving {_moving}");
             PushCrates();
             UpdateCrates(dt);
@@ -867,7 +876,7 @@ namespace HeroWorldDemo
         // ---------------------------------------------------------------- grenades, explosions, debris
 
         sealed class Grenade { public Vector3 Pos, Vel; public float Fuse, Spin, Beep; }
-        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity; }
+        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air; public float Mass, Area; }       // Air: carried by the moving air (hot air above a fire, wind)
         readonly List<Grenade> _grenades = new List<Grenade>();
         readonly List<Debris> _debris = new List<Debris>();
         VertexPositionNormalColor[] _debrisVerts = new VertexPositionNormalColor[160 * 24];
@@ -1084,6 +1093,7 @@ namespace HeroWorldDemo
                 d.Life -= dt;
                 if (d.Life <= 0f) { _debris.RemoveAt(i); continue; }
                 if (d.Gravity) d.V.Y -= 9.8f * dt;
+                if (d.Air) d.V += AirCoupler.Evaluate(_air, d.P, d.V, d.Mass, d.Area, 1f, dt) * dt;
                 d.P += d.V * dt;
                 if (d.Gravity)
                 {
@@ -1126,7 +1136,7 @@ namespace HeroWorldDemo
                 if (World.GetVoxel(x, y, z).Active) World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0);
             _tint.Clear(); _adapter.Clear(_fire); _fire.Reset();
             if (_torchEmitter != null) { _fire.RemoveEmitter(_torchEmitter); _torchEmitter = null; }
-            _torchLit = false;
+            _torchLit = false; _torchHeat.Enabled = false;
             foreach (var b in new List<ChemistryBody>(_chem.Bodies)) _chem.RemoveBody(b);
             _chem.Reset(); _fluid.Reset(); _crates.Clear(); _grenades.Clear(); _thrown.Clear(); _debris.Clear(); _knock = Vector3.Zero; _flash = 0f;
             _blocked.Clear(); BuildScene(); World.UpdateWorldMeshes();
@@ -1190,10 +1200,10 @@ namespace HeroWorldDemo
                 _torchEmitter.LightRadius = 7f; _torchEmitter.LightRadiusOverdrive = 4f; _torchEmitter.LightIntensity = 0.5f; _torchEmitter.LightIntensityOverdrive = 0.4f;
                 _torchEmitter.SourceStrength = 0.8f;
             }
-            else if (!_torchLit && _torchEmitter != null) { _fire.RemoveEmitter(_torchEmitter); _torchEmitter = null; }
+            else if (!_torchLit && _torchEmitter != null) { _fire.RemoveEmitter(_torchEmitter); _torchEmitter = null; _torchHeat.Enabled = false; }
             if (_torchEmitter != null)
             {
-                _torchEmitter.Position = tip;
+                _torchEmitter.Position = tip; _torchHeat.Position = tip; _torchHeat.Enabled = true;
                 if (_time >= _nextIgnite)
                 {
                     _nextIgnite = _time + 0.4;
@@ -1414,6 +1424,16 @@ namespace HeroWorldDemo
         // below (38 degrees for a half unit), builds over the last quarter second before the clip puts the foot down and rolls off over a tenth after it.
         readonly float[] _toesPitch = new float[2];
         // The stairs of the demo (two steps, voxel indices), for the wet and soapy test flags.
+        void SpawnScraps()
+        {
+            for (int i = 0; i < 14; i++)
+            {
+                var o = new Vector3((_rng.NextFloat() - 0.5f) * 0.6f, 0.2f + _rng.NextFloat() * 0.5f, (_rng.NextFloat() - 0.5f) * 0.6f);
+                if (_debris.Count >= 160) _debris.RemoveAt(0);
+                _debris.Add(new Debris { P = CampPos + o, V = Vector3.Zero, C = new Color(238, 232, 214), Size = 0.07f, Life = 30f, MaxLife = 30f, Gravity = true, Air = true, Mass = 0.004f, Area = 0.04f });
+            }
+        }
+
         void CoatStairs(string element)
         {
             for (int s = 1; s <= 2; s++)
@@ -1692,6 +1712,7 @@ namespace HeroWorldDemo
             yield return $"body: {(_who == 0 ? "adult" : "child")}   " + (_held != null ? $"holding {_held.Id}" : "hands free");
             yield return $"torch: {(_items.Any(i => i.Id == "stick1") && _torchLit ? $"lit ({_torchFuel:0}s)" : "unlit")}   fire cells {_adapter.ActiveEmitters}";
             yield return $"water {_waterDepth:0.00}  wetness {AverageWet():0.00}{(_flags.Contains("wet") ? " (wet)" : "")}";
+            yield return $"hot air above the campfire {_air.VelocityAt(CampPos + new Vector3(0f, 0.8f, 0f)).Y:0.0}, above the hero {_air.VelocityAt(_pos + new Vector3(0f, 2f, 0f)).Y:0.0}   (P drops paper scraps over the fire)";
             yield return $"stairs: {(_soapStairs ? "soapy" : _wetStairs ? "wet" : "dry")}   (B wet, N soap, V dry; Shift runs)   slips so far {_slip.Episodes}";
             if (_slip.HasLast) yield return $"last footfall: speed {_slip.Last.Speed:0.0}, needed grip {_slip.Last.Needed:0.00}, grip {_slip.Last.Grip:0.00}{(_slip.Last.Slipped ? "  SLIP" : "")}";
             if (_messageTicks > 0) yield return _message;

@@ -83,6 +83,12 @@ Everything is read on the main thread between simulation steps. The field is bui
 - Hero World: light body, key, point heat, status line.
 - Not touched: `PoseIntegratorCallbacks`, `FluidCoupler`, the fire visuals, the foliage. A foliage field that bends in a plume could read the same `AirField` later.
 
+### 4B.7a Version 1 as built (notes)
+- Built: `PlumeEntry` and `ElementDef.Plume*` (DEF040 to DEF043), `PlumeProfile`, `IHeatSource` with `ChemistryHeat` and `PointHeat`, `HeatField` (columns, a 7 by 7 column search, smooth saturating sum), `AirField` (wind plus updraft, follows the chemistry wind), `AirCoupler` (drag acceleration, with a one-step overshoot limit for very light bodies), `HeatSystem` on the clock at 30 Hz. Tests in `AirFieldTests.cs` cover every item in 4B.6.
+- Decisions taken (owner agreed the order; the three open questions below were answered by my recommendation, not yet confirmed): paper and debris only (no lifting the hero), the wind stays on `ChemistrySim` and the air copies it (so no demo changes), ash flakes are a follow-up.
+- Hero World: P drops 14 paper scraps over the campfire (`--scraps N` does it at frame N for tests); the campfire and the lit torch are `PointHeat`; the status line shows the updraft above the campfire and above the hero. Headless check: scraps rise about 2 units above the campfire and settle where the updraft balances their fall.
+- Not in version 1 (as designed): turbulence, so scraps hover at the top of the plume instead of tumbling and drifting; inflow toward the plume; material `heat` multiplier. Turbulence is the first thing to add if the hover looks artificial.
+
 ### 4B.8 Open questions
 1. Is the plume purely visual-physical (paper, ash, debris), or should it also lift the hero or a glider? Lifting the hero is a gameplay feature and the engine would only supply the acceleration.
 2. Should wind from `ChemistrySim` move to the field (the field owns the wind and the sim reads it) or stay where it is and be copied? Moving is cleaner but changes where two demos set it.
