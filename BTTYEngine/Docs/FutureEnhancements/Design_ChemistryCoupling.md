@@ -33,38 +33,51 @@ Fix found while checking eviction (done, 476 tests pass): a cell emptied and the
 ### 4.2 Surface grip and slipping (see section 4A)
 Moved to its own section below, because it is a feature in its own right and the first one to build.
 
-## 4A. Surface grip and slipping
+## 4A. Surface grip and slipping (revised after review)
 
-Owner's requirement: careful walking down wet stairs should rarely slip; running down them should. There is a speed at which grip runs out. Stairs carry their own dry friction as package data, water lowers it, soap lowers it further.
+Owner's requirement: careful walking down wet stairs should rarely slip; running down them should. There is a speed at which grip runs out. Stairs are made of a material with a dry friction, water lowers it, soap lowers it further.
 
 ### 4A.1 Split of responsibility
-- **Engine:** friction as data, how wet and soap change it, a grip query per cell, and a slip-speed query. Also the hero's visible reaction (slide and lean) so the feet agree with the numbers.
-- **Game:** what a slip means (stumble, fall, damage, nothing). The engine raises an event and a flag; it never decides the consequence.
+- **Engine:** friction as data, how wet and soap change it, a grip query per cell, a slip-speed query, and a `Slipped` event with the numbers.
+- **Game:** what a slip means (stumble, fall, damage, nothing). The engine never decides it.
 
-### 4A.2 Data
-- Material: `friction` (dry, around 0.6 for stone, 0.8 for wood, 0.4 for ice-like). Falls back to the current constant 0.2 only where a material gives none, so nothing existing changes.
-- Element rules, same machinery as `wet`: `water` + material `wet` with `slip` (fraction of friction lost at full wet, per material, since wet stone is slicker than wet grass); a new element `soap` + `wet`-style rule with a larger `slip`. Soap on top of water multiplies.
-- Stairs package `params` (Osmosis): `friction`, `slipWet`, `slipSoap`, so a staircase can be made treacherous in data.
+### 4A.2 Layering (found in review)
+`Animation` must not depend on `Chemistry`, and the harness has no chemistry at all. So the hero reads grip through a small interface in `Animation`, like `IGroundProbe`:
 
-### 4A.3 Queries
-- `SurfaceGrip.At(cell)` returns `mu = friction * (1 - slip * wet/255)` and takes soap into account. Cheap: one dictionary lookup, already used for wetness.
-- `SurfaceGrip.SlipSpeed(mu, slope, direction)` returns the walking speed at which the grip the foot needs equals `mu`. Needed grip rises with speed squared for turning and linearly with the stride impulse, rises on a downward slope and falls on an upward one. First version: `needed = base + k * speed + slopeTerm`; `k` and `base` are package params so they can be tuned by feel. Slip when `needed > mu`.
-- The hero reads this each frame under the feet (both feet, worst of the two).
+- `IGripProbe.TryGrip(x, z, surfaceY, out float mu)` returns the friction under a point. A flat, dry default returns the material default (or "no data", so nothing changes).
+- `ChemistryGripProbe` (in `Chemistry`, wraps `VoxelWorld` and `ChemistrySim`) is the real one. It maps the surface height to the voxel cell below it, reads the material's `friction`, then applies wet and slick. The harness gets a fake with a wet flag per step.
+- `GroundHit` is not changed. Grip is a separate probe, so no existing probe or test is touched.
 
-### 4A.4 Hero behaviour
-- Below the slip speed: nothing changes, so dry stairs and careful wet stairs are untouched.
-- Near it (say 80 percent): a warning band. Feet slide a few centimetres on landing and the lean eases, so a player can feel the limit.
-- Over it: raise `Slipped` (event with cell, speed, direction). The engine plays a small slide and then returns control; the game decides if it becomes a fall.
-- Uses `TerrainGrade` for slope and direction and the foot planter for the slide, so it sits on top of the stairs work, not inside it.
+### 4A.3 Data
+- `MaterialDef.friction` (new, optional; stone about 0.6, wood 0.8, ice-like 0.1). Absent means "no data": no slip logic runs, current behaviour is identical.
+- Water: the existing `Wet` byte. Per-material `slipWet` (fraction of friction lost at full wet; wet stone is slicker than wet grass).
+- Soap is not a `Wet`. `Cell` has one wet byte and one accelerant byte whose factor means "ignition chance", so neither can hold it (found in review). New state in the sparse layer: `Slick` (0..255) and `SlickFactor` (grip multiplier at full coat), set by a new effect `slick` on a rule (element `soap` on a material), the same pattern as `soak`. It dries on its own, much slower than water, and can be set to never dry. `CoatingChanged` also reports it, so a visual layer can tint it. Validation: a `slick` rule must target a material, and its factor must be below 1 (CHEM007, CHEM008).
+- Grip at a cell: `mu = friction * (1 - slipWet * wet/255) * lerp(1, SlickFactor, slick/255)`. Water and soap combine by multiplying, so soapy water is slipperier than either.
+- Package override: a stairs package may carry `friction` in `params` for a one-off staircase. Order of precedence: package override, then material. Material is the default, because the same stone should behave the same everywhere.
 
-### 4A.5 Physics bodies
-- BEPU friction is a constant 0.2 in `NarrowPhaseCallbacks`. A coupling layer reads `SurfaceGrip` for the contact cell and sets `FrictionCoefficient` per pair. Behind a switch, off by default, so existing physics is identical until a game turns it on.
+### 4A.4 The slip model (and what is left out of version 1)
+- It is evaluated once per footfall at touchdown, not every frame. The foot lands where the `LandingPredictor` says, and a slip starts at heel strike, so one check per step is both cheaper and more faithful. Only the landing foot counts, not the worst of both.
+- Needed grip: `needed = base + kSpeed * v + kTurn * turnRate * v + slope`, where `v` is the ground speed along the path in units per second (the real speed, after the pacer and stairs factors), `turnRate` is the heading change rate, and `slope` is positive going down and negative going up. This is a first version with every constant in package params, tuned by feel. Slip when `needed > mu`.
+- Slope and direction come from the ground probe at the landing point (height difference over the stride), not from `TerrainGrade`, which is only used with the optional stepping solver (L) and so cannot be a dependency of the default feet.
+- `SlipMonitor` (new, in `Animation`) holds the state: raises `Slipped(cell, speed, needed, mu, descending)` once per episode, with a cooldown and hysteresis so it cannot fire every step while grip stays low.
+- Version 1 has no visible slide. The hero's feet are planted by a sink-only planter on the standard feet, so a sliding foot is a new behaviour that could regress walking, and a kinematic hero has nothing for a slip to do until the game decides. Version 1 delivers: data, queries, the monitor and the event, all unit-tested in the harness. A visible skid and the warning band come as a separate step, judged by eye, once the numbers are right.
+
+### 4A.5 Physics bodies (deferred)
+BEPU calls `ConfigureContactManifold` on worker threads. Reading `ChemistrySim` there while the simulation steps on the main thread is a data race (found in review), and the manifold has no cheap cell lookup anyway. If it is ever built: the main thread writes a per-body friction multiplier into a plain array before the physics step, and the callback reads only that array. Not part of this work.
 
 ### 4A.6 Tests
-- Grip falls with wet and again with soap; falls back to the old value with no data.
+- Grip falls with wet, falls again with soap, soap outlasts water, and grip with no friction data is "no data".
+- Water and soap multiply; precedence is package, then material.
 - Slip speed is lower going down than up, and lower wet than dry.
-- Harness: hero walking dry stairs and walking wet stairs slowly never raises `Slipped`; running wet stairs does; the speed at which it first happens matches `SlipSpeed` within a tolerance.
-- Dry flat ground unchanged, existing 476 tests green.
+- Harness: walking dry stairs, and walking wet stairs slowly, never raises `Slipped`; running down wet stairs does, at a speed within a tolerance of the computed one; `Slipped` fires once per episode.
+- Defs: new validation codes; existing definition files load unchanged.
+- Dry flat ground and all existing tests unchanged.
+
+### 4A.7 Integration checklist
+- `MaterialDef` and the defs loader: one new optional field.
+- `ChemistrySim`: one new pair of `Cell` fields, one effect, one validation rule, `StateHash` includes them.
+- `Animation`: `IGripProbe`, `SlipMonitor`. The Hero World wires them up; flags and package params are data.
+- No change to feet, pacer, `TerrainGrade`, `GroundHit` or physics.
 
 ## 5. Electricity (new element)
 
@@ -108,6 +121,6 @@ Each step: its own test file, package params, and a harness or demo check; the e
 
 ## 9. Still open
 
-1. First-version constants for `base`, `k` and the slope term in 4A.3 (tune by feel in the demo).
-2. Whether the slip warning band (80 percent) should be visible to the player or only in the feet.
+1. First-version constants for the slip model in 4A.4 (tune by feel in the demo).
+2. Whether the slip warning band should be visible to the player, decided when the skid is built (after version 1).
 3. How impacts against static terrain are detected (section 3).
