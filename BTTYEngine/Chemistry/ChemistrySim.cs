@@ -27,6 +27,8 @@ namespace BTTYEngine.Chemistry
             public byte Wet;       // 0..255
             public byte Fuel;      // 0..255, how much accelerant is left
             public float Factor;   // ignition chance multiplier at full Fuel
+            public byte Slick;     // 0..255, how much slippery coating is left (soap, oil)
+            public float SlickFactor; // grip multiplier at full Slick, below 1
         }
 
         static readonly int[] Dx = { 1, -1, 0, 0, 0, 0 };
@@ -63,6 +65,7 @@ namespace BTTYEngine.Chemistry
         readonly float[,] _igniteChance;
         readonly float[,] _wetChance;
         readonly float[,] _soakFactor;
+        readonly float[,] _slickFactor;
         readonly bool[,] _extinguishes;
 
         public string Name => "chemistry";
@@ -84,6 +87,9 @@ namespace BTTYEngine.Chemistry
         /// <summary>Sim steps a fully soaked cell takes to lose its accelerant (evaporation). 0 = never.</summary>
         public int SoakSteps { get; set; } = 1200;
 
+        /// <summary>Sim steps a full slippery coating (soap) takes to wear off. 0 = never. Much longer than water by default.</summary>
+        public int SlickSteps { get; set; } = 3600;
+
         /// <summary>How strongly wetness suppresses ignition: chance *= 1 - WetResistance * wet/255.</summary>
         public float WetResistance { get; set; } = 0.9f;
 
@@ -94,6 +100,9 @@ namespace BTTYEngine.Chemistry
         /// <summary>Raised with (x, y, z, wet, soaked) when a cell starts or stops being wet or soaked in an accelerant (not on every
         /// step of drying). Lets a visual layer tint and untint voxels. Handlers must not call back into the simulation.</summary>
         public event Action<int, int, int, bool, bool> CoatingChanged;
+
+        /// <summary>Raised with (x, y, z, slick) when a cell gains or loses a slippery coating. For visuals.</summary>
+        public event Action<int, int, int, bool> SlickChanged;
 
         /// <summary>Raised when a body catches fire (true) or stops burning because it was put out or burnt out (false).</summary>
         public event Action<ChemistryBody, bool> BodyBurningChanged;
@@ -140,6 +149,7 @@ namespace BTTYEngine.Chemistry
             _igniteChance = new float[e, m];
             _wetChance = new float[e, m];
             _soakFactor = new float[e, m];
+            _slickFactor = new float[e, m];
             _extinguishes = new bool[e, e];
             foreach (var r in db.Rules)
             {
@@ -148,6 +158,7 @@ namespace BTTYEngine.Chemistry
                     case ChemistryEffects.Ignite: _igniteChance[r.SourceElement, r.TargetMaterial] = r.Chance; break;
                     case ChemistryEffects.Wet: _wetChance[r.SourceElement, r.TargetMaterial] = r.Chance; break;
                     case ChemistryEffects.Soak: _soakFactor[r.SourceElement, r.TargetMaterial] = r.Factor; break;
+                    case ChemistryEffects.Slick: _slickFactor[r.SourceElement, r.TargetMaterial] = r.Factor; break;
                     case ChemistryEffects.Extinguish: _extinguishes[r.SourceElement, r.TargetElement] = true; break;
                 }
             }
@@ -163,6 +174,7 @@ namespace BTTYEngine.Chemistry
                 _cells[key] = default; // Step evicts it; removing here would let a re-light list the key twice
                 if (cell.Fire != 0) BurningChanged?.Invoke(c.X, c.Y, c.Z, false);
                 if (cell.Wet > 0 || cell.Fuel > 0) CoatingChanged?.Invoke(c.X, c.Y, c.Z, false, false);
+                if (cell.Slick > 0) SlickChanged?.Invoke(c.X, c.Y, c.Z, false);
             }
         }
 
@@ -178,6 +190,11 @@ namespace BTTYEngine.Chemistry
         public bool IsBurning(int x, int y, int z) => _cells.TryGetValue(Key(x, y, z), out var c) && c.Fire != 0;
         public int WetLevel(int x, int y, int z) => _cells.TryGetValue(Key(x, y, z), out var c) ? c.Wet : 0;
         public int FuelLevel(int x, int y, int z) => _cells.TryGetValue(Key(x, y, z), out var c) ? c.Fuel : 0;
+        public int SlickLevel(int x, int y, int z) => _cells.TryGetValue(Key(x, y, z), out var c) ? c.Slick : 0;
+
+        /// <summary>Grip multiplier from a slippery coating on this cell: 1 when clean, down to the coating's factor when fully coated.</summary>
+        public float SlickGrip(int x, int y, int z)
+            => _cells.TryGetValue(Key(x, y, z), out var c) && c.Slick > 0 ? 1f + (c.SlickFactor - 1f) * c.Slick / 255f : 1f;
 
         /// <summary>Burning cells in insertion order (for visual adapters).</summary>
         public IEnumerable<(int x, int y, int z, byte element)> BurningCells()
@@ -222,7 +239,7 @@ namespace BTTYEngine.Chemistry
             long key = Key(x, y, z);
             _cells.TryGetValue(key, out var cell);
             bool changed = false;
-            bool wetBefore = cell.Wet > 0, fuelBefore = cell.Fuel > 0;
+            bool wetBefore = cell.Wet > 0, fuelBefore = cell.Fuel > 0, slickBefore = cell.Slick > 0;
 
             // Rule 2: element on element.
             if (cell.Fire != 0 && _extinguishes[element, cell.Fire])
@@ -243,6 +260,14 @@ namespace BTTYEngine.Chemistry
                 float soak = _soakFactor[element, v.Material];
                 if (soak > 0f && wetLevel > 0 && (cell.Fuel != wetLevel || cell.Factor != soak)) { cell.Fuel = wetLevel; cell.Factor = soak; changed = true; }
 
+                float slick = _slickFactor[element, v.Material];
+                if (slick > 0f && _db.Material(v.Material).Friction > 0f && (cell.Slick != 255 || cell.SlickFactor != slick))
+                {
+                    // A coat on top of a coat keeps the slipperier of the two.
+                    cell.SlickFactor = cell.Slick > 0 ? Math.Min(cell.SlickFactor, slick) : slick;
+                    cell.Slick = 255; changed = true;
+                }
+
                 float ig = _igniteChance[element, v.Material];
                 if (ig > 0f && cell.Fire == 0)
                 {
@@ -257,6 +282,7 @@ namespace BTTYEngine.Chemistry
             if (!changed) return false;
             Store(key, cell);
             if ((cell.Wet > 0) != wetBefore || (cell.Fuel > 0) != fuelBefore) CoatingChanged?.Invoke(x, y, z, cell.Wet > 0, cell.Fuel > 0);
+            if ((cell.Slick > 0) != slickBefore) SlickChanged?.Invoke(x, y, z, cell.Slick > 0);
             return true;
         }
 
@@ -265,7 +291,9 @@ namespace BTTYEngine.Chemistry
         byte AbsorbedLevel(byte material)
         {
             var m = _db.Material(material);
-            if (m == null || m.Absorbency <= 0f) return 0;
+            if (m == null) return 0;
+            // A material that holds no liquid is not soaked, but one with friction data still gets a surface film (wet stone is slippery) at the full level.
+            if (m.Absorbency <= 0f) return m.Friction > 0f ? (byte)255 : (byte)0;
             return (byte)Math.Clamp((int)MathF.Round(255f * m.Absorbency), 1, 255);
         }
 
@@ -273,7 +301,7 @@ namespace BTTYEngine.Chemistry
         {
             bool had = _cells.ContainsKey(key);
             // An emptied cell stays in the layer (and in _order) until Step evicts it, so lighting it again before then cannot list it twice.
-            if (cell.Fire == 0 && cell.Wet == 0 && cell.Fuel == 0 && !had) return;
+            if (cell.Fire == 0 && cell.Wet == 0 && cell.Fuel == 0 && cell.Slick == 0 && !had) return;
             _cells[key] = cell;
             if (!had) _order.Add(key);
         }
@@ -392,6 +420,7 @@ namespace BTTYEngine.Chemistry
             _ignitions.Clear(); _burnouts.Clear();
             float wetDrop = 255f / Math.Max(1, WetSteps);
             float fuelDrop = SoakSteps > 0 ? 255f / SoakSteps : 0f;
+            float slickDrop = SlickSteps > 0 ? 255f / SlickSteps : 0f;
 
             // Pass 1: decide (reads state as it was at the start of the step).
             foreach (long key in _order)
@@ -464,10 +493,17 @@ namespace BTTYEngine.Chemistry
             foreach (long key in _order)
             {
                 if (!_cells.TryGetValue(key, out var cell)) continue;
-                bool wetBefore = cell.Wet > 0, fuelBefore = cell.Fuel > 0;
+                bool wetBefore = cell.Wet > 0, fuelBefore = cell.Fuel > 0, slickBefore = cell.Slick > 0;
+                if (cell.Slick > 0 && slickDrop > 0f)
+                {
+                    // The drop is a fraction of a level per step, so round it up now and then (from the step's own stream, so it stays deterministic).
+                    int drop = (int)slickDrop + (rng.Chance(slickDrop - (int)slickDrop) ? 1 : 0);
+                    cell.Slick = (byte)Math.Max(0, cell.Slick - drop);
+                }
                 if (cell.Fire != 0)
                 {
                     cell.Wet = 0; // heat dries a cell
+                    cell.Slick = 0; // and burns a coating off
                     if (!_litNow.Contains(key)) cell.BurnLeft--;
                     if (cell.BurnLeft <= 0) { _burnouts.Add(key); cell.Fire = 0; cell.BurnLeft = 0; cell.Fuel = 0; } // fuel is consumed with the voxel
                 }
@@ -481,7 +517,8 @@ namespace BTTYEngine.Chemistry
                     Unkey(key, out int cx, out int cy, out int cz);
                     CoatingChanged?.Invoke(cx, cy, cz, cell.Wet > 0, cell.Fuel > 0);
                 }
-                if (cell.Fire == 0 && cell.Wet == 0 && cell.Fuel == 0) { _cells.Remove(key); continue; }
+                if ((cell.Slick > 0) != slickBefore) { Unkey(key, out int sx, out int sy, out int sz); SlickChanged?.Invoke(sx, sy, sz, cell.Slick > 0); }
+                if (cell.Fire == 0 && cell.Wet == 0 && cell.Fuel == 0 && cell.Slick == 0) { _cells.Remove(key); continue; }
                 _cells[key] = cell;
                 _scratch.Add(key);
                 if (cell.Fire != 0) burning++;
@@ -539,8 +576,8 @@ namespace BTTYEngine.Chemistry
             foreach (var k in keys)
             {
                 var c = _cells[k];
-                if (c.Fire == 0 && c.Wet == 0 && c.Fuel == 0) continue;
-                h.Add(k); h.Add(c.Fire); h.Add(c.BurnLeft); h.Add(c.Wet); h.Add(c.Fuel); h.Add(c.Factor);
+                if (c.Fire == 0 && c.Wet == 0 && c.Fuel == 0 && c.Slick == 0) continue;
+                h.Add(k); h.Add(c.Fire); h.Add(c.BurnLeft); h.Add(c.Wet); h.Add(c.Fuel); h.Add(c.Factor); h.Add(c.Slick); h.Add(c.SlickFactor);
             }
             return h.Value;
         }

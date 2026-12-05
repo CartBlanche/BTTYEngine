@@ -33,6 +33,10 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("porosity")] public float Porosity { get; set; }
         /// <summary>Kilograms per cubic metre. Decides whether a body made of it floats (below the fluid's density) or sinks. Default 1000.</summary>
         [JsonPropertyName("density")] public float Density { get; set; } = 1000f;
+        /// <summary>Dry friction coefficient of the surface (stone about 0.6). 0 or absent means no data: nothing slips on it and grip logic ignores it.</summary>
+        [JsonPropertyName("friction")] public float Friction { get; set; }
+        /// <summary>0..1, fraction of friction lost when fully wet (wet stone is slicker than wet grass). Default 0.5.</summary>
+        [JsonPropertyName("slipWet")] public float SlipWet { get; set; } = 0.5f;
         /// <summary>Optional "#RRGGBB" top colour used when painting this material.</summary>
         [JsonPropertyName("color")] public string Color { get; set; }
     }

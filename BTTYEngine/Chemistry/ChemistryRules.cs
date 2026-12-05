@@ -13,6 +13,8 @@ namespace BTTYEngine.Chemistry
         public const string Wet = "wet";
         /// <summary>Rule 1: element soaks a material in an accelerant (petrol, oil). The rule's factor multiplies the ignition chance of soaked cells. Target must be a material.</summary>
         public const string Soak = "soak";
+        /// <summary>Rule 1: element coats a material so it loses grip (soap, oil). The rule's factor is the grip multiplier at full coat, below 1. Target must be a material.</summary>
+        public const string Slick = "slick";
         /// <summary>Rule 2: element puts out another element. Target must be an element.</summary>
         public const string Extinguish = "extinguish";
     }
@@ -31,6 +33,7 @@ namespace BTTYEngine.Chemistry
                     case ChemistryEffects.Ignite:
                     case ChemistryEffects.Wet:
                     case ChemistryEffects.Soak:
+                    case ChemistryEffects.Slick:
                         if (r.TargetMaterial == 0)
                             d.Add(new Diagnostic(Severity.Error, "CHEM001", $"'{r.Effect}' must target a material.", where));
                         break;
@@ -43,6 +46,16 @@ namespace BTTYEngine.Chemistry
                         break;
                 }
             }
+
+            foreach (var r in db.Rules)
+                if (r.Effect == ChemistryEffects.Slick && r.Factor >= 1f)
+                    d.Add(new Diagnostic(Severity.Error, "CHEM007", "'slick' needs a factor below 1 (the grip multiplier at full coat).", $"rule '{r.Name}'"));
+
+            foreach (var m in db.Materials)
+                if (m.Friction <= 0f)
+                    foreach (var r in db.Rules)
+                        if (r.Effect == ChemistryEffects.Slick && r.TargetMaterial == m.Id)
+                            d.Add(new Diagnostic(Severity.Warning, "CHEM008", $"Material '{m.Name}' is made slick but has no friction, so grip ignores it.", $"rule '{r.Name}'"));
 
             foreach (var r in db.Rules)
                 if (r.Effect == ChemistryEffects.Soak && r.Factor <= 1f)
