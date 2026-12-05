@@ -25,13 +25,68 @@ Fix found while checking eviction (done, 476 tests pass): a cell emptied and the
 
 ## 4. Chemistry to physics
 
-### 4.1 Updraft from fire
-- New read-only view on `ChemistrySim`: `HeatAt(Vector3)` computed from burning cells (count within radius r above the point, falling off with height). Burning cells are already copied out by `GetBurning`.
-- `HeatCoupler.Evaluate(sim, position, mass, area)` returns an upward force, like `FluidCoupler.Evaluate`. The caller applies it through the pose integrator callbacks for light bodies (gliders, ash, paper).
-- Data: `liftPerCell`, `liftRadius`, `maxLift` on the `fire` element.
+### 4.1 Updraft from fire (revised after review, see section 4B)
+Moved to its own section, 4B, after review against the code found that the first sketch was wrong in several places.
 
 ### 4.2 Surface grip and slipping (see section 4A)
 Moved to its own section below, because it is a feature in its own right and the first one to build.
+
+## 4B. Air field and plume (updraft), revised after review
+
+Goal (BotW): fire heats the air, the air rises, light things (paper, leaves, ash, a glider) are carried up, heavy things are not. No scripting per object.
+
+### 4B.1 What the review of the first sketch found
+1. **Wrong integration point.** I wrote that the force would go through the pose integrator callbacks. In BEPU those callbacks are vectorised and global (one gravity for every body), so a per-body force does not belong there, and the Hero World does not use BEPU for its bodies at all (crates and debris are integrated by hand, with the fluid coupling adding an acceleration). A coupling that returns an acceleration is what fits both: BEPU users apply it as an impulse before the step, hand-integrated bodies add it to their velocity. `PoseIntegratorCallbacks` stays untouched.
+2. **Fire is not always a burning cell.** The demo's campfire and torch are `FireEmitter`s (permanent heat sources), not burning voxels, so `GetBurning` would give no updraft over the one fire everybody looks at. Heat needs sources that are not chemistry cells.
+3. **Wind already exists, but only for fire.** `ChemistrySim.WindDirection` and `WindStrength` only bias spread; nothing moves a body. A plume is a second kind of moving air. They should be one thing.
+4. **A force from heat is the wrong model.** "Lift per cell" would lift a crate as readily as a leaf. Light things rise because the air carries them: drag against moving air. A paper scrap has a large area for its mass and follows the air; a crate does not.
+5. **Per-body cost.** Summing every burning cell for every body each frame is bodies times cells. A query has to be a lookup.
+6. **Nothing light to show it.** The Hero World has crates (heavy), grenades and debris (short-lived particles). The demo needs one light body.
+7. **Where the numbers live.** Elements have only an id and tags; plume strength has to be data.
+
+### 4B.2 Design
+- **`IHeatSource`** (in `Chemistry`, no dependency on animation): `void Emit(HeatField field)`; sources add heat points `(position, power)`. Two sources ship: `ChemistryHeat` (reads `ChemistrySim.GetBurning`, into the same list the visual adapter uses, no new scan) and `PointHeat` (a position, a power and an on/off, for a campfire or torch the game owns). The emitters stay purely visual and are never read back.
+- **`HeatField`**: rebuilt once per chemistry step (30 Hz) into a reused column table keyed by (x, z): burning count and top cell. Queries do not allocate and cost a 3 by 3 lookup. The step cost is one pass over burning cells plus the point sources.
+- **`AirField`**: `Vector3 VelocityAt(Vector3 p)`: ambient wind (the existing wind direction and strength, now also usable by bodies) plus the plume above each column. Plume speed is `plumeSpeed * min(1, n / nRef)` and falls off with height above the column top over a plume height that grows with the square root of the count, and falls off sideways with a radius that widens with height, blended between the four nearest columns so it is smooth. No plume under or beside the source.
+- **`AirCoupler.Evaluate(air, position, velocity, mass, area)`**: returns an acceleration `0.5 * rhoAir * cd * area * |dv| * dv / mass` where `dv = air - velocity`, the same drag form `FluidCoupler` uses, with units treated as metres for forces as it does. Light and wide: it follows the air. Heavy: it hardly moves. The caller applies it.
+- **Not in the field:** inflow toward the plume (air drawn in at the base) and turbulence. Both are cheap additions later; a little deterministic noise from `SimRng` can make a paper scrap tumble, left out of version 1.
+- **Fire out, plume out.** Because sources are burning cells and point sources, water extinguishing a fire removes the plume on the next step with no extra code.
+
+### 4B.3 Data
+- Element: optional `plume` block on `fire`: `speed` (units per second at full strength), `height` (units for one cell), `radius` (units at the base), `countFull` (burning cells in a column for full strength). Absent means no plume, so nothing existing changes. Validated like the other definitions (new DEF codes).
+- Material: optional `heat` multiplier (default 1) so a burning log counts for more than burning grass. Version 1 may leave it at 1.
+- Body: `mass` and `area` come from the body (a crate already has both through its volume and density). A light body type in the demo sets a low density.
+
+### 4B.4 Layering and threading
+Everything is read on the main thread between simulation steps. The field is built in the chemistry step (the same thread as the world), so there is no concurrent read, and nothing touches the physics worker threads.
+
+### 4B.5 Hero World demo
+- A key drops a handful of paper scraps (light bodies: low density, large area) over the campfire. They rise in the plume, drift, and fall away from it. A crate dropped in the same place does not.
+- Point heat for the campfire (always on) and for the torch while lit; burning voxels count automatically.
+- Status line: plume speed at the hero and the number of heat sources, for tuning.
+
+### 4B.6 Tests
+- Plume speed is zero away from a fire, positive above it, falls with height, widens with height, rises with the burning count and is capped.
+- A light body (paper) in a plume gains height; a heavy one (crate) gains almost none; with no fire neither moves.
+- Extinguishing the fire (water) removes the plume within a step.
+- A point source works with no chemistry at all.
+- Ambient wind alone moves a light body and not a heavy one.
+- Smoothness: the speed does not jump across a column boundary.
+- No allocation in `Rebuild` or a query after warm-up (`GC.GetAllocatedBytesForCurrentThread`).
+- Determinism: two runs give the same field and the same body path.
+- Existing tests and demos unchanged; with no plume data and no wind, `AirField` returns zero everywhere.
+
+### 4B.7 Integration checklist
+- New in `Chemistry`: `IHeatSource`, `ChemistryHeat`, `PointHeat`, `HeatField`, `AirField`, `AirCoupler`.
+- `ElementEntry.plume`, `MaterialEntry.heat` and their validation.
+- `ChemistrySim`: no change to the simulation. It only needs a hook after `Step` to rebuild the field, or the game rebuilds it on the same clock (decide in review: the clock is the cleaner owner, as `FluidSim` and `ChemistrySim` are both `ISimSystem`s).
+- Hero World: light body, key, point heat, status line.
+- Not touched: `PoseIntegratorCallbacks`, `FluidCoupler`, the fire visuals, the foliage. A foliage field that bends in a plume could read the same `AirField` later.
+
+### 4B.8 Open questions
+1. Is the plume purely visual-physical (paper, ash, debris), or should it also lift the hero or a glider? Lifting the hero is a gameplay feature and the engine would only supply the acceleration.
+2. Should wind from `ChemistrySim` move to the field (the field owns the wind and the sim reads it) or stay where it is and be copied? Moving is cleaner but changes where two demos set it.
+3. Do you want ash flakes spawned from burn-out (a voxel that burns into ash releases a few light flakes that ride the plume)? It is a good use of the field and is its own small feature.
 
 ## 4A. Surface grip and slipping (revised after review)
 
@@ -128,7 +183,7 @@ A `Heat` byte on `Cell` (rises near fire, falls otherwise, ignites at a per-mate
 ## 7. Order of work
 
 1. Surface grip and slipping (4A): the owner's first priority, uses wetness data that already exists, visible on the Hero World stairs.
-2. Updraft (4.1): most visible effect, needs one light demo body (a leaf or a glider).
+2. Updraft (4B): most visible effect, needs one light demo body (a leaf or a glider).
 3. Impact sparks (3): small, needs the static-terrain decision.
 4. Electricity (5): largest. Wanted for engine completeness, since other games may need it; nothing else depends on it. Design review again before code.
 
