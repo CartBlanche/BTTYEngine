@@ -129,10 +129,25 @@ Owner's requirements: the closer the hero stands to a fire, the faster his cloth
 ### 4C.4 Hero World demo (after approval and build)
 Stand by the campfire: steam, and the status line shows exposure, heat and wetness. Soak him in the stream, dry him by the fire (faster closer), keep standing there and he catches fire; walk into the water and he is put out. A held torch does not set him alight.
 
-### 4C.5 Open questions
-1. Should the hero burn at all in this demo, or only show a "clothes on fire" effect with no consequence? (My default: the effect and the flag only; consequences are the game's.)
-2. Heat exposure only for bodies with `ignitionHeat`: wood crates stay as they are. Do you also want crates to ignite from a long time next to the fire?
-3. When the clothes have burnt out (`Burnt`), the hero keeps walking with a message and a flag. Is that enough for now?
+### 4C.5 Owner decisions (2026-12-05) and what they add
+1. **Do not kill him.** Burning is an effect and a flag. No damage in the engine or the demo.
+2. **A pat-down animation at the level the fire reaches.** This needs the engine to know how high the fire reaches, which the first design did not have. See 4C.6.
+3. **He must stay free to move while burning** and be able to walk into the stream to put the fire out. So the pat-down is an arm (and a little spine) animation that never locks the controls, and water extinguishes through the existing water-extinguishes-fire rule.
+4. Crates stay as they are (no heat ignition for wood), and burnt-out clothes are a message and a flag (my defaults, not contradicted).
+
+### 4C.6 Fire level and the pat-down
+- **`ChemistryBody.Height`** (0 means a point or ball, as today): a standing body with `Position` at its centre. **`FireLevel`** (0 at the feet to 1 at the head) is how high the flames reach.
+- **Where the fire starts.** `HeatSystem` samples the radiant heat at four heights up the body (a tenth, a third, three fifths and four fifths of the height) and passes them to `Expose`. Ignition is driven by the strongest sample; the starting `FireLevel` is the highest sample above a threshold (flames near a fire pit reach the legs first, a fire above him reaches higher).
+- **Flames climb.** While a body burns, `FireLevel` rises at `fireClimb` per second up to 1 (set on the simulation, default 0.08, data later), so a burn that starts at the shins works up the body. Extinguishing resets it.
+- **`PatDown`** (in `Animation`, no chemistry dependency): given a level, a weight and a clock it drives both hands to the side of the body at that height, alternating a short slap up and down, with the two-bone arm solver; for a low level the spine bends forward in proportion (a tenth of the height needs a deep bend, the chest none), and for a high level the hands go to the shoulders and chest (never above the chest). It eases in and out with `Weight`, is exactly nothing at weight 0 (walking untouched), and leaves a hand alone if it holds something (a torch stays in the hand, the other hand pats).
+- **No control lock.** The animation is a layer over the arms and spine only. He keeps walking, running and can enter the water; he can still pat while walking. Swimming and sitting suppress it (it would fight their poses).
+- **Does patting put the fire out?** Not in this version: that is a gameplay decision (the animation only shows it). The flag `patting` is raised so a game rule could use it.
+- **Fire visuals:** one fire emitter on the hero, moved to the fire level and sized by it, removed when he is put out.
+- **Water:** in water deeper than his knees `ApplyToBody("water")` runs each frame: it wets him and extinguishes (rule 2). His per-part wetness already rises in water, so he does not re-ignite while wet.
+- **Tests added:** exposure samples set the starting level (legs for a low fire); the level climbs and is capped; extinguishing resets it; `PatDown` at weight 0 leaves a pose unchanged, at weight 1 puts the hand at the level (within a tolerance, the hand is within reach and the hand holding an item is untouched), a low level bends the spine and a high one does not, and it is deterministic.
+
+### 4C.7 Open questions (answered by the owner above)
+Resolved: no consequences beyond effect and flag; crates unchanged; burnt-out is a message and a flag.
 
 ## 4A. Surface grip and slipping (revised after review)
 

@@ -17,6 +17,7 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("id")] public string Id { get; set; }
         [JsonPropertyName("tags")] public List<string> Tags { get; set; }
         [JsonPropertyName("plume")] public PlumeEntry Plume { get; set; }
+        [JsonPropertyName("radiant")] public RadiantEntry Radiant { get; set; }
     }
 
     /// <summary>How hot air rises above something burning (optional, on an element such as fire). Absent or speed 0 means no updraft.</summary>
@@ -30,6 +31,15 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("radius")] public float Radius { get; set; } = 0.5f;
         /// <summary>Burning cells in one column that give full strength.</summary>
         [JsonPropertyName("countFull")] public float CountFull { get; set; } = 4f;
+    }
+
+    /// <summary>How far a burning thing warms what stands near it (optional, on an element such as fire). Absent or radius 0 means no radiant heat.</summary>
+    public sealed class RadiantEntry
+    {
+        /// <summary>Distance in world units beyond which the heat is gone (for one burning cell; it is the same for a group).</summary>
+        [JsonPropertyName("radius")] public float Radius { get; set; }
+        /// <summary>How strongly the heat adds up: the reading is 1 - exp(-scale * the sum), so a bigger scale saturates sooner.</summary>
+        [JsonPropertyName("scale")] public float Scale { get; set; } = 0.35f;
     }
 
     public sealed class MaterialEntry
@@ -51,6 +61,10 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("friction")] public float Friction { get; set; }
         /// <summary>0..1, fraction of friction lost when fully wet (wet stone is slicker than wet grass). Default 0.5.</summary>
         [JsonPropertyName("slipWet")] public float SlipWet { get; set; } = 0.5f;
+        /// <summary>Seconds of full heat a dry body of this material takes to catch fire from heat alone. 0 or absent: it does not heat-ignite.</summary>
+        [JsonPropertyName("ignitionHeat")] public float IgnitionHeat { get; set; }
+        /// <summary>How many times faster full heat dries a wet body of this material than it dries on its own. Default 8.</summary>
+        [JsonPropertyName("dryBoost")] public float DryBoost { get; set; } = 8f;
         /// <summary>Optional "#RRGGBB" top colour used when painting this material.</summary>
         [JsonPropertyName("color")] public string Color { get; set; }
     }

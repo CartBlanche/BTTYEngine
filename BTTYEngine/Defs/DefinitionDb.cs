@@ -26,6 +26,9 @@ namespace BTTYEngine.Defs
         public float Friction { get; init; }
         /// <summary>0..1, fraction of friction lost when fully wet.</summary>
         public float SlipWet { get; init; }
+        /// <summary>Seconds of full heat a dry body takes to catch fire from heat alone; 0 means it does not.</summary>
+        public float IgnitionHeat { get; init; }
+        public float DryBoost { get; init; }
     }
 
     public sealed class FluidDef
@@ -50,6 +53,9 @@ namespace BTTYEngine.Defs
         public float PlumeHeight { get; init; }
         public float PlumeRadius { get; init; }
         public float PlumeCountFull { get; init; }
+        /// <summary>How far this element's heat reaches and how strongly it adds up: both zero when it gives no radiant heat.</summary>
+        public float RadiantRadius { get; init; }
+        public float RadiantScale { get; init; }
     }
 
     public sealed class RuleDef
@@ -192,8 +198,16 @@ namespace BTTYEngine.Defs
                     if (pl.Speed > 0f && !(pl.Radius > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF042", "plume radius must be greater than 0.", pw));
                     if (pl.Speed > 0f && !(pl.CountFull > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF043", "plume countFull must be greater than 0.", pw));
                 }
+                var rd = e.Radiant;
+                if (rd != null)
+                {
+                    string rw = $"element '{name}' radiant";
+                    if (rd.Radius < 0f || float.IsNaN(rd.Radius) || float.IsInfinity(rd.Radius)) diags.Add(new Diagnostic(Severity.Error, "DEF044", "radiant radius must be 0 or more.", rw));
+                    if (rd.Radius > 0f && !(rd.Scale > 0f)) diags.Add(new Diagnostic(Severity.Error, "DEF045", "radiant scale must be greater than 0.", rw));
+                }
                 elementDefs.Add(new ElementDef { Id = ElementId(name), Name = name, Tags = Mask(e.Tags),
-                    PlumeSpeed = pl?.Speed ?? 0f, PlumeHeight = pl?.Height ?? 0f, PlumeRadius = pl?.Radius ?? 0f, PlumeCountFull = pl?.CountFull ?? 0f });
+                    PlumeSpeed = pl?.Speed ?? 0f, PlumeHeight = pl?.Height ?? 0f, PlumeRadius = pl?.Radius ?? 0f, PlumeCountFull = pl?.CountFull ?? 0f,
+                    RadiantRadius = rd?.Radius ?? 0f, RadiantScale = rd != null && rd.Radius > 0f ? rd.Scale : 0f });
             }
 
             var materialDefs = new List<MaterialDef>();
@@ -215,6 +229,10 @@ namespace BTTYEngine.Defs
                     diags.Add(new Diagnostic(Severity.Error, "DEF018", "friction must be 0 or more.", where));
                 if (m.SlipWet < 0f || m.SlipWet > 1f || float.IsNaN(m.SlipWet))
                     diags.Add(new Diagnostic(Severity.Error, "DEF019", "slipWet must be within 0..1.", where));
+                if (m.IgnitionHeat < 0f || float.IsNaN(m.IgnitionHeat) || float.IsInfinity(m.IgnitionHeat))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF046", "ignitionHeat must be 0 or more.", where));
+                if (!(m.DryBoost >= 1f) || float.IsInfinity(m.DryBoost))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF047", "dryBoost must be 1 or more.", where));
                 if (m.Flammability > 0f && m.BurnTicks == 0)
                     diags.Add(new Diagnostic(Severity.Warning, "DEF012", "Flammable material with burnTicks 0 burns out instantly.", where));
                 byte into = 0;
@@ -239,7 +257,7 @@ namespace BTTYEngine.Defs
                     Flammability = m.Flammability, BurnTicks = m.BurnTicks, BurnsInto = into,
                     ColorRgb = rgb, HasColor = hasColor,
                     Absorbency = m.Absorbency, Porosity = m.Porosity, Density = m.Density,
-                    Friction = m.Friction, SlipWet = m.SlipWet
+                    Friction = m.Friction, SlipWet = m.SlipWet, IgnitionHeat = m.IgnitionHeat, DryBoost = m.DryBoost
                 });
             }
 

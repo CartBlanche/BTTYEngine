@@ -327,11 +327,46 @@ namespace BTTYEngine.Chemistry
             return changed;
         }
 
+        /// <summary>The element that heat alone ignites bodies with (it needs an ignite rule on the body's material, and the material needs ignitionHeat).</summary>
+        public string HeatElement { get; set; } = "fire";
+        /// <summary>How fast the flames climb a standing body, as a fraction of its height per second.</summary>
+        public float FireClimbPerSecond { get; set; } = 0.08f;
+        /// <summary>How fast a body's heat falls when it is not being heated, as a fraction of full per second.</summary>
+        public float HeatCoolPerSecond { get; set; } = 0.25f;
+        /// <summary>A heat sample must be at least this strong to count towards where the flames start.</summary>
+        public float HeatLevelThreshold { get; set; } = 0.25f;
+
+        /// <summary>
+        /// Radiant heat acts on a body from outside: <paramref name="samples"/> are the heat (0 to 1) from the feet up. A wet body only dries (faster, see StepBodies); a dry one
+        /// heats while the exposure is high enough and cools when it is not; at full heat it ignites, with the flames starting at the highest sample that is warm.
+        /// Rule 1 stays true: ignition needs an ignite rule from <see cref="HeatElement"/> on the material, and the material needs ignitionHeat.
+        /// </summary>
+        public void Expose(ChemistryBody b, ReadOnlySpan<float> samples, float dt)
+        {
+            float e = 0f; int top = -1;
+            for (int i = 0; i < samples.Length; i++) { if (samples[i] > e) e = samples[i]; if (samples[i] >= HeatLevelThreshold) top = i; }
+            b.Exposure = e;
+            if (b.Burnt || b.Fire != 0 || b.Material == 0) { if (b.Fire != 0) b.Heat = 0f; return; }
+            var mat = _db.Material(b.Material);
+            if (mat == null || mat.IgnitionHeat <= 0f) return;
+            if (b.Wet > 0) { b.Heat = Math.Max(0f, b.Heat - HeatCoolPerSecond * dt); return; }
+            float rate = e / mat.IgnitionHeat - HeatCoolPerSecond * (1f - e);
+            b.Heat = Math.Clamp(b.Heat + rate * dt, 0f, 1f);
+            if (b.Heat < 1f) return;
+            if (!_db.TryElement(HeatElement, out var el) || _igniteChance[el.Id, b.Material] <= 0f) { b.Heat = 1f; return; }
+            SetBodyFire(b, el.Id, Math.Max(1, mat.BurnTicks));
+            b.Heat = 0f;
+            b.FireLevel = b.Height > 0f && samples.Length > 0 ? (Math.Max(0, top) + 0.5f) / samples.Length : 0f;
+            _tel?.Count("chem.body.heatignitions");
+        }
+
         void SetBodyFire(ChemistryBody body, byte element, int burnLeft)
         {
             bool was = body.Fire != 0;
             body.Fire = element; body.BurnLeft = burnLeft;
+            if (element != 0 && !was && body.Height > 0f) body.FireLevel = Math.Max(body.FireLevel, 0.15f);       // lit by contact: low to start, heat ignition sets its own level
             if (element != 0) { body.Wet = 0; TotalIgnitions++; _tel?.Count("chem.body.ignitions"); }
+            else { body.FireLevel = 0f; }
             if (was != (element != 0)) BodyBurningChanged?.Invoke(body, element != 0);
         }
 
@@ -354,7 +389,7 @@ namespace BTTYEngine.Chemistry
             }
         }
 
-        void StepBodies(ref SimRng rng, float wetDrop)
+        void StepBodies(ref SimRng rng, float wetDrop, float dt)
         {
             for (int bi = 0; bi < _bodies.Count; bi++)
             {
@@ -364,6 +399,7 @@ namespace BTTYEngine.Chemistry
                 GatherOverlap(b);
                 if (b.Fire != 0)
                 {
+                    if (b.Height > 0f) b.FireLevel = Math.Min(1f, b.FireLevel + FireClimbPerSecond * dt);
                     // A burning body acts on every flammable voxel it touches, exactly like a burning cell on its neighbours.
                     byte el = b.Fire;
                     foreach (long k in _overlap)
@@ -390,7 +426,8 @@ namespace BTTYEngine.Chemistry
                 }
                 else
                 {
-                    if (b.Wet > 0) b.Wet = Drain(b.Wet, wetDrop, ref rng);
+                    if (b.Wet > 0 && !b.WetManaged)
+                        b.Wet = Drain(b.Wet, wetDrop * (1f + b.Exposure * ((mat != null && mat.DryBoost > 1f ? mat.DryBoost : 1f) - 1f)), ref rng);       // heat dries it faster
                     // Catch fire from burning cells it touches: one roll, stronger with more burning cells (capped at 3).
                     if (mat != null && mat.Flammability > 0f)
                     {
@@ -470,7 +507,7 @@ namespace BTTYEngine.Chemistry
 
             // Bodies act on the same snapshot as cells: their voxel ignitions join the pending list.
             _bodyIgnitions.Clear();
-            StepBodies(ref rng, wetDrop);
+            StepBodies(ref rng, wetDrop, step.Dt);
             _ignitions.AddRange(_bodyIgnitions);
 
             // Pass 2: apply. Cells lit this step keep a full timer until the next step.

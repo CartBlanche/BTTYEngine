@@ -21,7 +21,10 @@ namespace BTTYEngine.Chemistry
         public void FollowWind(ChemistrySim sim) => Wind = sim.WindDirection * (sim.WindStrength * WindSpeedPerStrength);
 
         public void SetProfile(Defs.ElementDef element)
-            => Heat.Profile = element == null ? default : new PlumeProfile { Speed = element.PlumeSpeed, Height = element.PlumeHeight, Radius = element.PlumeRadius, CountFull = element.PlumeCountFull };
+        {
+            Heat.Profile = element == null ? default : new PlumeProfile { Speed = element.PlumeSpeed, Height = element.PlumeHeight, Radius = element.PlumeRadius, CountFull = element.PlumeCountFull };
+            Heat.Radiant = element == null ? default : new RadiantProfile { Radius = element.RadiantRadius, Scale = element.RadiantScale };
+        }
     }
 
     /// <summary>
