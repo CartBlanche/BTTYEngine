@@ -636,3 +636,19 @@ Acceptance for the descent, in addition to the S2 numbers: the lead foot is toe-
 *Numbers, today's system and S1 on the new walk (human-scale cm), adult flat walk:* the old sink-only system now slides only 2.2 cm (it was 16.4) because the clip's natural speed is the demo's walking speed; with the lock: touchdown error 0.0, drift 0.0, penetration 0.0, floating 0.0, hip bob 8.5, hip acceleration 78. The child, whose legs are shorter, slides 22 cm in the old system (natural speed 1.52 against 2.4) and 0.0 with the lock and speed matching, bob 4.4 and acceleration 68. Going up the stairs the S1 solver still floats 29 cm (child) and 0 (adult flat foot lands: the adult's 0.0 comes with a 16.4 cm touchdown error) and going down the hips still jerk at 500 to 1200; those are S2's, with the contact-point and descent work. Penetration is 0.0 to 2.1.
 
 *Other changes:* `LimpModifier` was hard-wired to the old walk's `-0.65 sin(phase)` hip swing; it now has a `ReferenceSwing` (default 0.39) and a `PhaseOffset` (default 0.25, a cosine) that fit the generated walk, and still works against any walk it is told about. The ANM603 allowance in the clip-loading tests is gone (the shipped clips load with no diagnostics at all). The test that checked the walk against the old sine is replaced by one that checks the generated walk's structure (the legs half a cycle apart for hip, knee and ankle; a knee that is nearly straight in stance and bent 40 to 80 degrees in the swing). Retargeting and the child's limits pass with the new clip. 447 tests.
+
+## Chemistry coupling and surface grip (owner discussion, 2026-12-04 and 2026-12-05)
+
+Design: [Design_ChemistryCoupling.md](./Design_ChemistryCoupling.md). Order of work: surface grip and slipping, updraft, impact sparks, electricity (last, for engine completeness).
+
+Surface grip version 1 is built (commits 55e7036, 5e2744d, 1ca9c0d, cf50e5e, 8174a0d): material friction, a slippery coating (soap), the grip probe, the slip model and once-per-episode monitor, package params, the Hero World wiring with B, N, V keys and a Shift run (a faster walk, not a real run). The engine reports a slip; the game decides what it means.
+
+Left open on this feature (owner to schedule):
+- The visible skid and warning band on the hero.
+- Held-object grip (a wet stone is harder to pick up, soapy harder still): belongs with the blended pick-up design.
+- Per-body physics friction (needs a main-thread friction array, not a read of chemistry from the physics worker threads).
+- A package override of friction for a one-off staircase (the design has it; only the material value is built).
+- Something that wets surfaces for real (rain, a stream overflowing, a spilled bucket): today only the test keys and flags do.
+- A game-facing flag when a slip happens (for Osmosis rules); today the demo only shows a message.
+- A real run (flight phase, own clip and contacts, gait switching by speed).
+- Slip constants are first guesses; tune by feel as package data.
