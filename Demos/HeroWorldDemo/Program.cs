@@ -329,7 +329,7 @@ namespace HeroWorldDemo
             _mesh = new FluidMesh { ShallowColor = new Color(70, 170, 255, 190), DeepColor = new Color(10, 90, 230, 230) };
             _chem = new ChemistrySim(World, _defs, Telemetry) { Fluid = _fluid };
             _grip = new ChemistryGripProbe(World, _defs, _chem);
-            _slip.Slipped += e => { Telemetry?.Count("slip.episodes"); Say($"SLIP! needed grip {e.Needed:0.00}, had {e.Grip:0.00} ({(e.Descending ? "going down" : "going up")} at {e.Speed:0.0})"); if (_trace) Console.WriteLine($"slip f{_frame} speed {e.Speed:0.00} needed {e.Needed:0.00} grip {e.Grip:0.00} down {e.Descending}"); };
+            _slip.Slipped += e => { Telemetry?.Count("slip.episodes"); Say($"SLIP! needed grip {e.Needed:0.00}, had {e.Grip:0.00} ({(e.Descending ? "going down" : "going up")} at {e.Speed:0.0})"); _messageTicks = 240; if (_trace) Console.WriteLine($"slip f{_frame} speed {e.Speed:0.00} needed {e.Needed:0.00} grip {e.Grip:0.00} down {e.Descending}"); };
             _crateSamples = FluidCoupler.BoxSamples(new Vector3(CrateRadius), 5);
             Clock.Add(_fluid);          // water first, then chemistry reads it
             Clock.Add(_chem);
@@ -629,6 +629,10 @@ namespace HeroWorldDemo
             if (_walkDir != Vector2.Zero) move = _walkDir;
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
+            // B wets the stairs, N makes them soapy, V dries them (and stops the keeping-wet). Wet and soap are kept topped up so they last while testing.
+            if (Pressed(Keys.B)) { _wetStairs = true; _soapStairs = false; CoatStairs("water"); Say("stairs: wet (B wet, N soap, V dry)"); }
+            if (Pressed(Keys.N)) { _wetStairs = true; _soapStairs = true; CoatStairs("water"); CoatStairs("soap"); Say("stairs: soapy"); }
+            if (Pressed(Keys.V)) { _wetStairs = false; _soapStairs = false; CoatStairs(null); Say("stairs: dry"); }
             if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot placement: stepping (experimental)" : "foot placement: standard"); }
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitPhase == SitPhase.Seated) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.Back) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
@@ -1413,7 +1417,8 @@ namespace HeroWorldDemo
         void CoatStairs(string element)
         {
             for (int s = 1; s <= 2; s++)
-                for (int x = PlateauX - 2 * (3 - s); x < PlateauX - 2 * (3 - s) + 2; x++) for (int z = 28; z < 36; z++) _chem.Apply(element, x, GroundTop + s, z);
+                for (int x = PlateauX - 2 * (3 - s); x < PlateauX - 2 * (3 - s) + 2; x++) for (int z = 28; z < 36; z++)
+                    if (element == null) _chem.Dry(x, GroundTop + s, z); else _chem.Apply(element, x, GroundTop + s, z);
         }
 
         // One check per footfall: the foot that has just touched down, the speed and turn the hero has, the slope there and the grip there.
@@ -1687,6 +1692,8 @@ namespace HeroWorldDemo
             yield return $"body: {(_who == 0 ? "adult" : "child")}   " + (_held != null ? $"holding {_held.Id}" : "hands free");
             yield return $"torch: {(_items.Any(i => i.Id == "stick1") && _torchLit ? $"lit ({_torchFuel:0}s)" : "unlit")}   fire cells {_adapter.ActiveEmitters}";
             yield return $"water {_waterDepth:0.00}  wetness {AverageWet():0.00}{(_flags.Contains("wet") ? " (wet)" : "")}";
+            yield return $"stairs: {(_soapStairs ? "soapy" : _wetStairs ? "wet" : "dry")}   (B wet, N soap, V dry; Shift runs)   slips so far {_slip.Episodes}";
+            if (_slip.HasLast) yield return $"last footfall: speed {_slip.Last.Speed:0.0}, needed grip {_slip.Last.Needed:0.00}, grip {_slip.Last.Grip:0.00}{(_slip.Last.Slipped ? "  SLIP" : "")}";
             if (_messageTicks > 0) yield return _message;
             yield return "granted:";
             var res = _osmosis.Resolved.Grants;

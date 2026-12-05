@@ -564,6 +564,19 @@ namespace BTTYEngine.Chemistry
             _world.QueueRebuild(x, y, z); // SetVoxel does not queue; the converted voxel must become visible
         }
 
+        /// <summary>Wipes the water and the slippery coating off a cell at once (fire and accelerant are left alone). For tests and for a game that mops a floor. Returns true if anything changed.</summary>
+        public bool Dry(int x, int y, int z)
+        {
+            long key = Key(x, y, z);
+            if (!_cells.TryGetValue(key, out var cell) || (cell.Wet == 0 && cell.Slick == 0)) return false;
+            bool wasWet = cell.Wet > 0, wasSlick = cell.Slick > 0;
+            cell.Wet = 0; cell.Slick = 0;
+            _cells[key] = cell;      // Step evicts it if nothing else is left
+            if (wasWet) CoatingChanged?.Invoke(x, y, z, false, cell.Fuel > 0);
+            if (wasSlick) SlickChanged?.Invoke(x, y, z, false);
+            return true;
+        }
+
         /// <summary>Forgets every burning and wet cell and zeroes the totals. Does not touch the voxel world and raises no events.</summary>
         public void Reset()
         {

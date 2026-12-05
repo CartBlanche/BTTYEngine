@@ -185,6 +185,19 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void DryingACellRestoresItsGripAtOnce()
+        {
+            var (_, db, sim, g) = Setup();
+            sim.Apply("water", X, Y, Z); sim.Apply("soap", X, Y, Z);
+            Assert.True(Grip(g) < 0.2f);
+            Assert.True(sim.Dry(X, Y, Z));
+            Assert.Equal(0.6f, Grip(g), 3);
+            Assert.False(sim.Dry(X, Y, Z));                                   // nothing left to wipe
+            Run(sim, 1);
+            Assert.Equal(new ChemistrySim(new VoxelWorld(2, 2, 2), db).StateHash(), sim.StateHash());
+        }
+
+        [Fact]
         public void TheSlickStateIsPartOfTheStateHash()
         {
             var (_, db, a, _) = Setup(); var (_, _, b, _) = Setup();
