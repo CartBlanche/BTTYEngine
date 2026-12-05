@@ -212,6 +212,43 @@ namespace BTTYEngine.Tests
             Assert.True(sim.IsBurning(3, 3, 3));
         }
 
+        // How many steps until a level reaches zero: the setting should mean what it says, not whatever the byte rounding makes of it.
+        static int StepsUntil(ChemistrySim sim, System.Func<int> level, int limit)
+        {
+            for (int i = 0; i < limit; i++) { Run(sim, 1, 1, i); if (level() == 0) return i + 1; }
+            return limit;
+        }
+
+        [Fact]
+        public void AFullyWetCellDriesInAboutWetSteps()
+        {
+            foreach (int steps in new[] { 100, 150, 400 })
+            {
+                var (w, db, sim, _) = Setup();
+                sim.WetSteps = steps;
+                Put(w, db, "grass", 3, 3, 3);
+                sim.Apply("water", 3, 3, 3);
+                Assert.Equal(255, sim.WetLevel(3, 3, 3));
+                int took = StepsUntil(sim, () => sim.WetLevel(3, 3, 3), steps * 2);
+                Assert.InRange(took, (int)(steps * 0.95f), (int)(steps * 1.05f) + 1);
+            }
+        }
+
+        [Fact]
+        public void AFullySoakedCellLosesItsAccelerantInAboutSoakSteps()
+        {
+            foreach (int steps in new[] { 300, 1200 })
+            {
+                var (w, db, sim, _) = Setup();
+                sim.SoakSteps = steps;
+                Put(w, db, "grass", 3, 3, 3);
+                sim.Apply("petrol", 3, 3, 3);
+                Assert.Equal(255, sim.FuelLevel(3, 3, 3));
+                int took = StepsUntil(sim, () => sim.FuelLevel(3, 3, 3), steps * 2);
+                Assert.InRange(took, (int)(steps * 0.95f), (int)(steps * 1.05f) + 1);
+            }
+        }
+
         static int Ignited(bool wet)
         {
             int n = 0;

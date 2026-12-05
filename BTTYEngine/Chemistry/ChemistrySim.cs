@@ -390,7 +390,7 @@ namespace BTTYEngine.Chemistry
                 }
                 else
                 {
-                    if (b.Wet > 0) b.Wet = (byte)Math.Max(0f, b.Wet - wetDrop);
+                    if (b.Wet > 0) b.Wet = Drain(b.Wet, wetDrop, ref rng);
                     // Catch fire from burning cells it touches: one roll, stronger with more burning cells (capped at 3).
                     if (mat != null && mat.Flammability > 0f)
                     {
@@ -494,12 +494,7 @@ namespace BTTYEngine.Chemistry
             {
                 if (!_cells.TryGetValue(key, out var cell)) continue;
                 bool wetBefore = cell.Wet > 0, fuelBefore = cell.Fuel > 0, slickBefore = cell.Slick > 0;
-                if (cell.Slick > 0 && slickDrop > 0f)
-                {
-                    // The drop is a fraction of a level per step, so round it up now and then (from the step's own stream, so it stays deterministic).
-                    int drop = (int)slickDrop + (rng.Chance(slickDrop - (int)slickDrop) ? 1 : 0);
-                    cell.Slick = (byte)Math.Max(0, cell.Slick - drop);
-                }
+                if (cell.Slick > 0 && slickDrop > 0f) cell.Slick = Drain(cell.Slick, slickDrop, ref rng);
                 if (cell.Fire != 0)
                 {
                     cell.Wet = 0; // heat dries a cell
@@ -509,8 +504,8 @@ namespace BTTYEngine.Chemistry
                 }
                 else
                 {
-                    if (cell.Wet > 0) cell.Wet = (byte)Math.Max(0f, cell.Wet - wetDrop);
-                    if (cell.Fuel > 0 && fuelDrop > 0f) cell.Fuel = (byte)Math.Max(0f, cell.Fuel - fuelDrop);
+                    if (cell.Wet > 0) cell.Wet = Drain(cell.Wet, wetDrop, ref rng);
+                    if (cell.Fuel > 0 && fuelDrop > 0f) cell.Fuel = Drain(cell.Fuel, fuelDrop, ref rng);
                 }
                 if ((cell.Wet > 0) != wetBefore || (cell.Fuel > 0) != fuelBefore)
                 {
@@ -537,6 +532,17 @@ namespace BTTYEngine.Chemistry
             BurningCount = burning; WetCount = wetCount;
             _tel?.Gauge("chem.burning", burning);
             _tel?.Gauge("chem.wet", wetCount);
+        }
+
+        /// <summary>
+        /// Lowers a 0..255 level by a drop that is usually a fraction of a level per step. Casting the fraction away would take a whole level every step and
+        /// make "Steps" settings mean something else, so the remainder rounds up now and then, from the step's own random stream (deterministic).
+        /// </summary>
+        static byte Drain(byte level, float drop, ref SimRng rng)
+        {
+            int whole = (int)drop;
+            int d = whole + (rng.Chance(drop - whole) ? 1 : 0);
+            return (byte)Math.Max(0, level - d);
         }
 
         void BurnOut(int x, int y, int z)
