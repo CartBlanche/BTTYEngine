@@ -315,6 +315,34 @@ namespace BTTYEngine.Tests
             Assert.Equal(0, Episodes(up, wet, 4f, out _));
         }
 
+        sealed class Contacts : IContactSource
+        {
+            public bool L, R;
+            public bool Planted(bool left, float clipTime) => left ? L : R;
+            public float SecondsToPlanted(bool left, float clipTime) => 0f;
+            public float SecondsSincePlanted(bool left, float clipTime) => 0f;
+        }
+
+        [Fact]
+        public void TheFootfallDetectorReportsEachTouchdownOnceAndNotTheFirstLook()
+        {
+            var c = new Contacts { L = true }; var d = new FootfallDetector();
+            Assert.False(d.Update(c, 0f, out _, out _));               // already planted when first seen: not a touchdown
+            c.L = false; Assert.False(d.Update(c, 0.1f, out _, out _));
+            c.R = true; Assert.True(d.Update(c, 0.2f, out bool l, out bool r)); Assert.False(l); Assert.True(r);
+            Assert.False(d.Update(c, 0.3f, out _, out _));             // still planted: no new event
+            c.L = true; Assert.True(d.Update(c, 0.4f, out l, out r)); Assert.True(l); Assert.False(r);
+        }
+
+        [Fact]
+        public void PackageParamsSetTheSlipModel()
+        {
+            var spec = StairsSpec.From(new System.Collections.Generic.Dictionary<string, float> { ["slipBase"] = 0.2f, ["slipSpeed"] = 0.1f, ["slipSlope"] = 0.3f });
+            var m = new SlipModel(); spec.ApplyTo(m);
+            Assert.Equal(0.2f, m.Base); Assert.Equal(0.1f, m.KSpeed); Assert.Equal(0.3f, m.SlopeK);
+            Assert.Equal(0.04f, m.KTurn);                               // untouched keys keep the defaults
+        }
+
         [Fact]
         public void GroundSlopeReadsDownPositiveAndUpNegative()
         {

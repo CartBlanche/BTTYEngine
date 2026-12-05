@@ -10,6 +10,11 @@
     { "id": "water-dry_grass", "source": "water", "target": "dry_grass", "effect": "wet" },
     { "id": "water-straw", "source": "water", "target": "straw", "effect": "wet" },
     { "id": "water-dirt",  "source": "water", "target": "dirt",  "effect": "wet" },
+    { "id": "water-stone", "source": "water", "target": "stone", "effect": "wet" },
+    { "id": "soap-stone",  "source": "soap",  "target": "stone", "effect": "slick", "factor": 0.4 },
+    { "id": "soap-wood",   "source": "soap",  "target": "wood",  "effect": "slick", "factor": 0.45 },
+    { "id": "soap-dirt",   "source": "soap",  "target": "dirt",  "effect": "slick", "factor": 0.5 },
+    { "id": "soap-grass",  "source": "soap",  "target": "grass", "effect": "slick", "factor": 0.5 },
 
     // Accelerant: a soaked cell is easier to ignite by "factor" (fading as the petrol evaporates). Data, not code.
     { "id": "petrol-grass", "source": "petrol", "target": "grass", "effect": "soak", "factor": 5 },

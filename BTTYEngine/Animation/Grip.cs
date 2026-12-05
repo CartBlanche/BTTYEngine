@@ -122,4 +122,20 @@ namespace BTTYEngine.Animation
             return e;
         }
     }
+
+    /// <summary>Finds the moments a foot touches down in a clip's contact data (a foot that was in the air is planted now).</summary>
+    public sealed class FootfallDetector
+    {
+        bool _l, _r, _init;
+        public void Reset() { _init = false; }
+
+        /// <summary>Call once a frame. Returns true when either foot touched down since the last call; the flags say which.</summary>
+        public bool Update(IContactSource contacts, float clipTime, out bool left, out bool right)
+        {
+            bool l = contacts.Planted(true, clipTime), r = contacts.Planted(false, clipTime);
+            left = _init && l && !_l; right = _init && r && !_r;
+            _l = l; _r = r; _init = true;
+            return left || right;
+        }
+    }
 }

@@ -34,6 +34,13 @@ namespace BTTYEngine.Animation
         public float AngleFadeEnd { get; set; } = 70f;
         public float ApproachRange { get; set; } = 4f;
 
+        // Slipping (surface grip): what a footfall needs, as package data. Defaults match SlipModel.
+        public float SlipBase { get; set; } = 0.10f;
+        public float SlipSpeed { get; set; } = 0.07f;
+        public float SlipTurn { get; set; } = 0.04f;
+        public float SlipSlope { get; set; } = 0.20f;
+        public float SlipReferenceSpeed { get; set; } = 2.4f;
+
         /// <summary>The spec for a package's params: defaults, with each present key (named as the property, first letter lower case) applied.</summary>
         public static StairsSpec From(IReadOnlyDictionary<string, float> p)
         {
@@ -42,6 +49,9 @@ namespace BTTYEngine.Animation
             void Get(string k, ref float v) { if (p.TryGetValue(k, out var x)) v = x; }
             float pm = s.PacerMaxScale, em = s.EntryMargin, ef = s.EntryFootFraction, af = s.AngleFadeStart, ae = s.AngleFadeEnd, ar = s.ApproachRange; Get("pacerMaxScale", ref pm); Get("entryMargin", ref em); Get("entryFootFraction", ref ef); Get("angleFadeStart", ref af); Get("angleFadeEnd", ref ae); Get("approachRange", ref ar);
             s.PacerMaxScale = pm; s.EntryMargin = em; s.EntryFootFraction = ef; s.AngleFadeStart = af; s.AngleFadeEnd = ae; s.ApproachRange = ar;
+            float sb = s.SlipBase, sp = s.SlipSpeed, st = s.SlipTurn, sl = s.SlipSlope, sr = s.SlipReferenceSpeed;
+            Get("slipBase", ref sb); Get("slipSpeed", ref sp); Get("slipTurn", ref st); Get("slipSlope", ref sl); Get("slipReferenceSpeed", ref sr);
+            s.SlipBase = sb; s.SlipSpeed = sp; s.SlipTurn = st; s.SlipSlope = sl; s.SlipReferenceSpeed = sr;
             float su = s.StopUp, sd = s.StopDown, ss = s.SettleSeconds; Get("stopUp", ref su); Get("stopDown", ref sd); Get("settleSeconds", ref ss); s.StopUp = su; s.StopDown = sd; s.SettleSeconds = ss;
             float a = s.EntryMarkUp, b = s.EntryMarkDown, c = s.ApproachMaxScale, d = s.UpSpeed, e = s.DownSpeed, f = s.LeanUp, g = s.LeanDown, h = s.MaxLeanUp, i = s.MaxLeanDown, j = s.RiserHeight;
             Get("entryMarkUp", ref a); Get("entryMarkDown", ref b); Get("approachMaxScale", ref c); Get("upSpeed", ref d); Get("downSpeed", ref e);
@@ -55,6 +65,7 @@ namespace BTTYEngine.Animation
             solver.ApproachMarkUp = EntryMarkUp; solver.ApproachMarkDown = EntryMarkDown; solver.ApproachMaxScale = ApproachMaxScale;
             solver.StopUp = StopUp >= 0.5f ? StopStyle.FeetTogether : StopStyle.OneFootPerStep; solver.StopDown = StopDown >= 0.5f ? StopStyle.FeetTogether : StopStyle.OneFootPerStep; solver.SettleSeconds = SettleSeconds;
         }
+        public void ApplyTo(SlipModel m) { m.Base = SlipBase; m.KSpeed = SlipSpeed; m.KTurn = SlipTurn; m.SlopeK = SlipSlope; m.ReferenceSpeed = SlipReferenceSpeed; }
         public void ApplyTo(ApproachPacer pacer) { pacer.MaxScale = PacerMaxScale; pacer.EntryMargin = EntryMargin; pacer.FootFraction = EntryFootFraction; pacer.AngleFadeStart = AngleFadeStart; pacer.AngleFadeEnd = AngleFadeEnd; pacer.Range = ApproachRange; }
         public void ApplyTo(TerrainGrade grade)
         {

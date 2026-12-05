@@ -89,6 +89,14 @@ A wet stone is harder to pick up than a dry one, and a soapy stone harder still.
 - **Fit with the pick-up design.** It belongs in the blended pick-up design (already queued), as an input to the hand phase: a slick item could lengthen the grasp, and carrying it fast could risk a drop. It must not be a patch on the current stop-to-pick-up code. Build it after that design is reviewed; version 1 of grip (feet) does not depend on it.
 - **Tests:** a wet body has lower grip than a dry one, soapy lower again; the same body needs more grip while moving than at rest; heavier needs more; the event fires once per episode.
 
+### 4A.9 Version 1 as built (notes)
+- Built: `MaterialDef.friction` and `slipWet`, the `slick` effect and `Slick` cell state, `ChemistryGripProbe`, `IGripProbe`, `SlipModel`, `SlipMonitor`, `FootfallDetector`, `StairsSpec` slip keys, demo data (friction on stone, wood, dirt, grass; `soap` element and rules) and the Hero World wiring (`--wet-stairs`, `--soap-stairs`, `--speed`). Tests in `SurfaceGripTests.cs`.
+- **Found while wiring: a surface film.** The demo's stairs are stone with absorbency 0, and chemistry never wetted a material that holds no liquid, so those stairs could not get wet. Rule now: a material with absorbency 0 but friction data gets a full-level film when water acts on it (stone gets wet and slippery; a material with no friction data is unchanged). It dries on the normal wet clock, which is 5 seconds by default.
+- **The footfall check uses the landing foot's ankle position,** not the root, so the grip is read from the step the foot is on.
+- **The demo has no run,** only a walk at 2.4. `--speed` multiplies it for testing. On the demo stairs: dry never slips (even at 2.5 times), wet slips only at about 2.2 times walking speed, soap slips going down at a plain walk. A Shift to run would need the walk clip to follow the speed, so it is a separate decision.
+- **Known pre-existing issue, not touched:** `Wet` and `Fuel` dry by subtracting a fraction of a level into a byte, which truncates, so each loses a full level per step. `WetSteps` 150 and `SoakSteps` 1200 therefore behave as 150 and 255 steps. Slick uses a random round-up so `SlickSteps` means what it says. Fixing the other two would change fire and wetness timing, so it needs its own decision.
+- Still to do from 4A: the visible skid and warning band, the blended-pick-up held-object grip (4A.8), and the per-body physics friction (4A.5).
+
 ## 5. Electricity (new element)
 
 We have none. BotW models electricity as a conductor chain: metal carries it, wet things carry it better, it shocks what stands in it, and it ignites flammable materials.

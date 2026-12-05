@@ -97,7 +97,8 @@
       "evictionRules": { "lingerSeconds": 0.25 },
       // What the stairs ask of whoever climbs them (all optional, see StairsSpec): where the first foot should land against the first riser, and the speed and lean.
       "params": { "entryMarkUp": 0.35, "entryMarkDown": 0.27, "approachMaxScale": 0.25, "upSpeed": 0.85, "downSpeed": 0.9, "leanUp": 0.25, "leanDown": 0.12, "stopUp": 0, "stopDown": 1, "settleSeconds": 0.4,
-                  "pacerMaxScale": 0.15, "entryMargin": 0.08, "entryFootFraction": 0.5, "angleFadeStart": 40, "angleFadeEnd": 70, "approachRange": 4 },
+                  "pacerMaxScale": 0.15, "entryMargin": 0.08, "entryFootFraction": 0.5, "angleFadeStart": 40, "angleFadeEnd": 70, "approachRange": 4,
+                  "slipBase": 0.10, "slipSpeed": 0.07, "slipTurn": 0.04, "slipSlope": 0.20, "slipReferenceSpeed": 2.4 },
       "capabilities": [
         { "capabilityId": "movement.stairs.up",   "conditions": ["grounded", "standing"], "animationTags": ["stairs_up"],   "ikHints": { "feet": "plant_on_steps" } },
         { "capabilityId": "movement.stairs.down", "conditions": ["grounded", "standing"], "animationTags": ["stairs_down"], "ikHints": { "feet": "plant_on_steps" } }
