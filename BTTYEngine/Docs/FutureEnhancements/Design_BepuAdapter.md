@@ -148,6 +148,34 @@ A blittable struct `ImpactEvent { PhysicsBody A, B; Vector3 Point; Vector3 Norma
 - Wind: `AirField.Wind` already moves light bodies through `AirCoupler`.
 - Sleeping: a body sleeping in a still, dry, cool place costs nothing. Anything that can act on it (air above a threshold, water, a collision) wakes it through the adapter.
 
+### 8.1 Explosions (blasts)
+
+**Today.** An explosion is demo code: `Explode` in the Hero World carves a crater, throws debris, lights the rim cells, pushes crates (and lights those within 1.8 units) and gives the hero a flat sideways knockback within 3.4 units. It never lights the hero directly (he can only catch fire later from the rim fire's radiant heat), the push has no mass in it (adult and child are knocked alike), and it does not touch thrown items, debris or scraps. The only engine code is `VoxelWorld.Explode`, which removes voxels and spawns particles for the side-scroller. Nothing is shared or data driven.
+
+**Design.** One engine feature, `BlastCoupler`, that any source calls (a grenade, an explosive arrow, a barrel, a hammer slam with a smaller blast). It is the same shape as the other couplers: a plain struct in, effects out, no physics or chemistry types leaking.
+
+```
+struct Blast { Vector3 Position; float Radius; float Impulse; float Upward; float FireRadius; float HeatPower; float IgniteChance; int CraterRadius; int CraterDepth; object Owner; }
+```
+
+Per blast, on the main thread, in this order, before the next `Timestep`:
+
+1. **Cover.** For each candidate body, a cheap voxel line walk (the same grid walk the stairs and grip probes use) from the blast to the body's centre. A solid voxel in between shields it, scaled by how much is in the way, so ducking behind a counter or a wall works. Optional per blast (a flag), on by default.
+2. **Impulse.** Every dynamic body within `Radius` gets a velocity change of `Impulse * (1 - d / Radius)^2 / mass`, directed away from the centre with an upward bias (`Upward`). **Mass decides the distance**: a scrap or a thrown bottle flies, a crate shifts, a boulder barely moves. A sleeping body is woken (impulses do not wake it, section 4.2). A cap on the resulting speed keeps one huge blast from tunnelling bodies through terrain.
+3. **Characters.** The hero is kinematic (5.5), so BEPU does not move him. The coupler returns a knock velocity per character, scaled by that character's mass class (a child is knocked further than an adult), and the controller applies it as it does today (`_knock`), or starts a stagger or knock-down layer when the game wants one. Whether a blast knocks a character down, and any damage, is the game's decision; the engine reports the impulse and the distance.
+4. **Fire and heat.** Bodies within `FireRadius` that are flammable, dry and not shielded are lit through the normal chemistry path (`ApplyToBody("fire")`, chance `IgniteChance`, so rule 1 still decides what can burn); a wet body is protected, as it is from the campfire. A short, strong `PointHeat` burst (`HeatPower`, fading over about a second) is added so the radiant heat dries and ignites things nearby over the next seconds and the plume lifts light things. The rim fire stays, now chosen by the same cover test.
+5. **Terrain.** The crater is carved through `VoxelWorld` as today, so `VoxelChanged` rebuilds the colliders (3.3). A crater edits one or two chunks; chunks with a body near are rebuilt before the next step, so nothing stands on air for a frame.
+6. **Debris.** Some of the removed voxels become real, short-lived, expendable bodies (5.4) instead of hand-integrated particles, with a cap per blast.
+7. **Event.** A `BlastEvent` (position, radius, strength) is published for the game: flash, camera shake, audio, damage, AI alarm.
+
+**Data.** Blast parameters are definition data on the thing that explodes (the grenade, the explosive arrow, a barrel), with validation codes added to the definition validator when built. No numbers in code.
+
+**Determinism and cost.** Bodies are visited in handle order; the line walks are bounded by `Radius`; per-blast cost is the number of bodies in range times a short grid walk, and the crater edit. No allocation in the coupler.
+
+**Tests.** A heavy body moves less than a light one for the same blast; the push falls off with distance and is zero beyond the radius; a wall between the blast and a body shields it; a sleeping body wakes; a wet flammable body is not lit and a dry one is (with a seeded chance); the knock velocity for a child exceeds an adult's; the same seed gives the same poses after the blast.
+
+This also serves the trailer goal ([Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md)): the explosive-arrow finish where the remaining enemies are blown apart needs exactly this plus severing (master plan A4.x).
+
 ## 9. Compatibility with the side-scroller and project layout
 
 - `PhysicsManager`, `NarrowPhaseCallbacks`, `PoseIntegratorCallbacks`, `CollisionEventHandler`, `PhysicsLayers` keep their public shape and the side-scroller keeps working untouched. The new adapter lives in new files (`BTTYEngine/Physics/Voxel/`: `VoxelPhysics`, `TerrainColliders`, `PhysicsBody`, `BodySpec`, `ImpactEvents`, plus a narrow-phase struct of its own that reads the friction and material arrays). It uses its own `Simulation`, so the two cannot interfere.
@@ -161,6 +189,7 @@ A blittable struct `ImpactEvent { PhysicsBody A, B; Vector3 Point; Vector3 Norma
 3. **P3 Friction array.** Per-body friction fed by `ChemistryGripProbe`; test: a box slides farther on a soaped stair than a dry one.
 4. **P4 Events.** Preallocated per-worker buffers, threshold and cooldown, terrain contacts; test: a resting crate emits none, a dropped one emits one with the right speed.
 5. **P5 Impact sparks.** `spark` rule effect and the coupler; hitting stone with metal lights dry grass, not wet.
+5b. **P5b Blasts.** `BlastCoupler` (8.1): mass-scaled impulse with falloff and cover, character knock, fire and heat, crater and debris bodies, `BlastEvent`; the Hero World grenade moves onto it.
 6. **P6 Couplers on rigid bodies.** Plume and wind on scraps (including waking), buoyancy on crates in the stream.
 7. **P7 Hero World migration.** Crates, thrown items, grenades and scraps move to the adapter; the hand-written integrators are deleted. Demo run to compare.
 
@@ -186,3 +215,5 @@ Numbered once, for the whole document.
 5. **Body cap (5.4).** 256 dynamic bodies with oldest-debris recycling. Reasonable for the demos and a game?
 6. **Friction combine (6).** Geometric mean of the two coefficients. Acceptable, or should the lower of the two win?
 7. **Scope.** Build P1 to P4 first and stop for a demo (crates, items and scraps on real physics, stairs included), then P5 to P7?
+8. **Blasts (8.1).** Should cover block a blast (a wall or counter shields you), on by default?
+9. **Blasts (8.1).** Should the knock scale with each character's mass so a child is thrown further than an adult? Or the same for everyone, as today?
