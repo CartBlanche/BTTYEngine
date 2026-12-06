@@ -1,12 +1,21 @@
 using BTTYEngine.Physics;
 using BTTYEngine.Sim;
 using Microsoft.Xna.Framework;
+using Xunit;
 
 namespace BTTYEngine.Tests
 {
+    /// <summary>
+    /// The physics tests run alone (not in parallel with other test classes): they are CPU heavy, and the allocation tests elsewhere measure
+    /// per-thread bytes, which a busy machine can disturb (JIT tier-up on the measuring thread).
+    /// </summary>
+    [CollectionDefinition(VoxelPhysicsTestKit.CollectionName, DisableParallelization = true)]
+    public sealed class VoxelPhysicsCollection { }
+
     /// <summary>Shared set-up for the voxel physics adapter tests: a flat stone floor, a clock and a stepping helper. Headless.</summary>
     static class VoxelPhysicsTestKit
     {
+        public const string CollectionName = "VoxelPhysics";
         public static readonly Color C = new Color(90, 90, 90);
         /// <summary>The top of the flat floor made by <see cref="Floor"/> (floor voxels are y 0 to FloorTopIndex).</summary>
         public const int FloorTopIndex = 3;

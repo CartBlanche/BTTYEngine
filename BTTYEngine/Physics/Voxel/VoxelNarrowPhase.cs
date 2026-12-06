@@ -33,6 +33,7 @@ namespace BTTYEngine.Physics
         {
             float mu = PairFriction(pair, ref manifold);
             if (pair.A.Mobility == CollidableMobility.Static || pair.B.Mobility == CollidableMobility.Static) NeutraliseSeamContacts(pair, ref manifold);
+            if (pair.A.Mobility == CollidableMobility.Kinematic || pair.B.Mobility == CollidableMobility.Kinematic) RecordPush(workerIndex, pair, ref manifold);
             pairMaterial = new PairMaterialProperties { FrictionCoefficient = mu, MaximumRecoveryVelocity = 2f, SpringSettings = new SpringSettings(30f, 1f) };
             return true;
         }
@@ -52,9 +53,9 @@ namespace BTTYEngine.Physics
                 if (manifold.Count > 0)
                 {
                     manifold.GetContact(0, out var offset, out var normal, out _, out _);
-                    // The manifold is relative to A. The normal points from A to B, so step into the static side to find its voxel.
+                    // The manifold is relative to A. BEPU's contact normal points from B to A, so step along it (static is A) or against it (static is B) to find the terrain voxel.
                     Vector3 at = (aStatic ? StaticPoseOffset(pair) : BodyPosition(pair.A)) + offset;
-                    at += aStatic ? -normal * 0.05f : normal * 0.05f;
+                    at += aStatic ? normal * 0.05f : -normal * 0.05f;
                     fTerrain = _shared.FrictionOfMaterial(_shared.TerrainMaterialAt(at));
                 }
                 fa = fBody; fb = fTerrain;
@@ -66,6 +67,28 @@ namespace BTTYEngine.Physics
             return MathF.Sqrt(fa * fb);
         }
 
+        // A kinematic body (the hero) touching a dynamic one: remember who, which way and how hard he presses, for the controller.
+        void RecordPush<TManifold>(int workerIndex, CollidablePair pair, ref TManifold manifold) where TManifold : unmanaged, IContactManifold<TManifold>
+        {
+            bool aPusher = pair.A.Mobility == CollidableMobility.Kinematic;
+            var pusher = aPusher ? pair.A : pair.B; var other = aPusher ? pair.B : pair.A;
+            if (other.Mobility != CollidableMobility.Dynamic) return;
+            float deepest = float.MinValue; Vector3 n = Vector3.Zero;
+            for (int i = 0; i < manifold.Count; i++)
+            {
+                manifold.GetContact(i, out _, out var normal, out var depth, out _);
+                if (depth > deepest) { deepest = depth; n = normal; }
+            }
+            if (deepest < -0.02f) return;                       // a speculative contact, not touching yet
+            if (aPusher) n = -n;                                // BEPU's normal points from B to A; we want pusher to body
+            var bodies = _shared.Simulation.Bodies;
+            float pressing = MathF.Max(0f, Vector3.Dot(bodies.GetBodyReference(pusher.BodyHandle).Velocity.Linear, n));     // his own speed into it: a pushed crate soon moves with him
+            int w = workerIndex < _shared.PushCount.Length ? workerIndex : 0, c = _shared.PushCount[w];
+            if (c >= _shared.Push[w].Length) return;
+            _shared.Push[w][c] = new PhysicsShared.PushRecord { PusherSlot = _shared.SlotOfHandle[pusher.BodyHandle.Value], BodySlot = _shared.SlotOfHandle[other.BodyHandle.Value], Normal = n, Pressing = pressing };
+            _shared.PushCount[w] = c + 1;
+        }
+
         // Contacts on the faces where two merged boxes meet are not terrain surface: push them far away so they carry no force.
         void NeutraliseSeamContacts<TManifold>(CollidablePair pair, ref TManifold manifold) where TManifold : unmanaged, IContactManifold<TManifold>
         {
@@ -74,7 +97,7 @@ namespace BTTYEngine.Physics
             for (int i = 0; i < manifold.Count; i++)
             {
                 manifold.GetContact(i, out var offset, out var normal, out _, out _);
-                Vector3 outward = aStatic ? normal : -normal;       // from the terrain towards the body
+                Vector3 outward = aStatic ? -normal : normal;       // from the terrain towards the body (BEPU's normal points from B to A)
                 if (_shared.IsInternalFace(origin + offset, outward)) manifold.GetDepth(ref manifold, i) = -1e4f;
             }
         }

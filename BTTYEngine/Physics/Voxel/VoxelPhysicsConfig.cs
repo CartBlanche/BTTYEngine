@@ -21,6 +21,8 @@ namespace BTTYEngine.Physics
         public float DefaultDensity = 500f;
         /// <summary>Bodies that fall below this height are removed and reported.</summary>
         public float WorldFloorY = -20f;
+        /// <summary>Bodies this far (world units) outside the world's horizontal extent are removed.</summary>
+        public float OutsideMargin = 50f;
         /// <summary>Approach speed (metres per second along the contact normal) above which a contact reports an impact.</summary>
         public float MinImpactSpeed = 1.5f;
         /// <summary>The same pair reports at most once in this many seconds.</summary>

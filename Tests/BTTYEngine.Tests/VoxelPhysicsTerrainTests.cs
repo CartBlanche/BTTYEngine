@@ -6,6 +6,7 @@ using static BTTYEngine.Tests.VoxelPhysicsTestKit;
 
 namespace BTTYEngine.Tests
 {
+    [Collection(VoxelPhysicsTestKit.CollectionName)]
     public class VoxelPhysicsTerrainTests
     {
         [Fact]
@@ -143,17 +144,26 @@ namespace BTTYEngine.Tests
         [Fact]
         public void Stepping_with_resting_and_moving_bodies_allocates_next_to_nothing()
         {
-            var w = Floor(); var r = Make(w);
-            for (int i = 0; i < 50; i++)
-                r.Physics.Create(i % 2 == 0
-                    ? BodySpec.Box(new Vector3(0.2f), new Vector3(2f + 0.35f * (i % 10), 2.5f + 0.5f * (i / 10), 3f + 0.6f * (i / 10)))
-                    : BodySpec.Sphere(0.15f, new Vector3(2.1f + 0.35f * (i % 10), 3f + 0.5f * (i / 10), 3.1f + 0.6f * (i / 10))) with { Velocity = new Vector3(0.15f, 0f, 0.1f) });
-            r.Seconds(1f);          // warm up: everything lands and rolls, chunks are built (many bodies are still moving when the count starts)
+            VoxelPhysicsTestKit.Rig Scene()
+            {
+                var w = Floor(); var r = Make(w);
+                for (int i = 0; i < 50; i++)
+                    r.Physics.Create(i % 2 == 0
+                        ? BodySpec.Box(new Vector3(0.2f), new Vector3(2f + 0.35f * (i % 10), 2.5f + 0.5f * (i / 10), 3f + 0.6f * (i / 10)))
+                        : BodySpec.Sphere(0.15f, new Vector3(2.1f + 0.35f * (i % 10), 3f + 0.5f * (i / 10), 3.1f + 0.6f * (i / 10))) with { Velocity = new Vector3(0.15f, 0f, 0.1f) });
+                return r;
+            }
+            // A throw-away run first: the first time a code path runs (a body going to sleep, a generic instantiation) the runtime allocates once,
+            // and which test runs first in the process must not decide whether this one passes.
+            var warm = Scene(); warm.Seconds(6f); warm.Physics.Dispose();
+
+            var r = Scene();
+            r.Seconds(1f);          // everything lands and rolls, chunks are built (many bodies are still moving when the count starts)
             long builds = r.Physics.TerrainBuilds;
             long before = GC.GetAllocatedBytesForCurrentThread();
             r.Steps(300);
             long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            Assert.True(builds == r.Physics.TerrainBuilds, $"builds {builds} -> {r.Physics.TerrainBuilds}, chunks {r.Physics.BuiltChunkCount}");     // no chunk was built in the window (a build allocates its grids)
+            Assert.True(builds == r.Physics.TerrainBuilds, $"builds {builds} -> {r.Physics.TerrainBuilds}, chunks {r.Physics.BuiltChunkCount}");     // a chunk build allocates its grids
             Assert.True(bytes < 512, $"allocated {bytes} bytes over 300 steps");
         }
     }

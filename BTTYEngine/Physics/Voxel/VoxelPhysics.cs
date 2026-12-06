@@ -27,6 +27,7 @@ namespace BTTYEngine.Physics
             public bool Kinematic, Expendable;
             public float Radius, Mass, GravityScale, LinearDamping, AngularDamping;
             public byte Material;
+            public BodyShape ShapeKind; public Vector3 ShapeSize; public bool FrictionFixed;
             public long CreatedOrder;
             public Chemistry.ChemistryBody Chemistry;
             public object Owner;
@@ -46,6 +47,9 @@ namespace BTTYEngine.Physics
         long _createCounter, _stepIndex;
         bool _inStep, _disposed;
         float _lastDt = 1f / 60f;
+        readonly PushContact[] _pushOut = new PushContact[128];
+        int _pushOutCount;
+        readonly int[] _removeScratch;
 
         /// <summary>The BEPU simulation. Internal: it must not leak into game code.</summary>
         internal Simulation Simulation { get; }
@@ -64,7 +68,8 @@ namespace BTTYEngine.Physics
             _terrain = new TerrainColliders(world, Simulation, _pool, _shared, _cfg.TerrainBuilder ?? new MergedBoxTerrainBuilder());
 
             int cap = _cfg.MaxBodies + _cfg.MaxKinematic;
-            _slots = new Slot[cap]; _freeSlots = new int[cap];
+            _slots = new Slot[cap]; _freeSlots = new int[cap]; _removeScratch = new int[cap];
+            _shared.ConfigureWorkers(1, 64);
             InitStats();
         }
 
@@ -109,9 +114,57 @@ namespace BTTYEngine.Physics
         partial void BeforeTimestep(float dt);
         partial void AfterStepExtra(in SimStep step);
 
+        // Design 4.3 step 5: read what the workers gathered, write poses back, then remove what must go (never during the step).
         void AfterStep(in SimStep step)
         {
             AfterStepExtra(step);
+            MergePushContacts();
+            var bodies = Simulation.Bodies;
+            int removing = 0;
+            float minX = -_cfg.OutsideMargin, maxX = _world.X_SIZE * Voxel.SIZE + _cfg.OutsideMargin;
+            float minZ = -_cfg.OutsideMargin, maxZ = _world.Z_SIZE * Voxel.SIZE + _cfg.OutsideMargin;
+            for (int s = 0; s < _slotHighWater; s++)
+            {
+                ref var slot = ref _slots[s];
+                if (!slot.InUse) continue;
+                var p = bodies.GetBodyReference(slot.Handle).Pose.Position;
+                if (slot.Chemistry != null) slot.Chemistry.Position = FromNum(p);
+                if (!slot.Kinematic && (p.Y < _cfg.WorldFloorY || p.X < minX || p.X > maxX || p.Z < minZ || p.Z > maxZ || float.IsNaN(p.X + p.Y + p.Z)))
+                    _removeScratch[removing++] = s;
+            }
+            for (int k = 0; k < removing; k++) RemoveSlot(_removeScratch[k], RemoveReason.FellOutOfWorld);
+        }
+
+        void MergePushContacts()
+        {
+            _pushOutCount = 0;
+            for (int w = 0; w < _shared.Push.Length; w++)
+            {
+                for (int i = 0; i < _shared.PushCount[w] && _pushOutCount < _pushOut.Length; i++)
+                {
+                    ref var rec = ref _shared.Push[w][i];
+                    ref var a = ref _slots[rec.PusherSlot]; ref var b = ref _slots[rec.BodySlot];
+                    _pushOut[_pushOutCount++] = new PushContact(new PhysicsBody(rec.PusherSlot, a.Generation), new PhysicsBody(rec.BodySlot, b.Generation), FromNum(rec.Normal), rec.Pressing, b.Mass);
+                }
+                _shared.PushCount[w] = 0;
+            }
+        }
+
+        /// <summary>Kinematic bodies (the hero) pressing on dynamic bodies in the last step. Valid until the next step.</summary>
+        public ReadOnlySpan<PushContact> PushContacts => new ReadOnlySpan<PushContact>(_pushOut, 0, _pushOutCount);
+
+        /// <summary>Raised when the adapter removes a body itself (recycled at the cap, fell out of the world). Not raised for <see cref="Remove"/>.</summary>
+        public event Action<BodyRemoval> BodyRemoved;
+
+        /// <summary>Total capacity of BEPU's shape registry. It only grows when shapes are leaked (freed shapes return their ids), so it is flat after warm-up.</summary>
+        public int ShapeCapacity
+        {
+            get
+            {
+                int total = 0;
+                for (int t = 0; t < Simulation.Shapes.RegisteredTypeSpan; t++) { var batch = Simulation.Shapes[t]; if (batch != null) total += batch.Capacity; }
+                return total;
+            }
         }
 
         // ------------------------------------------------------------------------------------------------ terrain
@@ -206,11 +259,12 @@ namespace BTTYEngine.Physics
 
             slot.Kinematic = spec.Kinematic; slot.Expendable = spec.Expendable; slot.Radius = spec.BoundingRadius; slot.Mass = spec.Kinematic ? 0f : mass;
             slot.GravityScale = spec.GravityScale; slot.LinearDamping = spec.LinearDamping; slot.AngularDamping = spec.AngularDamping;
+            slot.ShapeKind = spec.Shape; slot.ShapeSize = spec.Size; slot.FrictionFixed = spec.Friction > 0f;
             slot.Material = spec.Material; slot.CreatedOrder = ++_createCounter; slot.Chemistry = spec.Chemistry; slot.Owner = spec.Owner;
 
             int hv = slot.Handle.Value;
             _shared.EnsureHandleCapacity(hv);
-            _shared.Friction[hv] = friction; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id;
+            _shared.Friction[hv] = friction; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic;
             if (spec.Kinematic) _kinematicCount++; else _dynamicCount++;
             OnBodyCreated(id, spec);
             return new PhysicsBody(id, generation);
@@ -224,7 +278,7 @@ namespace BTTYEngine.Physics
             for (int s = 0; s < _slotHighWater; s++)
                 if (_slots[s].InUse && !_slots[s].Kinematic && _slots[s].Expendable && _slots[s].CreatedOrder < order) { order = _slots[s].CreatedOrder; best = s; }
             if (best < 0) return false;
-            RemoveSlot(best);
+            RemoveSlot(best, RemoveReason.Recycled);
             return true;
         }
 
@@ -232,18 +286,22 @@ namespace BTTYEngine.Physics
         public void Remove(PhysicsBody body)
         {
             if (_inStep) throw new InvalidOperationException("Bodies cannot be removed during a physics step.");
-            if (TrySlot(body, out int id)) RemoveSlot(id);
+            if (TrySlot(body, out int id)) RemoveSlot(id, null);
         }
 
-        void RemoveSlot(int id)
+        // reason == null: the owner asked, nothing is reported.
+        void RemoveSlot(int id, RemoveReason? reason)
         {
             ref var slot = ref _slots[id];
+            var pose = Simulation.Bodies.GetBodyReference(slot.Handle).Pose.Position;
+            var report = reason.HasValue ? new BodyRemoval(new PhysicsBody(id, slot.Generation), slot.Owner, reason.Value, FromNum(pose)) : default;
             Simulation.Bodies.Remove(slot.Handle);
             Simulation.Shapes.RemoveAndDispose(slot.Shape, _pool);
             if (slot.Kinematic) _kinematicCount--; else _dynamicCount--;
             OnBodyRemoved(id);
             slot.InUse = false; slot.Chemistry = null; slot.Owner = null;
             _freeSlots[_freeCount++] = id;
+            if (reason.HasValue) BodyRemoved?.Invoke(report);
         }
 
         partial void OnBodyRemoved(int id);
@@ -292,6 +350,33 @@ namespace BTTYEngine.Physics
             var r = Ref(body);
             if (_slots[body.Id].Kinematic) return;
             r.Velocity.Linear += ToNum(impulse) / _slots[body.Id].Mass; Wake(body);
+        }
+
+        /// <summary>
+        /// Swaps the body's material on the fly (a crate that burns into ash): density gives a new mass and inertia, and the body's own friction follows
+        /// the material unless the spec fixed it. The shape is unchanged.
+        /// </summary>
+        public void SetMaterial(PhysicsBody body, byte material)
+        {
+            if (!TrySlot(body, out int id)) throw new ArgumentException("Stale or empty body handle.", nameof(body));
+            ref var slot = ref _slots[id];
+            slot.Material = material; _shared.Material[slot.Handle.Value] = material;
+            var def = _db?.Material(material);
+            if (!slot.FrictionFixed) _shared.Friction[slot.Handle.Value] = def != null && def.Friction > 0f ? def.Friction : _cfg.DefaultFriction;
+            if (slot.Kinematic) return;
+            var spec = new BodySpec { Shape = slot.ShapeKind, Size = slot.ShapeSize };
+            float density = def != null && def.Density > 0f ? def.Density : _cfg.DefaultDensity;
+            float mass = MathF.Max(1e-4f, density * spec.Volume);
+            slot.Mass = mass;
+            BodyInertia inertia;
+            switch (slot.ShapeKind)
+            {
+                case BodyShape.Sphere: inertia = new Sphere(slot.ShapeSize.X).ComputeInertia(mass); break;
+                case BodyShape.Box: inertia = new Box(slot.ShapeSize.X * 2f, slot.ShapeSize.Y * 2f, slot.ShapeSize.Z * 2f).ComputeInertia(mass); break;
+                default: inertia = new Capsule(slot.ShapeSize.X, slot.ShapeSize.Y * 2f).ComputeInertia(mass); break;
+            }
+            Simulation.Bodies.SetLocalInertia(slot.Handle, inertia);
+            Wake(body);
         }
 
         public void Wake(PhysicsBody body)

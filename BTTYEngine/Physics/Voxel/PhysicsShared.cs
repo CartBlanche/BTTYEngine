@@ -17,6 +17,7 @@ namespace BTTYEngine.Physics
         public float[] Friction = new float[16];
         public byte[] Material = new byte[16];
         public int[] SlotOfHandle = new int[16];
+        public bool[] Kinematic = new bool[16];
 
         // Per material id.
         public readonly float[] MaterialFriction = new float[256];
@@ -27,11 +28,22 @@ namespace BTTYEngine.Physics
         public bool[][] ChunkSolid = Array.Empty<bool[]>();
         public int XChunks, YChunks, ZChunks;
 
+        // Push contacts a worker saw this step (kinematic pusher against a dynamic body). One buffer per worker; the main thread merges them.
+        public struct PushRecord { public int PusherSlot, BodySlot; public Vector3 Normal; public float Pressing; }
+        public PushRecord[][] Push = { new PushRecord[64] };
+        public int[] PushCount = new int[1];
+
+        public void ConfigureWorkers(int workers, int pushCapacity)
+        {
+            Push = new PushRecord[workers][]; PushCount = new int[workers];
+            for (int i = 0; i < workers; i++) Push[i] = new PushRecord[pushCapacity];
+        }
+
         public void EnsureHandleCapacity(int handleValue)
         {
             if (handleValue < Friction.Length) return;
             int n = Math.Max(Friction.Length * 2, handleValue + 1);
-            Array.Resize(ref Friction, n); Array.Resize(ref Material, n); Array.Resize(ref SlotOfHandle, n);
+            Array.Resize(ref Friction, n); Array.Resize(ref Material, n); Array.Resize(ref SlotOfHandle, n); Array.Resize(ref Kinematic, n);
         }
 
         /// <summary>The material of the terrain voxel containing the world point (0 when there is none or no collider is built there).</summary>
