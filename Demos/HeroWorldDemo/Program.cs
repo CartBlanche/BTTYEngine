@@ -11,6 +11,7 @@ using BTTYEngine.Diagnostics;
 using BTTYEngine.Fluids;
 using BTTYEngine.Sim;
 using BTTYEngine.Osmosis;
+using BTTYEngine.Physics;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -87,9 +88,13 @@ namespace HeroWorldDemo
         FireEmitter _campEmitter, _torchEmitter;
         static Vector3 CampPos => new Vector3(CampX * Voxel.SIZE, (GroundTop + 1) * Voxel.SIZE + Voxel.HALF_SIZE, CampZ * Voxel.SIZE);
         bool _torchLit; float _torchFuel; double _nextIgnite; const float TorchBurnSeconds = 90f;
-        sealed class Crate { public ChemistryBody Body; public Vector3 Vel; }
+        sealed class Crate { public ChemistryBody Body; public PhysicsBody Phys; }
         DefinitionDb _defs; FluidSim _fluid; FluidMesh _mesh; ChemistrySim _chem;
         readonly List<Crate> _crates = new List<Crate>();
+        // Rigid bodies (crates, thrown items, grenades, scraps, the hero's capsule) live in the BEPU adapter; the demo keeps game state around them.
+        VoxelPhysics _phys; PhysicsBody _heroPhys; Vector3 _heroPhysPrev; float _pushScale = 1f;
+        const float AdultPushStrength = 600f, ChildPushStrength = 250f;       // kilograms the character can push at a fifth of walk speed (first guess)
+        const float HeroRadius = 0.35f, HeroHeight = 2.9f;
         Vector3[] _crateSamples; int _frame;
         VertexPositionNormalColor[] _bodyVerts = new VertexPositionNormalColor[32 * 24];
         short[] _bodyIdx = new short[32 * 36];
@@ -296,7 +301,8 @@ namespace HeroWorldDemo
                 var pos = new Vector3(vx * Voxel.SIZE, (StreamBed(vx, vz) + 2) * Voxel.SIZE, vz * Voxel.SIZE);
                 var body = new ChemistryBody(pos, CrateRadius, wood.Id);
                 _chem.AddBody(body);
-                _crates.Add(new Crate { Body = body });
+                var phys = _phys.Create(BodySpec.Box(new Vector3(CrateRadius), pos) with { Material = wood.Id, Density = 600f, Chemistry = body, Owner = body });
+                _crates.Add(new Crate { Body = body, Phys = phys });
             }
         }
 
@@ -339,6 +345,8 @@ namespace HeroWorldDemo
             _heat = new HeatSystem(_air, _chem); _heat.Add(new ChemistryHeat(_chem));
             _heat.Add(_campHeat = new PointHeat(CampPos + new Vector3(0f, 0.15f, 0f), 6f)); _heat.Add(_torchHeat = new PointHeat(Vector3.Zero, 2f) { Enabled = false });
             Clock.Add(_heat);
+            _phys = new VoxelPhysics(World, _defs, null, Telemetry) { GripProbe = _grip };
+            Clock.Add(_phys);           // after water, chemistry and air: it reads what they settled this tick
             NewHeroBody();
             _chem.BodyBurningChanged += OnBodyBurning;
             _fire = new FireManager(Seed, setAsInstance: false); _adapter = new FireVisualAdapter(); _tint = new VoxelTint();
@@ -782,7 +790,7 @@ namespace HeroWorldDemo
                     float surface = WaterSurfaceAt(_pos.X, _pos.Z);
                     _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - _lastGround);
                     _curSpeed = Speed * _speedMul * _run.Scale * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f) * (_footLock ? _grade.SpeedFactor : 1f);
-                    var step = move * _curSpeed * dt;      // wading is slower the deeper it gets
+                    _curSpeed *= _pushScale; var step = move * _curSpeed * dt;      // wading is slower the deeper it gets
                     // Try the full move, then each axis alone so the hero slides along walls.
                     if (Walkable(_pos.X + step.X, _pos.Z + step.Y, _lastGround)) { _pos.X += step.X; _pos.Z += step.Y; }
                     else if (Walkable(_pos.X + step.X, _pos.Z, _lastGround)) _pos.X += step.X;
@@ -870,6 +878,7 @@ namespace HeroWorldDemo
             if (_trace && _frame % 30 == 0 && _heroBody != null) Console.WriteLine($"hero f{_frame} pos {_pos.X:0.00},{_pos.Z:0.00} wet {_heroBody.Wet} exposure {_heroBody.Exposure:0.00} heat {_heroBody.Heat:0.00} burning {_heroBody.IsBurning} level {_heroBody.FireLevel:0.00} pat {_pat.Weight:0.00} depth {_waterDepth:0.00}");
             if (_trace && _frame % 20 == 0 && _scrapsAt >= 0 && _frame >= _scrapsAt) { float top = -9f, sum = 0f; int n = 0; foreach (var d in _debris) if (d.Air) { top = Math.Max(top, d.P.Y); sum += d.P.Y; n++; } if (n > 0) Console.WriteLine($"scraps f{_frame} n {n} mean y {sum / n:0.00} top {top:0.00} campTop {CampPos.Y:0.00}"); }
             if (_trace && _frame % 10 == 0) Console.WriteLine($"f{_frame} pos {_pos.X:0.00},{_pos.Y:0.00},{_pos.Z:0.00} ground {_lastGround:0.00} water {_waterDepth:0.00} moving {_moving}");
+            SyncHeroPhysics(dt);
             PushCrates();
             UpdateCrates(dt);
             UpdateTorch(dt);
@@ -879,8 +888,8 @@ namespace HeroWorldDemo
 
         // ---------------------------------------------------------------- grenades, explosions, debris
 
-        sealed class Grenade { public Vector3 Pos, Vel; public float Fuse, Spin, Beep; }
-        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air; public float Mass, Area; }       // Air: carried by the moving air (hot air above a fire, wind)
+        sealed class Grenade { public Vector3 Pos, Vel; public float Fuse, Spin, Beep; public PhysicsBody Phys; }
+        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air; public float Mass, Area; public PhysicsBody Phys; }       // Air: carried by the moving air (hot air above a fire, wind)
         readonly List<Grenade> _grenades = new List<Grenade>();
         readonly List<Debris> _debris = new List<Debris>();
         VertexPositionNormalColor[] _debrisVerts = new VertexPositionNormalColor[160 * 24];
@@ -889,9 +898,20 @@ namespace HeroWorldDemo
         const float GrenadeRadius = 0.16f, FuseSeconds = 2.2f;
         const int CraterRadius = 4, CraterDepth = 3;                 // voxels
 
+        void DropDebris(int i) { var d = _debris[i]; if (!d.Phys.IsNone && _phys.IsAlive(d.Phys)) _phys.Remove(d.Phys); _debris.RemoveAt(i); }
+
+        void ClearPhysics()
+        {
+            foreach (var c in _crates) if (_phys.IsAlive(c.Phys)) _phys.Remove(c.Phys);
+            foreach (var g in _grenades) if (_phys.IsAlive(g.Phys)) _phys.Remove(g.Phys);
+            foreach (var t in _thrown) if (_phys.IsAlive(t.Phys)) _phys.Remove(t.Phys);
+            foreach (var d in _debris) if (!d.Phys.IsNone && _phys.IsAlive(d.Phys)) _phys.Remove(d.Phys);
+            _heroPhys = default;
+        }
+
         void SpawnDebris(Vector3 p, Vector3 v, Color c, float size, float life, bool gravity)
         {
-            if (_debris.Count >= 160) _debris.RemoveAt(0);
+            if (_debris.Count >= 160) DropDebris(0);
             _debris.Add(new Debris { P = p, V = v, C = c, Size = size, Life = life, MaxLife = life, Gravity = gravity });
         }
 
@@ -907,7 +927,7 @@ namespace HeroWorldDemo
                 var to = new Vector3(_aimTarget.Value.X - from.X, 0f, _aimTarget.Value.Z - from.Z); float d = Math.Min(to.Length(), 14f);
                 if (d > 0.1f) { float v = MathF.Sqrt(d * 9.8f), c = MathF.Sqrt(0.5f); vel = Vector3.Normalize(to) * v * c + new Vector3(0f, v * c, 0f); }
             }
-            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds });
+            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds, Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Density = 1500f, Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
             _grenadePart = it.Part;
             it.Spent = true; it.Source.X = -999f; _held = null; _flags.Add("handsFree");
             Say("grenade away");
@@ -961,17 +981,20 @@ namespace HeroWorldDemo
                 var g = _grenades[i];
                 g.Fuse -= dt; g.Spin += 6f * dt; g.Beep -= dt;
                 if (g.Beep <= 0f) { g.Beep = 0.3f; SpawnDebris(g.Pos + new Vector3(0, 0.2f, 0), new Vector3(0, 0.6f, 0), new Color(255, 200, 80), 0.03f, 0.25f, false); }
-                float surface = WaterSurfaceAt(g.Pos.X, g.Pos.Z);
-                bool ground = StepBall(ref g.Pos, ref g.Vel, GrenadeRadius, dt, surface > 0f && g.Pos.Y < surface ? 3.5f : 0f, 0.35f);
-                if (ground) { float kf = MathF.Exp(-3f * dt); g.Vel = new Vector3(g.Vel.X * kf, g.Vel.Y, g.Vel.Z * kf); }
+                if (_phys.IsAlive(g.Phys))
+                {
+                    g.Pos = _phys.GetPosition(g.Phys); g.Vel = _phys.GetVelocity(g.Phys);
+                    float surface = WaterSurfaceAt(g.Pos.X, g.Pos.Z);
+                    if (surface > 0f && g.Pos.Y < surface) _phys.ApplyImpulse(g.Phys, -g.Vel * (3.5f * dt * _phys.GetMass(g.Phys)));
+                }
                 if (_trace && (int)(g.Fuse * 10) % 3 == 0) Console.WriteLine($"grenade {g.Pos.X:0.00},{g.Pos.Y:0.00},{g.Pos.Z:0.00} vel {g.Vel.X:0.0},{g.Vel.Y:0.0},{g.Vel.Z:0.0}");
-                if (g.Fuse <= 0f) { Explode(g.Pos); _grenades.RemoveAt(i); }
+                if (g.Fuse <= 0f) { if (_phys.IsAlive(g.Phys)) _phys.Remove(g.Phys); Explode(g.Pos); _grenades.RemoveAt(i); }
             }
         }
 
         // ---------------------------------------------------------------- throwing what is carried
 
-        sealed class Thrown { public Item It; public Vector3 Pos, Vel; public float Spin, Heading, Age; public bool NoSpin; }
+        sealed class Thrown { public Item It; public Vector3 Pos, Vel; public float Spin, Heading, Age; public bool NoSpin; public PhysicsBody Phys; }
         readonly List<Thrown> _thrown = new List<Thrown>();
 
         Vector3 ThrowVelocity(Vector3 from)
@@ -995,9 +1018,15 @@ namespace HeroWorldDemo
             var vel = ThrowVelocity(from);
             _reloading = false;
             it.Flying = true; it.Source.X = from.X; it.Source.Y = from.Y; it.Source.Z = from.Z;
-            _thrown.Add(new Thrown { It = it, Pos = from, Vel = vel, Heading = MathF.Atan2(vel.X, vel.Z) });
+            AddThrown(it, from, vel, MathF.Atan2(vel.X, vel.Z), false);
             _held = null; _flags.Add("handsFree");
             Say($"threw {it.Id}");
+        }
+
+        void AddThrown(Item it, Vector3 pos, Vector3 vel, float heading, bool noSpin)
+        {
+            var body = _phys.Create(BodySpec.Sphere(it.BallRadius, pos) with { Velocity = vel, Density = 500f, Continuous = true, Expendable = true, AngularDamping = 0.4f, Owner = it });
+            _thrown.Add(new Thrown { It = it, Pos = pos, Vel = vel, Heading = heading, NoSpin = noSpin, Phys = body });
         }
 
         void UpdateThrown(float dt)
@@ -1005,13 +1034,20 @@ namespace HeroWorldDemo
             for (int i = _thrown.Count - 1; i >= 0; i--)
             {
                 var t = _thrown[i]; t.Age += dt;
-                float surface = WaterSurfaceAt(t.Pos.X, t.Pos.Z);
-                bool ground = StepBall(ref t.Pos, ref t.Vel, t.It.BallRadius, dt, surface > 0f && t.Pos.Y < surface ? 3f : 0f, 0.3f);
-                if (!ground && !t.NoSpin) t.Spin += 9f * dt;
-                else { float kf = MathF.Exp(-4f * dt); t.Vel = new Vector3(t.Vel.X * kf, t.Vel.Y, t.Vel.Z * kf); t.Spin += (MathF.Round(t.Spin / MathF.PI) * MathF.PI - t.Spin) * Math.Min(1f, 8f * dt); }
-                t.It.Source.X = t.Pos.X; t.It.Source.Y = t.Pos.Y; t.It.Source.Z = t.Pos.Z;
-                if ((ground && t.Vel.LengthSquared() < 0.36f) || t.Age > 8f)
+                bool alive = _phys.IsAlive(t.Phys);
+                if (alive)
                 {
+                    t.Pos = _phys.GetPosition(t.Phys); t.Vel = _phys.GetVelocity(t.Phys);
+                    float surface = WaterSurfaceAt(t.Pos.X, t.Pos.Z);
+                    if (surface > 0f && t.Pos.Y < surface) _phys.ApplyImpulse(t.Phys, -t.Vel * (3f * dt * _phys.GetMass(t.Phys)));       // water drag
+                }
+                bool resting = alive && t.Age > 0.4f && t.Vel.LengthSquared() < 0.36f;
+                if (!resting && !t.NoSpin) t.Spin += 9f * dt;
+                else t.Spin += (MathF.Round(t.Spin / MathF.PI) * MathF.PI - t.Spin) * Math.Min(1f, 8f * dt);
+                t.It.Source.X = t.Pos.X; t.It.Source.Y = t.Pos.Y; t.It.Source.Z = t.Pos.Z;
+                if (resting || !alive || t.Age > 8f)
+                {
+                    if (alive) _phys.Remove(t.Phys);
                     t.It.Flying = false; t.It.Heading = t.Heading; t.It.Source.X = t.Pos.X; t.It.Source.Z = t.Pos.Z; t.It.Source.Y = HeightAt(t.Pos.X, t.Pos.Z) + 0.1f;
                     _thrown.RemoveAt(i);
                 }
@@ -1071,7 +1107,7 @@ namespace HeroWorldDemo
                 var away = c.Body.Position - p; float d = away.Length();
                 if (d > 3.8f) continue;
                 away = d < 0.01f ? Vector3.UnitY : away / d;
-                c.Vel += (away * 9f + new Vector3(0, 3.5f, 0)) * (1f - d / 3.8f);
+                if (_phys.IsAlive(c.Phys)) _phys.ApplyImpulse(c.Phys, (away * 9f + new Vector3(0, 3.5f, 0)) * ((1f - d / 3.8f) * _phys.GetMass(c.Phys)));
                 if (d < 1.8f) _chem.ApplyToBody("fire", c.Body);
             }
             var toHero = new Vector3(_pos.X - p.X, 0f, _pos.Z - p.Z); float dh = toHero.Length();
@@ -1095,7 +1131,14 @@ namespace HeroWorldDemo
             {
                 var d = _debris[i];
                 d.Life -= dt;
-                if (d.Life <= 0f) { _debris.RemoveAt(i); continue; }
+                if (d.Life <= 0f) { DropDebris(i); continue; }
+                if (!d.Phys.IsNone)
+                {
+                    if (!_phys.IsAlive(d.Phys)) { _debris.RemoveAt(i); continue; }
+                    d.P = _phys.GetPosition(d.Phys); d.V = _phys.GetVelocity(d.Phys);
+                    _phys.ApplyImpulse(d.Phys, AirCoupler.Evaluate(_air, d.P, d.V, d.Mass, d.Area, 1f, dt) * (d.Mass * dt));
+                    continue;
+                }
                 if (d.Gravity) d.V.Y -= 9.8f * dt;
                 if (d.Air) d.V += AirCoupler.Evaluate(_air, d.P, d.V, d.Mass, d.Area, 1f, dt) * dt;
                 d.P += d.V * dt;
@@ -1144,7 +1187,7 @@ namespace HeroWorldDemo
             foreach (var b in new List<ChemistryBody>(_chem.Bodies)) _chem.RemoveBody(b);
             if (_heroFire != null) { _fire.RemoveEmitter(_heroFire); _heroFire = null; }
             _flags.Remove("burning"); _flags.Remove("patting"); _pat.Reset();
-            _chem.Reset(); _fluid.Reset(); _crates.Clear(); _grenades.Clear(); _thrown.Clear(); _debris.Clear(); _knock = Vector3.Zero; _flash = 0f;
+            _chem.Reset(); _fluid.Reset(); ClearPhysics(); _crates.Clear(); _grenades.Clear(); _thrown.Clear(); _debris.Clear(); _knock = Vector3.Zero; _flash = 0f;
             _blocked.Clear(); BuildScene(); World.UpdateWorldMeshes();
             NewHeroBody();
             StartStream();
@@ -1235,54 +1278,43 @@ namespace HeroWorldDemo
             return -1f;
         }
 
-        // The hero is a solid column against the crates: walking into one pushes it (it is lighter than the hero), and the hero is eased back a little.
-        void PushCrates()
+        // The hero is a kinematic capsule in the physics world. It carries himself along with _pos (the walk stays his own); the engine pushes what he walks into,
+        // and reports every body he presses on so his speed can drop with the mass (PushResistance, design decision 4).
+        void SyncHeroPhysics(float dt)
         {
-            const float HeroRadius = 0.35f;
-            foreach (var c in _crates)
+            float halfLength = (HeroHeight - 2f * HeroRadius) * 0.5f;
+            var centre = _pos + new Vector3(0f, HeroHeight * 0.5f, 0f);
+            if (_heroPhys.IsNone || !_phys.IsAlive(_heroPhys))
             {
-                if (c.Body.Burnt) continue;
-                var cp = c.Body.Position;
-                if (cp.Y + CrateRadius < _pos.Y || cp.Y - CrateRadius > _pos.Y + 2.8f) continue;     // not at the hero's height
-                var d = new Vector2(cp.X - _pos.X, cp.Z - _pos.Z); float len = d.Length(), reach = HeroRadius + CrateRadius;
-                if (len >= reach) continue;
-                var n = len < 0.001f ? new Vector2(MathF.Sin(_yaw), MathF.Cos(_yaw)) : d / len; float pen = reach - len;
-                c.Body.Position = cp + new Vector3(n.X, 0f, n.Y) * pen * 0.8f;
-                c.Vel += new Vector3(n.X, 0f, n.Y) * 1.2f;
-                var back = -n * pen * 0.2f;
-                if (Walkable(_pos.X + back.X, _pos.Z + back.Y, _lastGround)) { _pos.X += back.X; _pos.Z += back.Y; }
+                _heroPhys = _phys.Create(BodySpec.Capsule(HeroRadius, halfLength, centre) with { Kinematic = true });
+                _heroPhysPrev = centre;
             }
+            var vel = dt > 0f ? (centre - _heroPhysPrev) / dt : Vector3.Zero;
+            _heroPhysPrev = centre;
+            _phys.SetPose(_heroPhys, centre, Quaternion.Identity); _phys.SetVelocity(_heroPhys, vel);
         }
 
-        // Crates: gravity, buoyancy and drag from the water (a toy integrator, not BEPU), carried by the current and resting on the terrain.
+        void PushCrates()
+        {
+            float strength = _who == 0 ? AdultPushStrength : ChildPushStrength, scale = 1f;
+            foreach (var pc in _phys.PushContacts)
+                if (pc.Pusher == _heroPhys && pc.Pressing > 0.05f) scale = Math.Min(scale, PushResistance.SpeedScale(pc.Mass, strength));
+            _pushScale = scale;
+            if (_trace && _frame % 30 == 0 && scale < 1f) Console.WriteLine($"push scale {scale:0.00}");
+        }
+
+        // Crates: the physics does gravity, contact and friction; the water adds buoyancy and drag (the fluid coupler) as an impulse each frame.
         void UpdateCrates(float dt)
         {
             foreach (var c in _crates)
             {
                 var b = c.Body;
-                if (b.Burnt) continue;
-                float volume = 8f * CrateRadius * CrateRadius * CrateRadius, mass = 600f * volume;
-                var f = FluidCoupler.Evaluate(_fluid, b.Position, c.Vel, Vector3.Zero, _crateSamples, volume, mass);
-                c.Vel += (new Vector3(0f, -FluidCoupler.Gravity, 0f) + (f.Buoyancy + f.Drag) / mass) * dt;
-                var pos = b.Position + c.Vel * dt;
-                bool ground = false;
-                for (int pass = 0; pass < 2; pass++)
-                    for (int axis = 0; axis < 6; axis++)
-                    {
-                        int sign = (axis & 1) == 0 ? 1 : -1, a = axis >> 1;
-                        float[] cc = { pos.X, pos.Y, pos.Z }; cc[a] += sign * CrateRadius;
-                        int vx = (int)MathF.Round(cc[0] / Voxel.SIZE), vy = (int)MathF.Round(cc[1] / Voxel.SIZE), vz = (int)MathF.Round(cc[2] / Voxel.SIZE);
-                        if (vx < 0 || vy < 0 || vz < 0 || vx >= World.X_SIZE || vy >= World.Y_SIZE || vz >= World.Z_SIZE || !World.GetVoxel(vx, vy, vz).Active) continue;
-                        int[] v = { vx, vy, vz };
-                        float face = v[a] * Voxel.SIZE - sign * Voxel.HALF_SIZE, pen = (cc[a] - face) * sign;
-                        if (pen <= 0f) continue;
-                        float[] pp = { pos.X, pos.Y, pos.Z }, vv = { c.Vel.X, c.Vel.Y, c.Vel.Z };
-                        pp[a] -= sign * pen; if (vv[a] * sign > 0f) vv[a] = 0f;
-                        if (a == 1 && sign < 0) ground = true;
-                        pos = new Vector3(pp[0], pp[1], pp[2]); c.Vel = new Vector3(vv[0], vv[1], vv[2]);
-                    }
-                if (ground) { float kf = MathF.Exp(-2.5f * dt); c.Vel = new Vector3(c.Vel.X * kf, c.Vel.Y, c.Vel.Z * kf); }
-                b.Position = pos;
+                if (b.Burnt) { if (_phys.IsAlive(c.Phys)) _phys.Remove(c.Phys); continue; }
+                if (!_phys.IsAlive(c.Phys)) continue;
+                float volume = 8f * CrateRadius * CrateRadius * CrateRadius, mass = _phys.GetMass(c.Phys);
+                var f = FluidCoupler.Evaluate(_fluid, b.Position, _phys.GetVelocity(c.Phys), Vector3.Zero, _crateSamples, volume, mass);
+                var impulse = (f.Buoyancy + f.Drag) * dt;
+                if (impulse != Vector3.Zero) _phys.ApplyImpulse(c.Phys, impulse);
             }
         }
 
@@ -1342,7 +1374,7 @@ namespace HeroWorldDemo
             // A dropped item falls from the hands like anything else: it drops through the air, sinks through water (with drag) and settles on whatever is below.
             var start = new Vector3(x, _pos.Y + Math.Max(1.0f, it.BallRadius + 0.6f), z);
             it.Flying = true; it.Source.X = start.X; it.Source.Y = start.Y; it.Source.Z = start.Z;
-            _thrown.Add(new Thrown { It = it, Pos = start, Vel = new Vector3(MathF.Sin(_yaw) * 0.3f, 0f, MathF.Cos(_yaw) * 0.3f), Heading = _yaw, NoSpin = true });
+            AddThrown(it, start, new Vector3(MathF.Sin(_yaw) * 0.3f, 0f, MathF.Cos(_yaw) * 0.3f), _yaw, true);
             _flags.Add("handsFree");
         }
 
@@ -1397,7 +1429,7 @@ namespace HeroWorldDemo
 
         void ShotHitsCrate(Crate c, Vector3 p, Vector3 dir)
         {
-            c.Vel += dir * 2.5f;
+            if (_phys.IsAlive(c.Phys)) _phys.ApplyImpulse(c.Phys, dir * (2.5f * _phys.GetMass(c.Phys)));
             for (int i = 0; i < 5; i++)
                 SpawnDebris(p, -dir * 0.6f + new Vector3(_rng.NextFloat(-1.2f, 1.2f), _rng.NextFloat(0.5f, 2.0f), _rng.NextFloat(-1.2f, 1.2f)), new Color(150, 98, 48), 0.05f, 0.9f, true);
             Telemetry.Event("shot hit", "crate");
@@ -1474,8 +1506,10 @@ namespace HeroWorldDemo
             for (int i = 0; i < 14; i++)
             {
                 var o = new Vector3((_rng.NextFloat() - 0.5f) * 0.6f, 0.2f + _rng.NextFloat() * 0.5f, (_rng.NextFloat() - 0.5f) * 0.6f);
-                if (_debris.Count >= 160) _debris.RemoveAt(0);
-                _debris.Add(new Debris { P = CampPos + o, V = Vector3.Zero, C = new Color(238, 232, 214), Size = 0.07f, Life = 30f, MaxLife = 30f, Gravity = true, Air = true, Mass = 0.004f, Area = 0.04f });
+                if (_debris.Count >= 160) DropDebris(0);
+                var at = CampPos + o;
+                var scrap = _phys.Create(BodySpec.Sphere(0.07f, at) with { Mass = 0.004f, Expendable = true, LinearDamping = 0.2f, AngularDamping = 0.5f });
+                _debris.Add(new Debris { P = at, V = Vector3.Zero, C = new Color(238, 232, 214), Size = 0.07f, Life = 30f, MaxLife = 30f, Gravity = true, Air = true, Mass = 0.004f, Area = 0.04f, Phys = scrap });
             }
         }
 
