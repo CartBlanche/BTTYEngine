@@ -31,7 +31,9 @@ namespace BTTYEngine.Physics
         public bool ConfigureContactManifold<TManifold>(int workerIndex, CollidablePair pair, ref TManifold manifold, out PairMaterialProperties pairMaterial)
             where TManifold : unmanaged, IContactManifold<TManifold>
         {
-            float mu = PairFriction(pair, ref manifold);
+            // BEPU 2.4 limits friction by the normal impulse of one contact, not the sum, so a face of four contacts grips with a quarter of the
+            // coefficient (measured: a box holds on a slope up to atan(mu / 4), a sphere up to atan(mu)). Scaling by the contact count restores mu.
+            float mu = PairFriction(pair, ref manifold) * Math.Max(1, manifold.Count);
             if (pair.A.Mobility == CollidableMobility.Static || pair.B.Mobility == CollidableMobility.Static) NeutraliseSeamContacts(pair, ref manifold);
             if (pair.A.Mobility == CollidableMobility.Kinematic || pair.B.Mobility == CollidableMobility.Kinematic) RecordPush(workerIndex, pair, ref manifold);
             pairMaterial = new PairMaterialProperties { FrictionCoefficient = mu, MaximumRecoveryVelocity = 2f, SpringSettings = new SpringSettings(30f, 1f) };
@@ -45,18 +47,23 @@ namespace BTTYEngine.Physics
             float fa, fb;
             if (pair.A.Mobility == CollidableMobility.Static || pair.B.Mobility == CollidableMobility.Static)
             {
-                // Terrain: the contact point says which voxel (and so which material) was touched.
+                // Terrain.
                 bool aStatic = pair.A.Mobility == CollidableMobility.Static;
                 var body = aStatic ? pair.B : pair.A;
                 float fBody = _shared.Friction[body.BodyHandle.Value];
-                float fTerrain = _shared.DefaultFriction;
-                if (manifold.Count > 0)
+                float fTerrain = _shared.Grip[body.BodyHandle.Value];       // the probe's grip under the body: material, wetness and coating
+                if (fTerrain < 0f)
                 {
-                    manifold.GetContact(0, out var offset, out var normal, out _, out _);
-                    // The manifold is relative to A. BEPU's contact normal points from B to A, so step along it (static is A) or against it (static is B) to find the terrain voxel.
-                    Vector3 at = (aStatic ? StaticPoseOffset(pair) : BodyPosition(pair.A)) + offset;
-                    at += aStatic ? normal * 0.05f : -normal * 0.05f;
-                    fTerrain = _shared.FrictionOfMaterial(_shared.TerrainMaterialAt(at));
+                    // No probe data: the contact point says which voxel (and so which material) was touched.
+                    fTerrain = _shared.DefaultFriction;
+                    if (manifold.Count > 0)
+                    {
+                        manifold.GetContact(0, out var offset, out var normal, out _, out _);
+                        // The manifold is relative to A. BEPU's contact normal points from B to A, so step along it (static is A) or against it (static is B) to find the terrain voxel.
+                        Vector3 at = (aStatic ? StaticPoseOffset(pair) : BodyPosition(pair.A)) + offset;
+                        at += aStatic ? normal * 0.05f : -normal * 0.05f;
+                        fTerrain = _shared.FrictionOfMaterial(_shared.TerrainMaterialAt(at));
+                    }
                 }
                 fa = fBody; fb = fTerrain;
             }

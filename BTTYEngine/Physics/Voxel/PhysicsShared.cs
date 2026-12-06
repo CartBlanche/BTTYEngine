@@ -15,6 +15,8 @@ namespace BTTYEngine.Physics
 
         // Per body handle.
         public float[] Friction = new float[16];
+        /// <summary>Grip of the surface under the body (from the grip probe), or below 0 when there is no data and the terrain material decides.</summary>
+        public float[] Grip = new float[16];
         public byte[] Material = new byte[16];
         public int[] SlotOfHandle = new int[16];
         public bool[] Kinematic = new bool[16];
@@ -43,7 +45,7 @@ namespace BTTYEngine.Physics
         {
             if (handleValue < Friction.Length) return;
             int n = Math.Max(Friction.Length * 2, handleValue + 1);
-            Array.Resize(ref Friction, n); Array.Resize(ref Material, n); Array.Resize(ref SlotOfHandle, n); Array.Resize(ref Kinematic, n);
+            Array.Resize(ref Friction, n); Array.Resize(ref Grip, n); Array.Resize(ref Material, n); Array.Resize(ref SlotOfHandle, n); Array.Resize(ref Kinematic, n);
         }
 
         /// <summary>The material of the terrain voxel containing the world point (0 when there is none or no collider is built there).</summary>

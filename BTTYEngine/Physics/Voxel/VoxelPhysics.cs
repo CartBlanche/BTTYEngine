@@ -27,6 +27,7 @@ namespace BTTYEngine.Physics
             public bool Kinematic, Expendable;
             public float Radius, Mass, GravityScale, LinearDamping, AngularDamping;
             public byte Material;
+            public float BottomOffset, SlipWet, BaseFriction;
             public BodyShape ShapeKind; public Vector3 ShapeSize; public bool FrictionFixed;
             public long CreatedOrder;
             public Chemistry.ChemistryBody Chemistry;
@@ -107,11 +108,18 @@ namespace BTTYEngine.Physics
         void PrepareStep(float dt)
         {
             UpdateTerrain(dt);
+            RefreshFriction();
             ApplyPerBodyForces(dt);
             BeforeTimestep(dt);
         }
 
         partial void BeforeTimestep(float dt);
+
+        /// <summary>
+        /// Where the grip under a body comes from (surface material, wetness, slippery coatings): usually a <see cref="Chemistry.ChemistryGripProbe"/>.
+        /// Read on the main thread once per step. Without one, terrain friction comes from the material of the voxel touched.
+        /// </summary>
+        public Animation.IGripProbe GripProbe { get; set; }
         partial void AfterStepExtra(in SimStep step);
 
         // Design 4.3 step 5: read what the workers gathered, write poses back, then remove what must go (never during the step).
@@ -200,6 +208,34 @@ namespace BTTYEngine.Physics
             }
         }
 
+        // ------------------------------------------------------------------------------------------------ friction (design 6)
+
+        // Main thread, once per step, before the workers run: write each awake body's own friction (wetness takes some off) and the grip of the
+        // surface under it into flat arrays the narrow phase reads. Nothing writes chemistry during the step, so this is deterministic.
+        void RefreshFriction()
+        {
+            var probe = GripProbe;
+            var bodies = Simulation.Bodies;
+            for (int s = 0; s < _slotHighWater; s++)
+            {
+                ref var slot = ref _slots[s];
+                if (!slot.InUse || slot.Kinematic) continue;
+                var r = bodies.GetBodyReference(slot.Handle);
+                if (!r.Awake) continue;
+                int hv = slot.Handle.Value;
+                float own = slot.BaseFriction;
+                if (slot.Chemistry != null && slot.SlipWet > 0f) own *= 1f - slot.SlipWet * (slot.Chemistry.Wet / 255f);
+                _shared.Friction[hv] = own;
+                float mu = -1f;
+                if (probe != null)
+                {
+                    var p = r.Pose.Position;
+                    if (!probe.TryGrip(p.X, p.Z, p.Y - slot.BottomOffset, out mu)) mu = -1f;
+                }
+                _shared.Grip[hv] = mu;
+            }
+        }
+
         // ------------------------------------------------------------------------------------------------ per body forces
 
         void ApplyPerBodyForces(float dt)
@@ -260,11 +296,13 @@ namespace BTTYEngine.Physics
             slot.Kinematic = spec.Kinematic; slot.Expendable = spec.Expendable; slot.Radius = spec.BoundingRadius; slot.Mass = spec.Kinematic ? 0f : mass;
             slot.GravityScale = spec.GravityScale; slot.LinearDamping = spec.LinearDamping; slot.AngularDamping = spec.AngularDamping;
             slot.ShapeKind = spec.Shape; slot.ShapeSize = spec.Size; slot.FrictionFixed = spec.Friction > 0f;
+            slot.BottomOffset = spec.Shape == BodyShape.Box ? spec.Size.Y : spec.Shape == BodyShape.Sphere ? spec.Size.X : spec.Size.X + spec.Size.Y;
+            slot.SlipWet = def != null ? def.SlipWet : 0f; slot.BaseFriction = friction;
             slot.Material = spec.Material; slot.CreatedOrder = ++_createCounter; slot.Chemistry = spec.Chemistry; slot.Owner = spec.Owner;
 
             int hv = slot.Handle.Value;
             _shared.EnsureHandleCapacity(hv);
-            _shared.Friction[hv] = friction; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic;
+            _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic;
             if (spec.Kinematic) _kinematicCount++; else _dynamicCount++;
             OnBodyCreated(id, spec);
             return new PhysicsBody(id, generation);
@@ -362,7 +400,8 @@ namespace BTTYEngine.Physics
             ref var slot = ref _slots[id];
             slot.Material = material; _shared.Material[slot.Handle.Value] = material;
             var def = _db?.Material(material);
-            if (!slot.FrictionFixed) _shared.Friction[slot.Handle.Value] = def != null && def.Friction > 0f ? def.Friction : _cfg.DefaultFriction;
+            slot.SlipWet = def != null ? def.SlipWet : 0f;
+            if (!slot.FrictionFixed) { slot.BaseFriction = def != null && def.Friction > 0f ? def.Friction : _cfg.DefaultFriction; _shared.Friction[slot.Handle.Value] = slot.BaseFriction; }
             if (slot.Kinematic) return;
             var spec = new BodySpec { Shape = slot.ShapeKind, Size = slot.ShapeSize };
             float density = def != null && def.Density > 0f ? def.Density : _cfg.DefaultDensity;
