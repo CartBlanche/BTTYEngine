@@ -13,7 +13,7 @@ Two jobs in one document:
 
 The owner's three headline beats: the violent encounter; the hero fights through a sequence where enemies react to her and to each other; the action is brutal and grounded, and the characters are hurt and desperate.
 
-Source of the beats: the owner's own breakdown of the trailer (below), not a transcript. Section 1 of that breakdown (the opening, which the owner's list calls "the kiss" before the smash cut) was not supplied; the numbering below starts at 2, as received. Ask for it before planning shots.
+Source of the beats: the owner's own breakdown of the trailer (below), not a transcript. **Scope (owner, 2026-12-06):** only the gameplay part is in scope. The opening (a festive setting, pure cutscene, which includes the kiss the first beat cuts away from) and the ending were left out of the breakdown on purpose, so the section numbering starts at 2 and nothing is missing. The remake covers the gameplay only; the smash cut in section 2 is its start.
 
 ## 2. The beats and what each one asks of the engine
 
@@ -23,7 +23,7 @@ Status key: **Built** (in the engine and tested), **Designed** (a design exists,
 
 | Beat | What it needs | Status |
 |---|---|---|
-| Smash cut to violence: the camera pans around the kiss and cuts to a bloodied, older hero in a rainy forest slitting a cultist's throat | Scripted camera moves and hard cuts (the engine has orbit and follow cameras only); rain; blood on a character; a close, contact-driven kill animation | Camera cuts: **Gap**. Rain cloud: **Built** (`ChemistrySim` rain, Wildfire demo). Blood and wounds: **Gap**. Takedown animation: **Gap** (IK and layers exist, see 3) |
+| Smash cut to violence: the camera pans around the kiss (the last moment of the excluded cutscene) and cuts to a bloodied, older hero in a rainy forest slitting a cultist's throat | Scripted camera moves and hard cuts (the engine has orbit and follow cameras only); rain; blood on a character; a close, contact-driven kill animation | Camera cuts: **Gap**. Rain cloud: **Built** (`ChemistrySim` rain, Wildfire demo). Blood and wounds: **Gap**. Takedown animation: **Gap** (IK and layers exist, see 3) |
 | Infiltrating the forest: stealth through dense, rain-slicked foliage and tall grass, prone and analogue stealth | Prone posture and slow, quiet movement; grass that rustles and hides; wet surfaces and wet foliage; foliage bent by the hero | Prone and crouch postures: **Gap** (sit and pick-up layers exist). Wet surfaces from rain: **Planned** (listed as an open item; only test keys wet things today). Foliage that moves: **Gap** ("a plume that bends foliage" is noted, not built) |
 | Silent takedowns: patrolling enemies who whistle to each other; one dies to an arrow, one to a stealth melee kill | Enemy patrol, hearing and sight, signalling between enemies; a bow and arrow that fly, hit and stick; a paired melee kill | Enemy perception and communication: **Gap**. Arrows as physical projectiles: needs the BEPU adapter (**Designed**); sticking into a body: **Gap**. Paired takedown: **Gap** |
 
@@ -83,5 +83,5 @@ Electricity (planned last for completeness) is not in this trailer.
 
 - Treat each numbered engine-work group in section 4 as a candidate milestone and put it on the master plan when its turn comes; each should get its own design review and demo, like the others.
 - Do not start work from this document alone. It is a goal and a map; designs come first.
-- Do not plan shots yet. When the time comes, the owner should supply the missing opening section and the exact shots wanted, and a shot list (cue by cue) is written then, for the `game-trailer-recorder` skill.
+- Do not plan shots yet. When the time comes, the owner supplies the exact shots wanted, and a shot list (cue by cue) is written then, for the `game-trailer-recorder` skill. Whether any cutscene bookends are added around the gameplay is the owner's call and not assumed.
 - Keep the voxel look in mind: the aim is a stylised, recognisable homage built from the engine's own strengths, not a shot-for-shot reproduction.
