@@ -36,6 +36,7 @@ namespace BTTYEngine.Physics
             float mu = PairFriction(pair, ref manifold) * Math.Max(1, manifold.Count);
             if (pair.A.Mobility == CollidableMobility.Static || pair.B.Mobility == CollidableMobility.Static) NeutraliseSeamContacts(pair, ref manifold);
             if (pair.A.Mobility == CollidableMobility.Kinematic || pair.B.Mobility == CollidableMobility.Kinematic) RecordPush(workerIndex, pair, ref manifold);
+            RecordImpact(workerIndex, pair, ref manifold);
             pairMaterial = new PairMaterialProperties { FrictionCoefficient = mu, MaximumRecoveryVelocity = 2f, SpringSettings = new SpringSettings(30f, 1f) };
             return true;
         }
@@ -60,7 +61,7 @@ namespace BTTYEngine.Physics
                     {
                         manifold.GetContact(0, out var offset, out var normal, out _, out _);
                         // The manifold is relative to A. BEPU's contact normal points from B to A, so step along it (static is A) or against it (static is B) to find the terrain voxel.
-                        Vector3 at = (aStatic ? StaticPoseOffset(pair) : BodyPosition(pair.A)) + offset;
+                        Vector3 at = PositionOf(pair.A) + offset;
                         at += aStatic ? normal * 0.05f : -normal * 0.05f;
                         fTerrain = _shared.FrictionOfMaterial(_shared.TerrainMaterialAt(at));
                     }
@@ -72,6 +73,37 @@ namespace BTTYEngine.Physics
                 fa = _shared.Friction[pair.A.BodyHandle.Value]; fb = _shared.Friction[pair.B.BodyHandle.Value];
             }
             return MathF.Sqrt(fa * fb);
+        }
+
+        // A hard contact: the closing speed along the normal, from the velocities before the solver changes them, for any contact that will touch
+        // within this step (speculative contacts count: a fast body is stopped exactly at the surface, so the next step would read zero).
+        void RecordImpact<TManifold>(int workerIndex, CollidablePair pair, ref TManifold manifold) where TManifold : unmanaged, IContactManifold<TManifold>
+        {
+            bool aStatic = pair.A.Mobility == CollidableMobility.Static, bStatic = pair.B.Mobility == CollidableMobility.Static;
+            var bodies = _shared.Simulation.Bodies;
+            Vector3 vA = aStatic ? Vector3.Zero : bodies.GetBodyReference(pair.A.BodyHandle).Velocity.Linear;
+            Vector3 vB = bStatic ? Vector3.Zero : bodies.GetBodyReference(pair.B.BodyHandle).Velocity.Linear;
+            float dt = _shared.StepDt, best = 0f; int bi = -1;
+            for (int i = 0; i < manifold.Count; i++)
+            {
+                manifold.GetContact(i, out _, out var normal, out var depth, out _);
+                float closing = Vector3.Dot(vB - vA, normal);               // BEPU's normal points from B to A
+                if (closing > best && depth + closing * dt >= -0.01f) { best = closing; bi = i; }
+            }
+            if (bi < 0 || best < _shared.MinImpactSpeed) return;
+
+            manifold.GetContact(bi, out var offset, out var n, out _, out _);
+            Vector3 point = PositionOf(pair.A) + offset;
+            int slotA = aStatic ? -1 : _shared.SlotOfHandle[pair.A.BodyHandle.Value], slotB = bStatic ? -1 : _shared.SlotOfHandle[pair.B.BodyHandle.Value];
+            byte matA = aStatic ? _shared.TerrainMaterialAt(point - n * 0.05f) : _shared.Material[pair.A.BodyHandle.Value];
+            byte matB = bStatic ? _shared.TerrainMaterialAt(point - n * 0.05f) : _shared.Material[pair.B.BodyHandle.Value];
+            // Report with a body as A and the normal pointing from B (or the terrain) into A.
+            if (aStatic || (!bStatic && slotB < slotA))
+            { (slotA, slotB) = (slotB, slotA); (matA, matB) = (matB, matA); n = -n; }
+            int w = workerIndex < _shared.ImpactCount.Length ? workerIndex : 0, c = _shared.ImpactCount[w];
+            if (c >= _shared.Impact[w].Length) { _shared.ImpactDropped[w]++; return; }
+            _shared.Impact[w][c] = new PhysicsShared.ImpactRecord { SlotA = slotA, SlotB = slotB, Point = point, Normal = n, Speed = best, MaterialA = matA, MaterialB = matB };
+            _shared.ImpactCount[w] = c + 1;
         }
 
         // A kinematic body (the hero) touching a dynamic one: remember who, which way and how hard he presses, for the controller.
@@ -100,7 +132,7 @@ namespace BTTYEngine.Physics
         void NeutraliseSeamContacts<TManifold>(CollidablePair pair, ref TManifold manifold) where TManifold : unmanaged, IContactManifold<TManifold>
         {
             bool aStatic = pair.A.Mobility == CollidableMobility.Static;
-            Vector3 origin = aStatic ? Vector3.Zero : BodyPosition(pair.A);
+            Vector3 origin = PositionOf(pair.A);
             for (int i = 0; i < manifold.Count; i++)
             {
                 manifold.GetContact(i, out var offset, out var normal, out _, out _);
@@ -109,9 +141,9 @@ namespace BTTYEngine.Physics
             }
         }
 
-        // Statics are placed at the origin (the compound's children carry world positions), so a static's pose offset is zero.
-        static Vector3 StaticPoseOffset(CollidablePair pair) => Vector3.Zero;
-
-        Vector3 BodyPosition(CollidableReference r) => _shared.Simulation.Bodies.GetBodyReference(r.BodyHandle).Pose.Position;
+        // The manifold's offsets are relative to A's position, body or static.
+        Vector3 PositionOf(CollidableReference r) => r.Mobility == CollidableMobility.Static
+            ? _shared.Simulation.Statics.GetStaticReference(r.StaticHandle).Pose.Position
+            : _shared.Simulation.Bodies.GetBodyReference(r.BodyHandle).Pose.Position;
     }
 }

@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using BTTYEngine.Defs;
+using BTTYEngine.Physics;
+using Microsoft.Xna.Framework;
+using Xunit;
+using static BTTYEngine.Tests.VoxelPhysicsTestKit;
+
+namespace BTTYEngine.Tests
+{
+    [Collection(VoxelPhysicsTestKit.CollectionName)]
+    public class VoxelPhysicsImpactTests
+    {
+        const string DefsJson = @"{
+          ""elements"":[{""id"":""fire""}],
+          ""materials"":[
+            {""id"":""stone"",""density"":2500,""friction"":0.6},
+            {""id"":""wood"",""density"":600,""friction"":0.8},
+            {""id"":""metal"",""density"":7800,""friction"":0.4}
+          ],
+          ""rules"":[]}";
+        static DefinitionDb Db() => DefinitionDb.Load(("t", new MemoryStream(Encoding.UTF8.GetBytes(DefsJson)))).Value;
+        static byte Id(DefinitionDb db, string m) { db.TryMaterial(m, out var d); return d.Id; }
+
+        /// <summary>Runs the given steps and returns every impact reported, one step at a time.</summary>
+        static List<(int step, ImpactEvent e)> Collect(Rig r, int steps)
+        {
+            var list = new List<(int, ImpactEvent)>();
+            for (int i = 0; i < steps; i++) { r.Steps(1); foreach (var e in r.Physics.Impacts) list.Add((i, e)); }
+            return list;
+        }
+
+        [Fact]
+        public void A_crate_resting_on_the_floor_emits_nothing()
+        {
+            var r = Make(Floor());
+            r.Physics.Create(BodySpec.Box(new Vector3(0.4f), new Vector3(4f, FloorSurface + 0.4f + 0.002f, 4f)));
+            r.Physics.Create(BodySpec.Sphere(0.2f, new Vector3(6f, FloorSurface + 0.2f + 0.002f, 4f)));
+            var events = Collect(r, 600);
+            Assert.Empty(events);
+        }
+
+        [Fact]
+        public void A_dropped_crate_emits_one_impact_with_the_right_speed_point_normal_and_materials()
+        {
+            var db = Db(); var w = Floor(material: Id(db, "stone")); var r = Make(w, db);
+            float h = 2f;       // drop height above the floor surface
+            var crate = r.Physics.Create(BodySpec.Box(new Vector3(0.3f), new Vector3(4f, FloorSurface + 0.3f + h, 4f)) with { Material = Id(db, "wood") });
+            var events = Collect(r, 240);
+            var hit = Assert.Single(events).e;
+            Assert.Equal(crate, hit.A);
+            Assert.True(hit.B.IsNone);
+            float expected = MathF.Sqrt(2f * 9.81f * h);
+            Assert.InRange(hit.ApproachSpeed, expected * 0.9f, expected * 1.05f);
+            Assert.True(hit.Normal.Y > 0.95f, $"normal {hit.Normal}");                  // away from the floor, into the crate
+            Assert.InRange(hit.Point.Y, FloorSurface - 0.05f, FloorSurface + 0.1f);
+            Assert.InRange(hit.Point.X, 4f - 0.4f, 4f + 0.4f);
+            Assert.Equal(Id(db, "wood"), hit.MaterialA);
+            Assert.Equal(Id(db, "stone"), hit.MaterialB);       // the terrain material under the contact
+        }
+
+        [Fact]
+        public void A_gentle_landing_below_the_threshold_emits_nothing()
+        {
+            var r = Make(Floor());
+            r.Physics.Create(BodySpec.Box(new Vector3(0.3f), new Vector3(4f, FloorSurface + 0.3f + 0.05f, 4f)));     // v = 1.0 m/s at touchdown
+            Assert.Empty(Collect(r, 120));
+        }
+
+        [Fact]
+        public void The_threshold_is_data()
+        {
+            var r = Make(Floor(), null, new VoxelPhysicsConfig { MinImpactSpeed = 0.5f });
+            r.Physics.Create(BodySpec.Box(new Vector3(0.3f), new Vector3(4f, FloorSurface + 0.3f + 0.05f, 4f)));
+            Assert.Single(Collect(r, 120));
+        }
+
+        [Fact]
+        public void A_body_dropped_on_another_reports_both_and_the_closing_speed()
+        {
+            var db = Db(); var r = Make(Floor(), db);
+            var crate = r.Physics.Create(BodySpec.Box(new Vector3(0.4f), new Vector3(4f, FloorSurface + 0.4f + 0.002f, 4f)) with { Material = Id(db, "wood") });
+            r.Seconds(1.5f);
+            var ball = r.Physics.Create(BodySpec.Sphere(0.15f, new Vector3(4f, FloorSurface + 0.8f + 0.15f + 1.5f, 4f)) with { Material = Id(db, "metal") });
+            var events = Collect(r, 180);
+            Assert.Single(events, e => !e.e.B.IsNone);
+            var hit = events.Find(e => !e.e.B.IsNone).e;
+            Assert.True((hit.A == crate && hit.B == ball) || (hit.A == ball && hit.B == crate));
+            float expected = MathF.Sqrt(2f * 9.81f * 1.5f);
+            Assert.InRange(hit.ApproachSpeed, expected * 0.9f, expected * 1.05f);
+            Assert.True(MathF.Abs(hit.Normal.Y) > 0.95f);
+            Assert.Equal(new[] { Id(db, "wood"), Id(db, "metal") }.Length, 2);
+            Assert.Contains(Id(db, "metal"), new[] { hit.MaterialA, hit.MaterialB });
+            Assert.Contains(Id(db, "wood"), new[] { hit.MaterialA, hit.MaterialB });
+        }
+
+        [Fact]
+        public void A_body_thrown_at_a_wall_reports_the_wall_hit_once_not_every_step()
+        {
+            var w = Floor(); Block(w, 20, FloorTopIndex + 1, 0, 20, FloorTopIndex + 8, 31);
+            var r = Make(w);
+            r.Physics.Create(BodySpec.Box(new Vector3(0.25f), new Vector3(7f, FloorSurface + 0.25f + 0.002f, 6f)) with { Velocity = new Vector3(12f, 0f, 0f) });
+            var events = Collect(r, 120);
+            var wall = events.FindAll(e => MathF.Abs(e.e.Normal.X) > 0.9f);
+            Assert.Single(wall);
+            Assert.InRange(wall[0].e.ApproachSpeed, 8f, 12.5f);
+            Assert.True(wall[0].e.Normal.X < -0.9f);            // away from the wall (the wall is east of the crate)
+        }
+
+        [Fact]
+        public void A_second_hard_hit_after_the_cooldown_is_reported_again()
+        {
+            var r = Make(Floor());
+            var b = r.Physics.Create(BodySpec.Box(new Vector3(0.3f), new Vector3(4f, FloorSurface + 0.3f + 1f, 4f)));
+            var first = Collect(r, 120);
+            Assert.Single(first);
+            r.Physics.SetVelocity(b, new Vector3(0f, -6f, 0f));
+            r.Physics.SetPose(b, new Vector3(4f, FloorSurface + 0.3f + 1.2f, 4f), Quaternion.Identity);
+            var second = Collect(r, 120);
+            Assert.Single(second);
+        }
+
+        [Fact]
+        public void Events_are_replayable()
+        {
+            string Run()
+            {
+                var w = Floor(); var r = Make(w); var sb = new StringBuilder();
+                for (int i = 0; i < 20; i++)
+                    r.Physics.Create(BodySpec.Box(new Vector3(0.2f), new Vector3(3f + 0.3f * i, 2.5f + 0.4f * i, 4f + 0.1f * i)));
+                for (int i = 0; i < 300; i++) { r.Steps(1); foreach (var e in r.Physics.Impacts) sb.Append($"{i}:{e.A.Id}:{e.B.Id}:{e.ApproachSpeed:0.0000};"); }
+                return sb.ToString();
+            }
+            var a = Run();
+            Assert.NotEmpty(a);
+            Assert.Equal(a, Run());
+        }
+
+        [Fact]
+        public void A_full_event_buffer_drops_the_rest_and_counts_them()
+        {
+            var r = Make(Floor(), null, new VoxelPhysicsConfig { EventBufferCapacity = 3 });
+            for (int i = 0; i < 10; i++)
+                r.Physics.Create(BodySpec.Sphere(0.15f, new Vector3(2f + 0.6f * i, FloorSurface + 0.15f + 3f, 4f)));
+            var events = Collect(r, 120);
+            Assert.Equal(3, events.Count);
+            Assert.Equal(7, r.Physics.DroppedImpacts);
+        }
+
+        [Fact]
+        public void Gathering_and_reading_impacts_allocates_nothing()
+        {
+            var ids = new PhysicsBody[40];
+            Rig Scene()
+            {
+                var r = Make(Floor());
+                for (int i = 0; i < 40; i++) ids[i] = r.Physics.Create(i % 2 == 0 ? BodySpec.Box(new Vector3(0.2f), new Vector3(2f + 0.35f * (i % 10), 3f + 0.5f * (i / 10), 3f + 0.6f * (i / 10))) : BodySpec.Sphere(0.15f, new Vector3(2.1f + 0.35f * (i % 10), 3f + 0.5f * (i / 10), 3.1f + 0.6f * (i / 10))));
+                return r;
+            }
+            void Throw(Rig r) { for (int i = 0; i < ids.Length; i++) r.Physics.SetVelocity(ids[i], new Vector3(0.4f, 5f, 0.2f)); }
+            int count = 0;
+            void Run(Rig r, int steps) { for (int i = 0; i < steps; i++) { r.Steps(1); foreach (var e in r.Physics.Impacts) count += e.ApproachSpeed > 0 ? 1 : 0; } }
+            var warm = Scene(); warm.Seconds(5f); Throw(warm); Run(warm, 400); warm.Physics.Dispose();
+            var s = Scene(); s.Seconds(5f); Throw(s); Run(s, 400); Throw(s); Run(s, 13);
+            long builds = s.Physics.TerrainBuilds, before = GC.GetAllocatedBytesForCurrentThread();
+            int seen = count;
+            Run(s, 300);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(count > seen, "the test must see impacts to mean anything");
+            Assert.Equal(builds, s.Physics.TerrainBuilds);
+            Assert.True(bytes < 512, $"allocated {bytes} bytes over 300 steps with impacts");
+        }
+    }
+}

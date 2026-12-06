@@ -35,10 +35,19 @@ namespace BTTYEngine.Physics
         public PushRecord[][] Push = { new PushRecord[64] };
         public int[] PushCount = new int[1];
 
-        public void ConfigureWorkers(int workers, int pushCapacity)
+        // Hard contacts a worker saw this step, above the speed threshold. One buffer per worker, fixed capacity: when full, further hits are
+        // dropped and counted. SlotB is -1 for terrain. The main thread merges, orders and de-duplicates them (cooldown) after the step.
+        public struct ImpactRecord { public int SlotA, SlotB; public Vector3 Point, Normal; public float Speed; public byte MaterialA, MaterialB; }
+        public ImpactRecord[][] Impact = { new ImpactRecord[1] };
+        public int[] ImpactCount = new int[1];
+        public int[] ImpactDropped = new int[1];
+        public float MinImpactSpeed = 1.5f, StepDt = 1f / 60f;
+
+        public void ConfigureWorkers(int workers, int pushCapacity, int impactCapacity)
         {
             Push = new PushRecord[workers][]; PushCount = new int[workers];
-            for (int i = 0; i < workers; i++) Push[i] = new PushRecord[pushCapacity];
+            Impact = new ImpactRecord[workers][]; ImpactCount = new int[workers]; ImpactDropped = new int[workers];
+            for (int i = 0; i < workers; i++) { Push[i] = new PushRecord[pushCapacity]; Impact[i] = new ImpactRecord[impactCapacity]; }
         }
 
         public void EnsureHandleCapacity(int handleValue)

@@ -9,14 +9,14 @@ using BNum = System.Numerics;
 namespace BTTYEngine.Physics
 {
     /// <summary>
-    /// Static collision for the voxel world, built lazily per chunk and only where bodies are (design 3). A chunk's collider is built synchronously
+    /// Static collision for the voxel world, built lazily per chunk and only where bodies are (design 3). Each merged box becomes its own static
+    /// (not one compound per chunk: BEPU reduces a compound pair to four contacts and prefers penetrating ones, so a crate resting on the floor
+    /// lost its speculative contact with a wall in the same chunk and hit it late and deep). A chunk's colliders are built synchronously
     /// before the step that needs it, rebuilt when a voxel in it becomes solid or open, and dropped when no body has been near for a while.
     /// All BEPU work happens on the main thread.
     /// </summary>
     internal sealed class TerrainColliders : IDisposable
     {
-        const int MaxBoxesForPlainCompound = 8;
-
         readonly VoxelWorld _world;
         readonly Simulation _sim;
         readonly BufferPool _pool;
@@ -29,8 +29,8 @@ namespace BTTYEngine.Physics
         enum State : byte { Unbuilt, Empty, Solid }
         readonly State[] _state;
         readonly bool[] _dirty;
-        readonly StaticHandle[] _static;
-        readonly TypedIndex[] _shape;
+        readonly StaticHandle[][] _statics;
+        readonly TypedIndex[][] _shapes;
         readonly long[] _lastNear;
         readonly int[] _built;                 // chunk indices that currently hold a static or an empty mark
         int _builtCount;
@@ -46,7 +46,7 @@ namespace BTTYEngine.Physics
             _world = world; _sim = sim; _pool = pool; _shared = shared; _builder = builder;
             _nx = world.X_CHUNKS; _ny = world.Y_CHUNKS; _nz = world.Z_CHUNKS;
             int n = _nx * _ny * _nz;
-            _state = new State[n]; _dirty = new bool[n]; _static = new StaticHandle[n]; _shape = new TypedIndex[n]; _lastNear = new long[n]; _built = new int[n];
+            _state = new State[n]; _dirty = new bool[n]; _statics = new StaticHandle[n][]; _shapes = new TypedIndex[n][]; _lastNear = new long[n]; _built = new int[n];
             shared.XChunks = _nx; shared.YChunks = _ny; shared.ZChunks = _nz; shared.ChunkMaterials = new byte[n][]; shared.ChunkSolid = new bool[n][];
             world.VoxelChanged += OnVoxelChanged;
         }
@@ -130,8 +130,7 @@ namespace BTTYEngine.Physics
             if (_boxes.Count == 0) { _state[i] = State.Empty; _shared.ChunkMaterials[i] = null; _shared.ChunkSolid[i] = null; }
             else
             {
-                _shape[i] = AddShape();
-                _static[i] = _sim.Statics.Add(new StaticDescription(new BNum.Vector3(0f), _shape[i]));
+                AddStatics(i);
                 _state[i] = State.Solid;
             }
             BuildCount++; if (rebuild) RebuildCount++;
@@ -158,18 +157,18 @@ namespace BTTYEngine.Physics
                     }
         }
 
-        TypedIndex AddShape()
+        void AddStatics(int i)
         {
-            var shapes = _sim.Shapes;
-            using var builder = new CompoundBuilder(_pool, shapes, _boxes.Count);
-            for (int b = 0; b < _boxes.Count; b++)
+            int n = _boxes.Count;
+            var handles = new StaticHandle[n]; var shapes = new TypedIndex[n];
+            for (int b = 0; b < n; b++)
             {
                 ref var box = ref _boxes.Items[b];
                 var he = box.HalfExtents;
-                builder.Add(new Box(he.X * 2f, he.Y * 2f, he.Z * 2f), new RigidPose(new BNum.Vector3(box.Center.X, box.Center.Y, box.Center.Z)), 1f);
+                shapes[b] = _sim.Shapes.Add(new Box(he.X * 2f, he.Y * 2f, he.Z * 2f));
+                handles[b] = _sim.Statics.Add(new StaticDescription(new BNum.Vector3(box.Center.X, box.Center.Y, box.Center.Z), shapes[b]));
             }
-            builder.BuildKinematicCompound(out var children);
-            return _boxes.Count > MaxBoxesForPlainCompound ? shapes.Add(new BigCompound(children, shapes, _pool)) : shapes.Add(new Compound(children));
+            _statics[i] = handles; _shapes[i] = shapes;
         }
 
         void Retire(int i)
@@ -182,9 +181,9 @@ namespace BTTYEngine.Physics
 
         void RemoveStatic(int i)
         {
-            _sim.Statics.Remove(_static[i]);
-            // The compound owns its child list and the box shapes it points at; BEPU frees them all.
-            _sim.Shapes.RecursivelyRemoveAndDispose(_shape[i], _pool);
+            var handles = _statics[i]; var shapes = _shapes[i];
+            for (int b = 0; b < handles.Length; b++) { _sim.Statics.Remove(handles[b]); _sim.Shapes.Remove(shapes[b]); }
+            _statics[i] = null; _shapes[i] = null;
         }
     }
 }

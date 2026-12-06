@@ -51,6 +51,11 @@ namespace BTTYEngine.Physics
         readonly PushContact[] _pushOut = new PushContact[128];
         int _pushOutCount;
         readonly int[] _removeScratch;
+        readonly ImpactEvent[] _impactOut; readonly PhysicsShared.ImpactRecord[] _impactScratch;
+        int _impactOutCount;
+        // Cooldown per pair: open addressing, key = both bodies' slot and generation packed, value = the step it last reported.
+        const int CooldownSize = 1024, CooldownProbe = 8;
+        readonly ulong[] _cooldownKey = new ulong[CooldownSize]; readonly long[] _cooldownStep = new long[CooldownSize];
 
         /// <summary>The BEPU simulation. Internal: it must not leak into game code.</summary>
         internal Simulation Simulation { get; }
@@ -70,7 +75,9 @@ namespace BTTYEngine.Physics
 
             int cap = _cfg.MaxBodies + _cfg.MaxKinematic;
             _slots = new Slot[cap]; _freeSlots = new int[cap]; _removeScratch = new int[cap];
-            _shared.ConfigureWorkers(1, 64);
+            _shared.ConfigureWorkers(1, 64, Math.Max(1, _cfg.EventBufferCapacity));
+            _shared.MinImpactSpeed = _cfg.MinImpactSpeed;
+            _impactOut = new ImpactEvent[Math.Max(1, _cfg.EventBufferCapacity)]; _impactScratch = new PhysicsShared.ImpactRecord[Math.Max(1, _cfg.EventBufferCapacity)];
             InitStats();
         }
 
@@ -98,6 +105,7 @@ namespace BTTYEngine.Physics
             {
                 _lastDt = step.Dt;
                 _stepIndex++;
+                _shared.StepDt = step.Dt;
                 PrepareStep(step.Dt);
                 Simulation.Timestep(step.Dt);
                 AfterStep(step);
@@ -127,6 +135,7 @@ namespace BTTYEngine.Physics
         {
             AfterStepExtra(step);
             MergePushContacts();
+            GatherImpacts(step.Dt);
             var bodies = Simulation.Bodies;
             int removing = 0;
             float minX = -_cfg.OutsideMargin, maxX = _world.X_SIZE * Voxel.SIZE + _cfg.OutsideMargin;
@@ -142,6 +151,75 @@ namespace BTTYEngine.Physics
             }
             for (int k = 0; k < removing; k++) RemoveSlot(_removeScratch[k], RemoveReason.FellOutOfWorld);
         }
+
+        // Merge the workers' hits, put them in a fixed order (so a replay and a multi threaded run agree), drop repeats of the same pair inside the cooldown.
+        void GatherImpacts(float dt)
+        {
+            _impactOutCount = 0;
+            int n = 0;
+            for (int w = 0; w < _shared.Impact.Length; w++)
+            {
+                for (int i = 0; i < _shared.ImpactCount[w]; i++)
+                {
+                    if (n < _impactScratch.Length) _impactScratch[n++] = _shared.Impact[w][i]; else DroppedImpacts++;
+                }
+                DroppedImpacts += _shared.ImpactDropped[w];
+                _shared.ImpactCount[w] = 0; _shared.ImpactDropped[w] = 0;
+            }
+            // Insertion sort by (A, B, fastest first): a handful of entries.
+            for (int i = 1; i < n; i++)
+            {
+                var x = _impactScratch[i]; int j = i - 1;
+                while (j >= 0 && ImpactBefore(in x, in _impactScratch[j])) { _impactScratch[j + 1] = _impactScratch[j]; j--; }
+                _impactScratch[j + 1] = x;
+            }
+            long cooldownSteps = Math.Max(1, (long)MathF.Ceiling(_cfg.ImpactCooldownSeconds / dt));
+            for (int i = 0; i < n && _impactOutCount < _impactOut.Length; i++)
+            {
+                ref var rec = ref _impactScratch[i];
+                ref var a = ref _slots[rec.SlotA];
+                ulong key = ((ulong)Pack(rec.SlotA, a.Generation) << 32) | Pack(rec.SlotB, rec.SlotB >= 0 ? _slots[rec.SlotB].Generation : 0);
+                if (!ClaimCooldown(key, cooldownSteps)) continue;
+                var b = rec.SlotB >= 0 ? new PhysicsBody(rec.SlotB, _slots[rec.SlotB].Generation) : PhysicsBody.None;
+                _impactOut[_impactOutCount++] = new ImpactEvent(new PhysicsBody(rec.SlotA, a.Generation), b, FromNum(rec.Point), FromNum(rec.Normal), rec.Speed, rec.MaterialA, rec.MaterialB);
+                ImpactsReported++;
+            }
+        }
+
+        static bool ImpactBefore(in PhysicsShared.ImpactRecord x, in PhysicsShared.ImpactRecord y)
+        {
+            if (x.SlotA != y.SlotA) return x.SlotA < y.SlotA;
+            if (x.SlotB != y.SlotB) return x.SlotB < y.SlotB;
+            if (x.Speed != y.Speed) return x.Speed > y.Speed;
+            if (x.Point.X != y.Point.X) return x.Point.X < y.Point.X;
+            if (x.Point.Y != y.Point.Y) return x.Point.Y < y.Point.Y;
+            return x.Point.Z < y.Point.Z;
+        }
+
+        static uint Pack(int slot, int generation) => ((uint)(slot & 0x3FF) << 22) | ((uint)generation & 0x3FFFFF);
+
+        // True when this pair may report now (and records it); false when it reported within the cooldown.
+        bool ClaimCooldown(ulong key, long cooldownSteps)
+        {
+            uint h = (uint)((key * 0x9E3779B97F4A7C15UL) >> 54);       // 10 bits
+            int free = -1;
+            for (int p = 0; p < CooldownProbe; p++)
+            {
+                int i = (int)((h + (uint)p) & (CooldownSize - 1));
+                bool stale = _cooldownKey[i] == 0 || _stepIndex - _cooldownStep[i] >= cooldownSteps;
+                if (_cooldownKey[i] == key) { if (!stale) return false; _cooldownStep[i] = _stepIndex; return true; }
+                if (stale && free < 0) free = i;
+            }
+            if (free < 0) free = (int)(h & (CooldownSize - 1));          // every probe is fresh and foreign: overwrite the first
+            _cooldownKey[free] = key; _cooldownStep[free] = _stepIndex;
+            return true;
+        }
+
+        /// <summary>Hard contacts of the last step (above <see cref="VoxelPhysicsConfig.MinImpactSpeed"/>, once per pair per cooldown), in a fixed order. Valid until the next step.</summary>
+        public ReadOnlySpan<ImpactEvent> Impacts => new ReadOnlySpan<ImpactEvent>(_impactOut, 0, _impactOutCount);
+        /// <summary>Impacts lost because a buffer was full.</summary>
+        public long DroppedImpacts { get; private set; }
+        public long ImpactsReported { get; private set; }
 
         void MergePushContacts()
         {
@@ -287,7 +365,7 @@ namespace BTTYEngine.Physics
                 case BodyShape.Box: { var sh = new Box(spec.Size.X * 2f, spec.Size.Y * 2f, spec.Size.Z * 2f); inertia = sh.ComputeInertia(mass); slot.Shape = Simulation.Shapes.Add(sh); break; }
                 default: { var sh = new Capsule(spec.Size.X, spec.Size.Y * 2f); inertia = sh.ComputeInertia(mass); slot.Shape = Simulation.Shapes.Add(sh); break; }
             }
-            var collidable = new CollidableDescription(slot.Shape, cd);
+            var collidable = new CollidableDescription(slot.Shape, 0f, float.MaxValue, cd);
             var desc = spec.Kinematic
                 ? BodyDescription.CreateKinematic(pose, vel, collidable, new BodyActivityDescription(-1f))
                 : BodyDescription.CreateDynamic(pose, vel, inertia, collidable, new BodyActivityDescription(0.05f));
