@@ -1,6 +1,6 @@
 # Design: the BEPU adapter (real rigid-body physics for the voxel world)
 
-Status: design v0.1, no code yet. For review.
+Status: design v0.2, no code yet. **Reviewed and approved by the owner on 2026-12-06; the decisions are in section 13.** Where section 13 differs from earlier text, section 13 wins.
 Related: [Design_ChemistryCoupling.md](./Design_ChemistryCoupling.md) (sections 3, 4A, 4B), [Fluids.md](./Fluids.md), [EnginePlan_Master.md](./EnginePlan_Master.md), `BTTYEngine/Physics/`, `BTTYEngine/Fluids/FluidCoupler.cs`, `BTTYEngine/Chemistry/AirField.cs`
 
 ## 1. Why, and where we are
@@ -204,7 +204,7 @@ This also serves the trailer goal ([Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md
 | Rebuild spikes | An edit in a chunk with bodies near rebuilds within the frame; many edits are budgeted; time reported through telemetry |
 | Sleeping bodies ignore forces | A sleeping scrap above a fire wakes and rises; one far away stays asleep |
 
-## 12. Questions for review
+## 12. Questions for review (answered, see section 13)
 
 Numbered once, for the whole document.
 
@@ -217,3 +217,34 @@ Numbered once, for the whole document.
 7. **Scope.** Build P1 to P4 first and stop for a demo (crates, items and scraps on real physics, stairs included), then P5 to P7?
 8. **Blasts (8.1).** Should cover block a blast (a wall or counter shields you), on by default?
 9. **Blasts (8.1).** Should the knock scale with each character's mass so a child is thrown further than an adult? Or the same for everyone, as today?
+
+## 13. Decisions (owner, 2026-12-06)
+
+Answers to the questions in section 12, with what each changes in the design.
+
+1. **Terrain shape: merged boxes per chunk. Approved, and it may be improved later.** Keep the terrain behind a small interface (`ITerrainColliderBuilder`: voxel data of a chunk in, shapes out) so the representation can change (a mesh for floors, smoother ramps, a different merge) without touching the rest of the adapter. Tests assert behaviour (rests at the surface, slides across seams), never the shape count.
+2. **Lazy colliders near bodies: approved.**
+3. **Step rate: 60 Hz with 2 substeps: approved.**
+4. **Hero and big crates: revised.** The owner's point is right: everything in the world has mass (density times volume, 5.2), and a big crate must not be pushed as easily as a bottle. Kinematic is only how BEPU moves the hero's body; it must not mean he can shove anything. Revised design:
+   - The hero stays a kinematic capsule (BEPU never moves him), but the adapter reports **push contacts** each step: which bodies he touches, their mass and how hard he is pressing.
+   - The controller turns that into a **push resistance**: his speed is scaled down by the mass ratio against his strength (data, per character and per body type, so a child pushes less than an adult), and above a **maximum pushable mass** the body does not move for him at all (it acts as immovable). A character flag (for example `pushing`, `pushingHeavy`) is exposed for Osmosis rules and animation.
+   - A pushing animation layer (lean, arms forward, shorter steps) is a later, separate item; the physics gives it the numbers.
+   - Open for tuning, not a decision: the exact mass-to-speed curve. First guess: full speed to 20 percent of his strength, then falling to 20 percent of walk speed at his strength, then blocked.
+5. **Body cap 256, recycling oldest expendable debris: approved.**
+6. **Friction combine: geometric mean: approved.**
+7. **Scope: build P1 to P4 first, then stop for a demo, then P5 onwards: approved.** The agent follows section 10 in order and stops after P4.
+8. **Blast cover: approved, and extended.** Cover is not all or nothing: it depends on the **thickness and material** of what is in the way, and a blast can destroy it.
+   - Replace the simple "solid voxel shields" test in 8.1 step 1 with an **energy walk**: along the line from the blast to the target the blast starts with its strength (falling with distance) and each solid voxel it crosses absorbs some, by a new per-material number `blastResistance` (data in `materials.json`, with validation). Energy that is left after the walk is what reaches the body (so a thin wall lets some through, a thick one none).
+   - A voxel whose material **toughness** (the same data, or a second field if tuning needs it) is below the energy arriving at it is **destroyed** (removed through `VoxelWorld`, which rebuilds the colliders and may send debris), and the walk continues with the remainder. So a thin wooden counter breaks and passes part of the blast; a thick stone wall stands and shields. The same walk decides which voxels the crater removes, so crater and cover agree.
+   - Cost stays bounded by `Radius` and the number of targets; the walk is a short grid traversal.
+9. **Blast knock scales with mass: approved, plus a blast-back package.**
+   - Mass scaling as designed in 8.1: a child is thrown further than an adult.
+   - **Blast-back package (owner idea; judged feasible, scoped small).** An Osmosis package that is granted to a character when a blast reaches him above a threshold, for a short time: flags (`blasted`, `airborne`, `staggered`), controls limited, and an **animation layer** that plays the blast reaction (thrown back, arms flung, a stumble or a roll on landing, using the foot planting and IK that already exist). It reads the impulse the engine reports (direction and strength) so a small blast gives a stagger and a big one a launch. It fits the existing package and layer systems (the pat-down and pick-up layers are the same kind of thing), so it is a layer plus data, not a new engine.
+   - **Ragdoll later.** The package is the first version, and a physical ragdoll (deferred in the master plan) can take over from it above a larger threshold, so the two are layered, not rivals. The package is a separate milestone after P5b and after the physics lifecycle exists; it is not part of P1 to P5b.
+
+### 13.1 What the next agent does first
+
+1. Read sections 1 to 11, then this section. Read the code listed in `EnginePlan_Master.md` ("Next: the BEPU adapter").
+2. Build P1 to P4 in order, each with tests (section 11) and, at the end of P4, a demo run for the owner (crates, thrown items and scraps on real physics, including the stairs).
+3. Do not start P5 onwards before the owner has seen the P4 demo.
+4. Items added by these decisions and not yet in the build order: push contacts and push resistance (decision 4, with P2 or P3), `blastResistance` in the blast walk (decision 8, with P5b), the blast-back package (decision 9, after P5b), the terrain builder interface (decision 1, with P1).
