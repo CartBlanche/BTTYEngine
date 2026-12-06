@@ -657,4 +657,6 @@ Updraft version 1 (air field and plume) is built: `HeatField`, `AirField`, `AirC
 
 Radiant heat and catching fire are built (design 4C in `Design_ChemistryCoupling.md`): `HeatField.RadiantAt`, `ChemistrySim.Expose`, `ChemistryBody.Height/Heat/FireLevel/WetManaged`, material `ignitionHeat` and `dryBoost`, and the `PatDown` animation. In the Hero World the hero is a cloth body that dries by any fire, catches fire, pats down at the level of the flames and is put out by the stream.
 
+**Long-range goal (owner, not scheduled):** a voxel remake of The Last of Us Part II E3 2018 reveal trailer in BTTYEngine, and the bar for what the engine should carry. Beat-by-beat capability map and gap list: `Goal_VoxelTrailer.md`. Its biggest gaps are enemy AI, a combat and wound layer, more postures, cinematics and foliage; none is planned yet.
+
 **Next: the BEPU adapter.** The design is written and awaiting owner review: `Design_BepuAdapter.md` (terrain colliders, gravity, body lifecycle, per-body friction, collision events, build order P1 to P7, questions 1 to 7 in section 12). Build P1 to P4 first, then impact sparks, couplers on rigid bodies and the Hero World migration. Electricity comes last.
