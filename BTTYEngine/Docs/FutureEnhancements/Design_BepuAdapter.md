@@ -1,6 +1,6 @@
 # Design: the BEPU adapter (real rigid-body physics for the voxel world)
 
-Status: design v0.2, no code yet. **Reviewed and approved by the owner on 2026-12-06; the decisions are in section 13.** Where section 13 differs from earlier text, section 13 wins.
+Status: design v0.2, **reviewed and approved by the owner on 2026-12-06; the decisions are in section 13.** Where section 13 differs from earlier text, section 13 wins. **Build status (section 14): P1 built.**
 Related: [Design_ChemistryCoupling.md](./Design_ChemistryCoupling.md) (sections 3, 4A, 4B), [Fluids.md](./Fluids.md), [EnginePlan_Master.md](./EnginePlan_Master.md), `BTTYEngine/Physics/`, `BTTYEngine/Fluids/FluidCoupler.cs`, `BTTYEngine/Chemistry/AirField.cs`
 
 ## 1. Why, and where we are
@@ -248,3 +248,17 @@ Answers to the questions in section 12, with what each changes in the design.
 2. Build P1 to P4 in order, each with tests (section 11) and, at the end of P4, a demo run for the owner (crates, thrown items and scraps on real physics, including the stairs).
 3. Do not start P5 onwards before the owner has seen the P4 demo.
 4. Items added by these decisions and not yet in the build order: push contacts and push resistance (decision 4, with P2 or P3), `blastResistance` in the blast walk (decision 8, with P5b), the blast-back package (decision 9, after P5b), the terrain builder interface (decision 1, with P1).
+
+## 14. Build log and what the build taught (kept short; newest last)
+
+Code: `BTTYEngine/Physics/Voxel/`. Tests: `Tests/BTTYEngine.Tests/VoxelPhysics*Tests.cs`.
+
+### P1 Terrain and gravity: built
+- `VoxelPhysics` (an `ISimSystem`, divisor 2, 60 Hz, 2 substeps, 4 velocity iterations) owns its own `Simulation`; `TerrainColliders` builds one compound static per chunk through `ITerrainColliderBuilder` (`MergedBoxTerrainBuilder`: greedy X, Z, Y merge per material, interior voxels merged too). Colliders are built synchronously for the chunks a body's bounds (radius, plus two steps of velocity) touch, rebuilt when a voxel becomes solid or open, dropped after `ChunkIdleSeconds` with no body near. Sleeping bodies near an edited chunk are woken.
+- **The seam risk (section 11) was real.** A crate sliding at 3 u/s lost two thirds of its speed and hopped at a chunk boundary: its front bottom edge caught the internal face where two boxes meet (a ghost collision). Fixed in the narrow phase, not in the shapes: a contact on a face with solid voxel on both sides is neutralised (`PhysicsShared.IsInternalFace`, workers read a per-chunk solid grid the main thread filled). It samples the cells around the contact point, so the top edge of a seam face is caught and the edge of a real step is kept. Fallback C (meshes for floors) was not needed.
+- The merge does not look across chunk boundaries, so an edit dirties only its own chunk (the neighbour rebuild in 3.3 is unnecessary). A material-only change updates the material grid without rebuilding the shape.
+- BEPU does not free the child box shapes of a compound when the compound is removed; the adapter removes them itself.
+- Gravity scale and damping are applied by the main thread before the step (a velocity nudge per awake body), not inside the vectorised integrator callback, so the callback looks nothing up. Gravity is therefore not exactly zero inside a substep for a scale 0 body (an error of order g dt squared per step, about 3 mm).
+- Create and Remove are immediate, and throw if called during the step (nothing the adapter calls back into game code runs mid-step, so the queue of 5.2 added no safety).
+- Terrain builds run on the main thread. Moving the merge to a worker is possible (the builder is a pure function of a `ChunkSnapshot`) but not needed yet.
+- Allocation: 300 steps with 50 bodies, some still moving, allocate 0 bytes once the chunks are built (a chunk build allocates its two 8 KB grids once).
