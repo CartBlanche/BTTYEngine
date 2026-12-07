@@ -903,8 +903,6 @@ namespace HeroWorldDemo
         sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air, Ball; public float Mass, Area; public PhysicsBody Phys; }       // Air: carried by the moving air (hot air above a fire, wind)
         readonly List<Grenade> _grenades = new List<Grenade>();
         readonly List<Debris> _debris = new List<Debris>();
-        VertexPositionNormalColor[] _debrisVerts = new VertexPositionNormalColor[160 * 24];
-        short[] _debrisIdx = new short[160 * 36];
         Vector3 _knock; float _flash; Vector3 _flashPos; VoxelPart _grenadePart;
         const float GrenadeRadius = 0.16f, FuseSeconds = 2.2f;
         const int CraterRadius = 4, CraterDepth = 3;                 // voxels
@@ -1271,6 +1269,91 @@ namespace HeroWorldDemo
             VoxelFx.SetTint(Vector3.One);
         }
 
+        // Debris, sparks, smoke and paper are small voxel models: a few white shapes built once, tinted with each piece's colour and written into one buffer
+        // (one draw call, nothing allocated while playing). A game could swap sprites in here later.
+        enum DebrisShape { Chunk, Spark, Puff, Paper }
+        VoxelPart[] _debrisShapes; Vector3[] _shapeCentre; float[] _shapeHalf;
+        VertexPositionNormalColor[] _debrisVerts; short[] _debrisIdx;
+        const int MaxDebris = 160;
+
+        static VoxelPart BuildDebrisShape(DebrisShape shape)
+        {
+            var v = new List<(int, int, int, Color)>();
+            Color light = Color.White, dark = new Color(205, 205, 205);
+            void Add(int x, int y, int z) => v.Add((x, y, z, (x + y + z) % 2 == 0 ? light : dark));
+            switch (shape)
+            {
+                case DebrisShape.Chunk:                                    // a lumpy broken block
+                    Add(0, 0, 0); Add(1, 0, 0); Add(2, 0, 1); Add(0, 0, 1); Add(1, 0, 1); Add(1, 1, 0); Add(1, 1, 1); Add(0, 1, 1); Add(2, 0, 0); Add(1, 2, 1); Add(1, 0, 2);
+                    return VoxelPart.FromVoxels("chunk", 3, 3, 3, v, new Vector3(1f));
+                case DebrisShape.Spark:                                    // a short streak along z, pointed along its flight
+                    Add(0, 0, 0); Add(0, 0, 1); Add(0, 0, 2);
+                    return VoxelPart.FromVoxels("spark", 1, 1, 3, v, new Vector3(0f, 0f, 1f));
+                case DebrisShape.Puff:                                     // a rounded cloud for fire and smoke
+                    for (int x = 0; x < 3; x++) for (int y = 0; y < 3; y++) for (int z = 0; z < 3; z++)
+                        if (Math.Abs(x - 1) + Math.Abs(y - 1) + Math.Abs(z - 1) <= 2) Add(x, y, z);
+                    return VoxelPart.FromVoxels("puff", 3, 3, 3, v, new Vector3(1f));
+                default:                                                   // a flat torn scrap of paper
+                    for (int x = 0; x < 3; x++) for (int z = 0; z < 4; z++) if (!((x == 2 && z == 3) || (x == 0 && z == 0))) Add(x, 0, z);
+                    return VoxelPart.FromVoxels("paper", 3, 1, 4, v, new Vector3(1f, 0f, 1.5f));
+            }
+        }
+
+        void BuildDebrisShapes()
+        {
+            int count = Enum.GetValues<DebrisShape>().Length, verts = 0, indices = 0;
+            _debrisShapes = new VoxelPart[count]; _shapeCentre = new Vector3[count]; _shapeHalf = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                _debrisShapes[i] = BuildDebrisShape((DebrisShape)i);
+                MeshBox(_debrisShapes[i], out _shapeCentre[i], out var half);
+                _shapeHalf[i] = Math.Max(half.X, Math.Max(half.Y, half.Z)) / Scale;
+                verts = Math.Max(verts, _debrisShapes[i].VertexCount); indices = Math.Max(indices, _debrisShapes[i].Indices.Length);
+            }
+            _debrisVerts = new VertexPositionNormalColor[MaxDebris * verts]; _debrisIdx = new short[MaxDebris * indices];
+        }
+
+        void DrawDebris()
+        {
+            if (_debrisShapes == null) BuildDebrisShapes();
+            int nv = 0, ni = 0, drawn = 0;
+            foreach (var d in _debris)
+            {
+                if (drawn >= MaxDebris) break;
+                if (d.Ball) continue;
+                var shape = d.Air ? DebrisShape.Paper : d.Size < 0.05f ? DebrisShape.Spark : d.Gravity ? DebrisShape.Chunk : DebrisShape.Puff;
+                int k = (int)shape;
+                var part = _debrisShapes[k];
+                if (nv + part.VertexCount > short.MaxValue) break;                  // 16 bit indices
+                Quaternion turn;
+                if (!d.Phys.IsNone && _phys.IsAlive(d.Phys)) turn = _phys.GetOrientation(d.Phys);
+                else if (shape == DebrisShape.Spark && d.V.LengthSquared() > 0.01f)
+                {
+                    var f = Vector3.Normalize(d.V);
+                    turn = Quaternion.CreateFromYawPitchRoll(MathF.Atan2(f.X, f.Z), -MathF.Asin(MathHelper.Clamp(f.Y, -1f, 1f)), 0f);
+                }
+                else turn = Quaternion.CreateFromYawPitchRoll(d.P.X * 4f, d.P.Y * 3f, d.P.Z * 4f);        // tumbles as it travels, still when it stops
+                float fade = Math.Min(1f, d.Life / Math.Max(0.001f, d.MaxLife * 0.4f));
+                float scale = d.Size * (0.4f + 0.6f * fade) / _shapeHalf[k] * (shape == DebrisShape.Spark ? 2f : 1f);
+                var tint = d.C.ToVector3();
+                var source = part.Vertices; var idx = part.Indices;
+                for (int i = 0; i < part.VertexCount; i++)
+                {
+                    ref var to = ref _debrisVerts[nv + i];
+                    to.position = d.P + Vector3.Transform((source[i].position - _shapeCentre[k]) * scale, turn);
+                    to.normal = Vector3.Transform(source[i].normal, turn);
+                    to.color = new Color(source[i].color.ToVector3() * tint);
+                }
+                for (int i = 0; i < idx.Length; i++) _debrisIdx[ni + i] = (short)(nv + idx[i]);
+                nv += part.VertexCount; ni += idx.Length; drawn++;
+            }
+            if (nv > 0)
+            {
+                VoxelFx.SetTint(Vector3.One); VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _debrisVerts, 0, nv, _debrisIdx, 0, ni / 3);
+            }
+        }
+
         void DrawGrenadesAndDebris()
         {
             if (_grenadePart != null)
@@ -1281,29 +1364,7 @@ namespace HeroWorldDemo
                     GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _grenadePart.Vertices, 0, _grenadePart.VertexCount, _grenadePart.Indices, 0, _grenadePart.Indices.Length / 3);
                 }
             DrawBalls();
-            int n = 0;
-            foreach (var d in _debris)
-            {
-                if (n >= 160) break;
-                if (d.Ball) continue;
-                float fade = Math.Min(1f, d.Life / Math.Max(0.001f, d.MaxLife * 0.4f));
-                ParticleCube.Create(ref _debrisVerts, ref _debrisIdx, d.P, n++, d.Size * (0.4f + 0.6f * fade), d.C);
-                // A physics body turns, so its cube turns with it: otherwise a rolling ball looks as if it slides.
-                if (!d.Phys.IsNone && _phys.IsAlive(d.Phys))
-                {
-                    var q = _phys.GetOrientation(d.Phys);
-                    for (int v = (n - 1) * 24; v < n * 24; v++)
-                    {
-                        _debrisVerts[v].position = d.P + Vector3.Transform(_debrisVerts[v].position - d.P, q);
-                        _debrisVerts[v].normal = Vector3.Transform(_debrisVerts[v].normal, q);
-                    }
-                }
-            }
-            if (n > 0)
-            {
-                VoxelFx.SetTint(Vector3.One); VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
-                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _debrisVerts, 0, n * 24, _debrisIdx, 0, n * 12);
-            }
+            DrawDebris();
         }
 
         // Rebuilds everything: terrain (burnt grass, a burnt chair), water, crates, items, torch, wetness and the hero.
