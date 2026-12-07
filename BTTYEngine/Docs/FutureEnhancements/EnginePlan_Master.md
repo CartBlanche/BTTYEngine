@@ -682,6 +682,11 @@ Today the engine runs on one core, BEPU included (no thread dispatcher). New sim
 6. **Measure first.** Thread a system only when a profile of a busy scene says it needs it; small active sets are faster on one core.
 Existing code not yet following rule 2: `ChemistrySim` passes one `ref SimRng` through its loops. Change it when chemistry is next reworked (it changes replay hashes).
 
+## TODO: pick up while walking or running (owner request, 2026-12-07, not scheduled)
+- **The engine must allow it**, not only the demo: the hero should not have to stop first. In the demo, walking or running and pressing F (or the game pad equivalent) transitions into the pick-up on the move.
+- Extends the "Blended pick-up while walking" decisions of 2026-11-27 above (key press not automatic, about half walking speed, moving crouch, hand tracks the item, stop only if it would pass out of reach, design first). **New:** it applies from a run as well, and from the game pad.
+- For the design to settle: how a run slows into the reach and picks up again afterwards; whether the half speed figure holds from a run; the game pad button (the demo reads only keyboard and mouse for this today); two handed items such as the chest, which may still need a stop.
+
 ## TODO: two hands, a backpack and a slot bar (owner request, 2026-12-07, not scheduled)
 - The hero can use both hands: pick up and hold more than one thing, for example one in each hand.
 - A backpack that can store things such as the gun and grenades. The same capability rules apply: an equipped item can be used; an item in the backpack is within reach (can be equipped), as the owner puts it.
