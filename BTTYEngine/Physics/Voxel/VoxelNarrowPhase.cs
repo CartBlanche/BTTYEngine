@@ -39,15 +39,6 @@ namespace BTTYEngine.Physics
             RecordImpact(workerIndex, pair, ref manifold);
             RecordGround(pair, ref manifold);
             pairMaterial = new PairMaterialProperties { FrictionCoefficient = mu, MaximumRecoveryVelocity = 2f, SpringSettings = new SpringSettings(30f, 1f) };
-            if (_shared.SpringBounce)
-            {
-                // BEPU's recipe for bounce without a restitution coefficient (Demos/BouncinessDemo): a softer, lightly damped contact spring that is allowed
-                // to push back at any speed. The livelier of the two bodies' dampings wins; terrain has none.
-                float zeta = float.MaxValue;
-                if (pair.A.Mobility == CollidableMobility.Dynamic) { float d = _shared.BounceDamping[pair.A.BodyHandle.Value]; if (d >= 0f && d < zeta) zeta = d; }
-                if (pair.B.Mobility == CollidableMobility.Dynamic) { float d = _shared.BounceDamping[pair.B.BodyHandle.Value]; if (d >= 0f && d < zeta) zeta = d; }
-                if (zeta != float.MaxValue) { pairMaterial.MaximumRecoveryVelocity = 1e6f; pairMaterial.SpringSettings = new SpringSettings(_shared.BounceFrequency, zeta); }
-            }
             return true;
         }
 

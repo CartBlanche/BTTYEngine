@@ -190,39 +190,15 @@ namespace BTTYEngine.Tests
             Assert.True(deadUp < 0.5f, $"dead ball rose at {deadUp}");
         }
 
-        [Theory]
-        [InlineData(BounceMode.Impulse)]
-        [InlineData(BounceMode.Spring)]
-        public void Both_bounce_modes_give_back_roughly_the_wanted_height(BounceMode mode)
-        {
-            var r = Make(Floor()); r.Physics.Bounce = mode;
-            var ball = r.Physics.Create(BodySpec.Sphere(0.2f, new Vector3(4f, FloorSurface + 0.2f + 2f, 4f)) with { Restitution = 0.5f });
-            float apex = 0f; bool landed = false; float lastY = r.Physics.GetPosition(ball).Y;
-            for (int i = 0; i < 120; i++)
-            {
-                r.Steps(1); float y = r.Physics.GetPosition(ball).Y; float vy = r.Physics.GetVelocity(ball).Y;
-                if (!landed && vy > 0.5f) landed = true;
-                if (landed) apex = Math.Max(apex, y - (FloorSurface + 0.2f));
-            }
-            Console.WriteLine($"BOUNCE {mode} apex {apex:0.000} (ideal {2f * 0.25f:0.000})");
-            Assert.InRange(apex, 0.3f, 0.6f);
-        }
-
         [Fact]
-        public void A_bouncy_ball_rebounds_off_a_crate_in_both_modes()
+        public void A_bouncy_ball_rebounds_off_a_crate()
         {
-            float Rebound(BounceMode mode)
-            {
-                var r = Make(Floor()); r.Physics.Bounce = mode;
-                r.Physics.Create(BodySpec.Box(new Vector3(0.5f), new Vector3(4f, FloorSurface + 0.5f + 0.002f, 4f)) with { Mass = 300f });
-                var ball = r.Physics.Create(BodySpec.Sphere(0.2f, new Vector3(4f, FloorSurface + 1f + 0.2f + 1.5f, 4f)) with { Restitution = 0.6f, Mass = 0.5f });
-                float up = 0f;
-                for (int i = 0; i < 60; i++) { r.Steps(1); up = Math.Max(up, r.Physics.GetVelocity(ball).Y); }
-                return up;
-            }
-            float spring = Rebound(BounceMode.Spring), impulse = Rebound(BounceMode.Impulse);
-            Assert.True(spring > 1.5f, $"spring rebound {spring}");
-            Assert.True(impulse > 1.5f, $"impulse rebound {impulse}");
+            var r = Make(Floor());
+            r.Physics.Create(BodySpec.Box(new Vector3(0.5f), new Vector3(4f, FloorSurface + 0.5f + 0.002f, 4f)) with { Mass = 300f });
+            var ball = r.Physics.Create(BodySpec.Sphere(0.2f, new Vector3(4f, FloorSurface + 1f + 0.2f + 1.5f, 4f)) with { Restitution = 0.6f, Mass = 0.5f });
+            float up = 0f;
+            for (int i = 0; i < 60; i++) { r.Steps(1); up = Math.Max(up, r.Physics.GetVelocity(ball).Y); }
+            Assert.True(up > 1.5f, $"rebound {up}");
         }
 
         [Theory]

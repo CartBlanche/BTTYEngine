@@ -153,7 +153,7 @@ namespace HeroWorldDemo
         readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
-        bool _bounceSpring; int _ballAt = -1;
+        int _ballAt = -1;
         float _stopX = float.NaN; int _exitAt = -1; float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold; bool _wetStairs, _soapStairs, _runFlag; int _scrapsAt = -1; float _speedMul = 1f;
 
         protected override string Title => "BTTYEngine Hero World Demo";
@@ -178,7 +178,6 @@ namespace HeroWorldDemo
             if (arg == "--lit") { _startLit = true; return true; }                // start with the torch lit
             if (arg == "--wet-stairs") { _wetStairs = true; return true; }         // keep the stairs wet (water lowers their grip; a fast footfall on them slips)
             if (arg == "--speed") { _speedMul = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }   // walking speed multiplier (a test aid: there is no run yet)
-            if (arg == "--bounce") { _bounceSpring = next() == "spring"; return true; }          // start in spring bounce mode (K toggles)
             if (arg == "--balls-at") { _ballAt = int.Parse(next()); return true; }               // drop the bouncy balls at this frame (the Y key, for tests)
             if (arg == "--scraps") { _scrapsAt = int.Parse(next()); return true; }   // drop paper scraps over the campfire at this frame (the P key, for tests)
             if (arg == "--run") { _runFlag = true; return true; }                 // run all the time (Shift runs)
@@ -349,7 +348,6 @@ namespace HeroWorldDemo
             _heat.Add(_campHeat = new PointHeat(CampPos + new Vector3(0f, 0.15f, 0f), 6f)); _heat.Add(_torchHeat = new PointHeat(Vector3.Zero, 2f) { Enabled = false });
             Clock.Add(_heat);
             _phys = new VoxelPhysics(World, _defs, null, Telemetry) { GripProbe = _grip };
-            if (_bounceSpring) _phys.Bounce = BounceMode.Spring;
             Clock.Add(_phys);           // after water, chemistry and air: it reads what they settled this tick
             NewHeroBody();
             _chem.BodyBurningChanged += OnBodyBurning;
@@ -659,7 +657,6 @@ namespace HeroWorldDemo
             if (Pressed(Keys.B)) { _wetStairs = true; _soapStairs = false; CoatStairs("water"); Say("stairs: wet (B wet, N soap, V dry)"); }
             if (Pressed(Keys.N)) { _wetStairs = true; _soapStairs = true; CoatStairs("water"); CoatStairs("soap"); Say("stairs: soapy"); }
             if (Pressed(Keys.V)) { _wetStairs = false; _soapStairs = false; CoatStairs(null); Say("stairs: dry"); }
-            if (Pressed(Keys.K)) { _phys.Bounce = _phys.Bounce == BounceMode.Impulse ? BounceMode.Spring : BounceMode.Impulse; Say("bounce: " + (_phys.Bounce == BounceMode.Spring ? "contact spring (BEPU's recipe, 8 substeps)" : "impulse (adapter)")); }
             if (Pressed(Keys.Y) || (_ballAt >= 0 && _frame == _ballAt)) DropBalls();
             if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot placement: stepping (experimental)" : "foot placement: standard"); }
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitPhase == SitPhase.Seated) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
@@ -1951,7 +1948,6 @@ namespace HeroWorldDemo
             yield return "T / RIGHT-CLICK = Throw";
             yield return "C = Adult / child";
             yield return "L = Foot lock on / off";
-            yield return "K = Bounce: impulse / spring";
             yield return "Y = Drop bouncy balls";
             yield return "R = Reload";
             yield return "BACKSPACE = Reset world";
@@ -1961,7 +1957,6 @@ namespace HeroWorldDemo
         {
             yield return "HERO WORLD (stairs, items, water, fire)";
             yield return _sitPhase switch { SitPhase.Approach => "walking to the chair (F or move to cancel)", SitPhase.Turn => "turning to sit", SitPhase.Lower => "sitting down", SitPhase.Raise => "standing up", SitPhase.Seated => "sitting (F or move to stand)", _ => Granted("interact.sit") ? "chair in reach: F to sit" : _moving ? (_run.Running ? "running" : "walking") : "standing" };
-            yield return $"bounce: {(_phys.Bounce == BounceMode.Spring ? "contact spring" : "impulse")}   bodies {_phys.BodyCount}";
             yield return $"body: {(_who == 0 ? "adult" : "child")}   " + (_held != null ? $"holding {_held.Id}" : "hands free");
             yield return $"torch: {(_items.Any(i => i.Id == "stick1") && _torchLit ? $"lit ({_torchFuel:0}s)" : "unlit")}   fire cells {_adapter.ActiveEmitters}";
             yield return $"water {_waterDepth:0.00}  wetness {AverageWet():0.00}{(_flags.Contains("wet") ? " (wet)" : "")}";

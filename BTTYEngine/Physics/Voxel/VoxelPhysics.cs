@@ -179,40 +179,13 @@ namespace BTTYEngine.Physics
             {
                 ref var rec = ref _impactScratch[i];
                 ref var a = ref _slots[rec.SlotA];
-                if (!_shared.SpringBounce) ApplyRestitution(in rec);
+                ApplyRestitution(in rec);
                 ulong key = ((ulong)Pack(rec.SlotA, a.Generation) << 32) | Pack(rec.SlotB, rec.SlotB >= 0 ? _slots[rec.SlotB].Generation : 0);
                 if (!ClaimCooldown(key, cooldownSteps)) continue;
                 var b = rec.SlotB >= 0 ? new PhysicsBody(rec.SlotB, _slots[rec.SlotB].Generation) : PhysicsBody.None;
                 _impactOut[_impactOutCount++] = new ImpactEvent(new PhysicsBody(rec.SlotA, a.Generation), b, FromNum(rec.Point), FromNum(rec.Normal), rec.Speed, rec.MaterialA, rec.MaterialB);
                 ImpactsReported++;
             }
-        }
-
-        /// <summary>How bounce is made: <see cref="BounceMode.Impulse"/> reflects the velocity after a hard terrain hit; <see cref="BounceMode.Spring"/> softens the contact spring of bouncy bodies (BEPU's BouncinessDemo recipe).</summary>
-        public BounceMode Bounce
-        {
-            get => _shared.SpringBounce ? BounceMode.Spring : BounceMode.Impulse;
-            set
-            {
-                bool spring = value == BounceMode.Spring;
-                _shared.SpringBounce = spring;
-                // A spring contact is only lively when the solver runs fast compared with the contact (BEPU's demo uses 8 substeps of 1 iteration), so spring mode
-                // trades the configured substeps for those (the same total iterations as the defaults).
-                Simulation.Solver.SubstepCount = spring ? SpringSubsteps : _cfg.Substeps;
-                Simulation.Solver.VelocityIterationCount = spring ? 1 : _cfg.VelocityIterations;
-            }
-        }
-        const int SpringSubsteps = 8;
-        /// <summary>Contact spring frequency (Hz) used in spring mode. Higher is stiffer and more faithful to the ideal bounce only with more substeps.</summary>
-        public float SpringBounceFrequency { get => _shared.BounceFrequency; set => _shared.BounceFrequency = Math.Max(1f, value); }
-
-        // A spring contact returns exp(-pi z / sqrt(1 - z^2)) of the approach speed (z = damping ratio); this inverts it for a wanted restitution.
-        static float DampingForRestitution(float e)
-        {
-            if (e <= 0f) return -1f;
-            if (e >= 1f) return 0f;
-            float l = MathF.Log(e);
-            return -l / MathF.Sqrt(MathF.PI * MathF.PI + l * l);
         }
 
         readonly float[] _materialRestitution = new float[256];
@@ -468,7 +441,7 @@ namespace BTTYEngine.Physics
 
             int hv = slot.Handle.Value;
             _shared.EnsureHandleCapacity(hv);
-            _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic; _shared.Ground[hv] = 0; _shared.Rolls[hv] = spec.Shape == BodyShape.Sphere && !spec.Kinematic; _shared.BounceDamping[hv] = DampingForRestitution(slot.Restitution);
+            _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic; _shared.Ground[hv] = 0; _shared.Rolls[hv] = spec.Shape == BodyShape.Sphere && !spec.Kinematic;
             if (spec.Kinematic) _kinematicCount++; else _dynamicCount++;
             OnBodyCreated(id, spec);
             return new PhysicsBody(id, generation);
@@ -567,7 +540,7 @@ namespace BTTYEngine.Physics
             slot.Material = material; _shared.Material[slot.Handle.Value] = material;
             var def = _db?.Material(material);
             slot.SlipWet = def != null ? def.SlipWet : 0f;
-            if (!slot.RestitutionFixed) { slot.Restitution = def != null ? def.Restitution : 0f; _shared.BounceDamping[slot.Handle.Value] = DampingForRestitution(slot.Restitution); }
+            if (!slot.RestitutionFixed) slot.Restitution = def != null ? def.Restitution : 0f;
             if (!slot.FrictionFixed) { slot.BaseFriction = def != null && def.Friction > 0f ? def.Friction : _cfg.DefaultFriction; _shared.Friction[slot.Handle.Value] = slot.BaseFriction; }
             if (slot.Kinematic) return;
             var spec = new BodySpec { Shape = slot.ShapeKind, Size = slot.ShapeSize };
