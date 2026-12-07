@@ -8,8 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\BTTYDemoHost\BTTYDemoHost.csproj" />
-    <PackageReference Include="MonoGame.Content.Builder.Task" Version="3.8.5.4986-develop" />
-    <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.5.4986-develop" />
+    <PackageReference Include="MonoGame.Content.Builder.Task" Version="3.8.6.21-CartBlanche" />
+    <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.6.21-CartBlanche" />
   </ItemGroup>
   <ItemGroup>
     <MonoGameContentReference Include="..\Content\Demos.mgcb">

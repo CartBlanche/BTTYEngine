@@ -5,6 +5,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\BTTYEngine\BTTYEngine.csproj" />
-    <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.5.4986-develop" />
+    <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.6.21-CartBlanche" />
   </ItemGroup>
 </Project>
