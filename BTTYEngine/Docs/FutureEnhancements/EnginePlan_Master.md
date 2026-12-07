@@ -679,3 +679,10 @@ Today the engine runs on one core, BEPU included (no thread dispatcher). New sim
 5. **Every threaded system gets a hash test at one worker and at many.**
 6. **Measure first.** Thread a system only when a profile of a busy scene says it needs it; small active sets are faster on one core.
 Existing code not yet following rule 2: `ChemistrySim` passes one `ref SimRng` through its loops. Change it when chemistry is next reworked (it changes replay hashes).
+
+## TODO: two hands, a backpack and a slot bar (owner request, 2026-12-07, not scheduled)
+- The hero can use both hands: pick up and hold more than one thing, for example one in each hand.
+- A backpack that can store things such as the gun and grenades. The same capability rules apply: an equipped item can be used; an item in the backpack is within reach (can be equipped), as the owner puts it.
+- A small inventory slot bar across the top of the screen showing what is in the backpack; pressing 1 (2, 3, ...) equips that item.
+- Design to start from: "Carrying more than one item" above (carry states held / holstered / stowed / dropped, hands as a resource, containers, weight feeding `movement.burdened`). One point to settle against it: that note grants nothing for a stowed item, while this request wants backpack items to be reachable, so a stowed item would offer a draw capability only.
+- Also needed: which input uses which hand, two-handed items (rifle, chest), what a reload does with the other hand full, draw and stow animations (including the child's reach), and no physics body while an item is carried or stowed.
