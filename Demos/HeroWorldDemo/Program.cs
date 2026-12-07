@@ -1081,6 +1081,7 @@ namespace HeroWorldDemo
         readonly List<Debris> _debris = new List<Debris>();
         Vector3 _knock; float _flash; Vector3 _flashPos; VoxelPart _grenadePart;
         const float GrenadeRadius = 0.16f, FuseSeconds = 2.2f;
+        const float GrenadeArea = 0.015f;       // what wind and blasts push on: a real grenade's, as the drawn one is far bigger than its weight suggests
 
         void DropDebris(int i) { var d = _debris[i]; if (!d.Phys.IsNone && _phys.IsAlive(d.Phys)) _phys.Remove(d.Phys); _debris.RemoveAt(i); }
 
@@ -1163,7 +1164,7 @@ namespace HeroWorldDemo
                 var to = new Vector3(_aimTarget.Value.X - from.X, 0f, _aimTarget.Value.Z - from.Z); float d = Math.Min(to.Length(), 14f);
                 if (d > 0.1f) { float v = MathF.Sqrt(d * 9.8f), c = MathF.Sqrt(0.5f); vel = Vector3.Normalize(to) * v * c + new Vector3(0f, v * c, 0f); }
             }
-            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds, Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, Material = MaterialId("steel"), Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
+            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds, Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, DragArea = GrenadeArea, Material = MaterialId("steel"), Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
             _grenadePart = it.Part;
             it.Spent = true; it.Source.X = -999f; _held = null; _flags.Add("handsFree");
             Say("grenade away");
@@ -1246,7 +1247,7 @@ namespace HeroWorldDemo
                 if (!has)
                 {
                     var at = new Vector3(it.Source.X, RestBase(it) + half.Y + 0.002f, it.Source.Z);
-                    it.Rest = _phys.Create(BodySpec.Box(half, at) with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, it.Heading), Mass = it.Mass, Material = MaterialId(it.Id == "stick1" ? "wood" : "steel"), Owner = it });
+                    it.Rest = _phys.Create(BodySpec.Box(half, at) with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, it.Heading), Mass = it.Mass, DragArea = it.Grenade ? GrenadeArea : 0f, Material = MaterialId(it.Id == "stick1" ? "wood" : "steel"), Owner = it });
                     continue;
                 }
                 var pos = _phys.GetPosition(it.Rest);
@@ -1328,7 +1329,7 @@ namespace HeroWorldDemo
                     if (_thrown[i].It == it) { if (_phys.IsAlive(_thrown[i].Phys)) _phys.Remove(_thrown[i].Phys); _thrown.RemoveAt(i); }
                 if (_picking && _pickItem == it) { _pickPhase = PickPhase.None; _reachW = 0f; }
                 var from = at + new Vector3(0f, 0.05f, 0f);
-                _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = _rng.NextFloat(0.1f, 0.3f), Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, Material = MaterialId("steel"), Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
+                _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = _rng.NextFloat(0.1f, 0.3f), Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, DragArea = GrenadeArea, Material = MaterialId("steel"), Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
                 _grenadePart = it.Part;
                 it.Spent = true; it.Flying = false; it.Source.X = -999f;
             }

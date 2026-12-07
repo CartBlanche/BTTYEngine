@@ -338,6 +338,6 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 
 ### Blast push by area and weight (2026-12-07, owner's description)
 - Replaces the P5b push formula. `impulse` is now per square metre: speed = `min(maxSpeed x (1 - d/radius), impulse x (1 - d/radius)^2 x area / mass) x exposure`, where area is the body's drag area or its average cross section. Below `minSpeed` the body is not stirred or woken.
-- So near a blast paper reacts far more than a grenade, near the edge paper still stirs where a grenade does not move, and heavy crates hardly shift. A grenade set off by the chain keeps the push the blast gave it.
+- So near a blast paper reacts far more than a grenade, near the edge paper still stirs where a grenade does not move, and heavy crates hardly shift. A grenade set off by the chain keeps the push the blast gave it. Things drawn much larger than their weight (the demo grenade) set `DragArea` to a realistic one.
 - Characters are unchanged (`KnockOn`, from `knock` and mass).
 
