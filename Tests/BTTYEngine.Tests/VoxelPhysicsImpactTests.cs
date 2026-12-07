@@ -207,5 +207,22 @@ namespace BTTYEngine.Tests
             Console.WriteLine($"BOUNCE {mode} apex {apex:0.000} (ideal {2f * 0.25f:0.000})");
             Assert.InRange(apex, 0.3f, 0.6f);
         }
+
+        [Fact]
+        public void In_spring_mode_a_bouncy_ball_rebounds_off_a_crate_and_in_impulse_mode_it_does_not()
+        {
+            float Rebound(BounceMode mode)
+            {
+                var r = Make(Floor()); r.Physics.Bounce = mode;
+                r.Physics.Create(BodySpec.Box(new Vector3(0.5f), new Vector3(4f, FloorSurface + 0.5f + 0.002f, 4f)) with { Mass = 300f });
+                var ball = r.Physics.Create(BodySpec.Sphere(0.2f, new Vector3(4f, FloorSurface + 1f + 0.2f + 1.5f, 4f)) with { Restitution = 0.6f, Mass = 0.5f });
+                float up = 0f;
+                for (int i = 0; i < 60; i++) { r.Steps(1); up = Math.Max(up, r.Physics.GetVelocity(ball).Y); }
+                return up;
+            }
+            float spring = Rebound(BounceMode.Spring), impulse = Rebound(BounceMode.Impulse);
+            Assert.True(spring > 1.5f, $"spring rebound {spring}");
+            Assert.True(impulse < 0.5f, $"impulse rebound {impulse}");
+        }
     }
 }
