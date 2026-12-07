@@ -25,7 +25,7 @@ namespace BTTYEngine.Physics
             public BodyHandle Handle;
             public TypedIndex Shape;
             public bool Kinematic, Expendable;
-            public float Restitution, Radius, Mass, GravityScale, LinearDamping, AngularDamping;
+            public bool RestitutionFixed; public float Restitution, Radius, Mass, GravityScale, LinearDamping, AngularDamping;
             public byte Material;
             public float BottomOffset, SlipWet, BaseFriction;
             public BodyShape ShapeKind; public Vector3 ShapeSize; public bool FrictionFixed;
@@ -67,7 +67,7 @@ namespace BTTYEngine.Physics
             if (_cfg.Divisor < 1) throw new ArgumentOutOfRangeException(nameof(config), "Divisor must be 1 or more.");
 
             _shared.DefaultFriction = _cfg.DefaultFriction;
-            if (db != null) foreach (var m in db.Materials) _shared.MaterialFriction[m.Id] = m.Friction;
+            if (db != null) foreach (var m in db.Materials) { _shared.MaterialFriction[m.Id] = m.Friction; _materialRestitution[m.Id] = m.Restitution; }
 
             Simulation = Simulation.Create(_pool, new VoxelNarrowPhase(_shared), new VoxelPoseIntegrator(ToNum(_cfg.Gravity)),
                 new SolveDescription(_cfg.VelocityIterations, _cfg.Substeps));
@@ -178,7 +178,7 @@ namespace BTTYEngine.Physics
             {
                 ref var rec = ref _impactScratch[i];
                 ref var a = ref _slots[rec.SlotA];
-                if (!_shared.SpringBounce && rec.SlotB < 0 && a.Restitution > 0f) ReflectVelocity(ref a, in rec);
+                if (!_shared.SpringBounce) ApplyRestitution(in rec);
                 ulong key = ((ulong)Pack(rec.SlotA, a.Generation) << 32) | Pack(rec.SlotB, rec.SlotB >= 0 ? _slots[rec.SlotB].Generation : 0);
                 if (!ClaimCooldown(key, cooldownSteps)) continue;
                 var b = rec.SlotB >= 0 ? new PhysicsBody(rec.SlotB, _slots[rec.SlotB].Generation) : PhysicsBody.None;
@@ -214,12 +214,33 @@ namespace BTTYEngine.Physics
             return -l / MathF.Sqrt(MathF.PI * MathF.PI + l * l);
         }
 
-        // BEPU 2.4 has no restitution: a hard terrain hit gets its normal velocity set to e x the approach speed (before the cooldown, so every real bounce counts).
-        void ReflectVelocity(ref Slot a, in PhysicsShared.ImpactRecord rec)
+        readonly float[] _materialRestitution = new float[256];
+
+        // BEPU 2.4 has no restitution: after a hard hit the two sides are given a separating speed of e x the approach speed along the normal, by one impulse shared by
+        // mass, so momentum is kept (terrain and kinematic bodies do not move). It only ever adds speed up to that target, so a body touching two terrain boxes bounces
+        // once. Runs before the cooldown so every real bounce counts. Linear velocities only: an off centre hit does not add or remove spin.
+        void ApplyRestitution(in PhysicsShared.ImpactRecord rec)
         {
-            var body = Simulation.Bodies.GetBodyReference(a.Handle);
-            var n = rec.Normal; float vn = System.Numerics.Vector3.Dot(body.Velocity.Linear, n), target = a.Restitution * rec.Speed;
-            if (vn < target) { body.Velocity.Linear += n * (target - vn); body.Awake = true; }
+            ref var a = ref _slots[rec.SlotA];
+            float e = MathF.Max(a.Restitution, rec.SlotB >= 0 ? _slots[rec.SlotB].Restitution : _materialRestitution[rec.MaterialB]);
+            if (e <= 0f) return;
+            float invA = a.Kinematic ? 0f : 1f / a.Mass, invB = 0f;
+            var bodyA = Simulation.Bodies.GetBodyReference(a.Handle);
+            BodyReference bodyB = default; var velocityB = System.Numerics.Vector3.Zero;
+            if (rec.SlotB >= 0)
+            {
+                ref var b = ref _slots[rec.SlotB];
+                invB = b.Kinematic ? 0f : 1f / b.Mass;
+                bodyB = Simulation.Bodies.GetBodyReference(b.Handle);
+                velocityB = bodyB.Velocity.Linear;
+            }
+            if (invA + invB <= 0f) return;
+            var n = rec.Normal;                                                              // from B (or the terrain) into A
+            float separating = System.Numerics.Vector3.Dot(bodyA.Velocity.Linear - velocityB, n), target = e * rec.Speed;
+            if (separating >= target) return;
+            var impulse = n * ((target - separating) / (invA + invB));
+            if (invA > 0f) { bodyA.Awake = true; bodyA.Velocity.Linear += impulse * invA; }
+            if (invB > 0f) { bodyB.Awake = true; bodyB.Velocity.Linear -= impulse * invB; }
         }
 
         static bool ImpactBefore(in PhysicsShared.ImpactRecord x, in PhysicsShared.ImpactRecord y)
@@ -412,11 +433,12 @@ namespace BTTYEngine.Physics
             slot.ShapeKind = spec.Shape; slot.ShapeSize = spec.Size; slot.FrictionFixed = spec.Friction > 0f;
             slot.BottomOffset = spec.Shape == BodyShape.Box ? spec.Size.Y : spec.Shape == BodyShape.Sphere ? spec.Size.X : spec.Size.X + spec.Size.Y;
             slot.SlipWet = def != null ? def.SlipWet : 0f; slot.BaseFriction = friction;
-            slot.Material = spec.Material; slot.CreatedOrder = ++_createCounter; slot.Chemistry = spec.Chemistry; slot.Owner = spec.Owner; slot.Restitution = spec.Restitution;
+            slot.Material = spec.Material; slot.CreatedOrder = ++_createCounter; slot.Chemistry = spec.Chemistry; slot.Owner = spec.Owner;
+            slot.RestitutionFixed = spec.Restitution >= 0f; slot.Restitution = slot.RestitutionFixed ? spec.Restitution : def != null ? def.Restitution : 0f;
 
             int hv = slot.Handle.Value;
             _shared.EnsureHandleCapacity(hv);
-            _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic; _shared.BounceDamping[hv] = DampingForRestitution(spec.Restitution);
+            _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic; _shared.BounceDamping[hv] = DampingForRestitution(slot.Restitution);
             if (spec.Kinematic) _kinematicCount++; else _dynamicCount++;
             OnBodyCreated(id, spec);
             return new PhysicsBody(id, generation);
@@ -515,6 +537,7 @@ namespace BTTYEngine.Physics
             slot.Material = material; _shared.Material[slot.Handle.Value] = material;
             var def = _db?.Material(material);
             slot.SlipWet = def != null ? def.SlipWet : 0f;
+            if (!slot.RestitutionFixed) { slot.Restitution = def != null ? def.Restitution : 0f; _shared.BounceDamping[slot.Handle.Value] = DampingForRestitution(slot.Restitution); }
             if (!slot.FrictionFixed) { slot.BaseFriction = def != null && def.Friction > 0f ? def.Friction : _cfg.DefaultFriction; _shared.Friction[slot.Handle.Value] = slot.BaseFriction; }
             if (slot.Kinematic) return;
             var spec = new BodySpec { Shape = slot.ShapeKind, Size = slot.ShapeSize };

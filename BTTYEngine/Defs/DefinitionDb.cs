@@ -24,6 +24,8 @@ namespace BTTYEngine.Defs
         public float Density { get; init; }
         /// <summary>Dry friction coefficient; 0 means no data.</summary>
         public float Friction { get; init; }
+        /// <summary>0..1, bounce: the fraction of the approach speed given back on a hard hit.</summary>
+        public float Restitution { get; init; }
         /// <summary>0..1, fraction of friction lost when fully wet.</summary>
         public float SlipWet { get; init; }
         /// <summary>Seconds of full heat a dry body takes to catch fire from heat alone; 0 means it does not.</summary>
@@ -229,6 +231,8 @@ namespace BTTYEngine.Defs
                     diags.Add(new Diagnostic(Severity.Error, "DEF017", "density must be greater than 0.", where));
                 if (m.Friction < 0f || float.IsNaN(m.Friction) || float.IsInfinity(m.Friction))
                     diags.Add(new Diagnostic(Severity.Error, "DEF018", "friction must be 0 or more.", where));
+                if (!(m.Restitution >= 0f && m.Restitution <= 1f))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF049", "restitution must be within 0..1.", where));
                 if (m.SlipWet < 0f || m.SlipWet > 1f || float.IsNaN(m.SlipWet))
                     diags.Add(new Diagnostic(Severity.Error, "DEF019", "slipWet must be within 0..1.", where));
                 if (m.IgnitionHeat < 0f || float.IsNaN(m.IgnitionHeat) || float.IsInfinity(m.IgnitionHeat))
@@ -259,7 +263,7 @@ namespace BTTYEngine.Defs
                     Flammability = m.Flammability, BurnTicks = m.BurnTicks, BurnsInto = into,
                     ColorRgb = rgb, HasColor = hasColor,
                     Absorbency = m.Absorbency, Porosity = m.Porosity, Density = m.Density,
-                    Friction = m.Friction, SlipWet = m.SlipWet, IgnitionHeat = m.IgnitionHeat, DryBoost = m.DryBoost
+                    Friction = m.Friction, Restitution = m.Restitution, SlipWet = m.SlipWet, IgnitionHeat = m.IgnitionHeat, DryBoost = m.DryBoost
                 });
             }
 

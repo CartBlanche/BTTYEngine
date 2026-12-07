@@ -209,7 +209,7 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
-        public void In_spring_mode_a_bouncy_ball_rebounds_off_a_crate_and_in_impulse_mode_it_does_not()
+        public void A_bouncy_ball_rebounds_off_a_crate_in_both_modes()
         {
             float Rebound(BounceMode mode)
             {
@@ -222,7 +222,58 @@ namespace BTTYEngine.Tests
             }
             float spring = Rebound(BounceMode.Spring), impulse = Rebound(BounceMode.Impulse);
             Assert.True(spring > 1.5f, $"spring rebound {spring}");
-            Assert.True(impulse < 0.5f, $"impulse rebound {impulse}");
+            Assert.True(impulse > 1.5f, $"impulse rebound {impulse}");
+        }
+
+        [Theory]
+        [InlineData(1f)]
+        [InlineData(0.5f)]
+        public void Two_bodies_meeting_head_on_part_at_e_times_the_closing_speed_and_keep_their_momentum(float e)
+        {
+            var r = Make(Floor(), null, new VoxelPhysicsConfig { Gravity = Vector3.Zero });
+            var heavy = r.Physics.Create(BodySpec.Sphere(0.25f, new Vector3(3f, 6f, 4f)) with { Mass = 3f, Restitution = e, Velocity = new Vector3(3f, 0f, 0f) });
+            var light = r.Physics.Create(BodySpec.Sphere(0.25f, new Vector3(5f, 6f, 4f)) with { Mass = 1f, Restitution = 0f, Velocity = new Vector3(-3f, 0f, 0f) });
+            r.Steps(40);
+            float vh = r.Physics.GetVelocity(heavy).X, vl = r.Physics.GetVelocity(light).X;
+            Assert.InRange(3f * vh + vl, 6f - 0.05f, 6f + 0.05f);           // momentum before: 3*3 - 1*3
+            Assert.InRange(vl - vh, e * 6f * 0.93f, e * 6f * 1.05f);
+        }
+
+        const string BouncyDefs = @"{
+          ""elements"":[{""id"":""fire""}],
+          ""materials"":[
+            {""id"":""clay"",""density"":2000,""friction"":0.6},
+            {""id"":""rubber"",""density"":1100,""friction"":0.9,""restitution"":0.8}
+          ],
+          ""rules"":[]}";
+
+        [Theory]
+        [InlineData("clay", "clay", false)]
+        [InlineData("rubber", "clay", true)]
+        [InlineData("clay", "rubber", true)]
+        public void Bounce_comes_from_the_materials_of_the_body_or_the_floor(string ballMaterial, string floorMaterial, bool bounces)
+        {
+            var db = DefinitionDb.Load(("t", new MemoryStream(Encoding.UTF8.GetBytes(BouncyDefs)))).Value;
+            var r = Make(Floor(material: Id(db, floorMaterial)), db);
+            var ball = r.Physics.Create(BodySpec.Sphere(0.2f, new Vector3(4f, FloorSurface + 1.7f, 4f)) with { Material = Id(db, ballMaterial) });
+            float up = 0f;
+            for (int i = 0; i < 60; i++) { r.Steps(1); up = Math.Max(up, r.Physics.GetVelocity(ball).Y); }
+            if (bounces) Assert.True(up > 3.5f, $"rebound {up}"); else Assert.True(up < 0.5f, $"rebound {up}");
+        }
+
+        [Fact]
+        public void A_stack_of_slightly_bouncy_crates_comes_to_rest()
+        {
+            var r = Make(Floor());
+            var crates = new PhysicsBody[4];
+            for (int i = 0; i < 4; i++)
+                crates[i] = r.Physics.Create(BodySpec.Box(new Vector3(0.4f), new Vector3(4f, FloorSurface + 0.4f + i * 0.9f, 4f)) with { Restitution = 0.25f });
+            r.Seconds(8f);
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.False(r.Physics.IsAwake(crates[i]), $"crate {i} still awake");
+                Assert.InRange(r.Physics.GetPosition(crates[i]).Y, FloorSurface + 0.35f + i * 0.8f - 0.05f, FloorSurface + 0.45f + i * 0.8f + 0.05f);
+            }
         }
     }
 }

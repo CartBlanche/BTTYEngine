@@ -61,6 +61,8 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("density")] public float Density { get; set; } = 1000f;
         /// <summary>Dry friction coefficient of the surface (stone about 0.6). 0 or absent means no data: nothing slips on it and grip logic ignores it.</summary>
         [JsonPropertyName("friction")] public float Friction { get; set; }
+        /// <summary>0..1, how much of the approach speed comes back on a hard hit (stone about 0.2, rubber 0.8). Two surfaces use the higher value.</summary>
+        [JsonPropertyName("restitution")] public float Restitution { get; set; }
         /// <summary>0..1, fraction of friction lost when fully wet (wet stone is slicker than wet grass). Default 0.5.</summary>
         [JsonPropertyName("slipWet")] public float SlipWet { get; set; } = 0.5f;
         /// <summary>Seconds of full heat a dry body of this material takes to catch fire from heat alone. 0 or absent: it does not heat-ignite.</summary>

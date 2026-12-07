@@ -937,7 +937,7 @@ namespace HeroWorldDemo
                 var to = new Vector3(_aimTarget.Value.X - from.X, 0f, _aimTarget.Value.Z - from.Z); float d = Math.Min(to.Length(), 14f);
                 if (d > 0.1f) { float v = MathF.Sqrt(d * 9.8f), c = MathF.Sqrt(0.5f); vel = Vector3.Normalize(to) * v * c + new Vector3(0f, v * c, 0f); }
             }
-            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds, Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, Restitution = 0.35f, Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
+            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds, Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, Material = MaterialId("steel"), Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
             _grenadePart = it.Part;
             it.Spent = true; it.Source.X = -999f; _held = null; _flags.Add("handsFree");
             Say("grenade away");
@@ -1033,9 +1033,11 @@ namespace HeroWorldDemo
             Say($"threw {it.Id}");
         }
 
+        byte MaterialId(string name) => _defs.TryMaterial(name, out var m) ? m.Id : (byte)0;
+
         void AddThrown(Item it, Vector3 pos, Vector3 vel, float heading, bool noSpin)
         {
-            var body = _phys.Create(BodySpec.Sphere(it.BallRadius, pos) with { Velocity = vel, Mass = it.Mass, Restitution = 0.3f, Continuous = true, Expendable = true, AngularDamping = 0.4f, Owner = it });
+            var body = _phys.Create(BodySpec.Sphere(it.BallRadius, pos) with { Velocity = vel, Mass = it.Mass, Material = MaterialId(it.Id == "stick1" ? "wood" : "steel"), Continuous = true, Expendable = true, AngularDamping = 0.4f, Owner = it });
             _thrown.Add(new Thrown { It = it, Pos = pos, Vel = vel, Heading = heading, NoSpin = noSpin, Phys = body });
         }
 
@@ -1367,7 +1369,7 @@ namespace HeroWorldDemo
             Telemetry.Event("reach", $"{it.Id} height {itemH:0.00} lean {_reachLean:0.00} crouch {_reachCrouch:0.00}");
         }
 
-        // A row of bouncy balls (restitution 0.6) and a crate with the same bounce, dropped from 3 m in front of the hero, to compare the two bounce modes.
+        // A row of rubber balls and a crate with the same bounce, dropped from 3 m in front of the hero, to compare the two bounce modes.
         void DropBalls()
         {
             var fwd = new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw)); var side = new Vector3(fwd.Z, 0f, -fwd.X);
@@ -1376,7 +1378,7 @@ namespace HeroWorldDemo
             {
                 var at = centre + side * (i * 0.7f);
                 _debris.Add(new Debris { P = at, C = new Color(230, 70, 60), Size = 0.2f, Life = 12f, MaxLife = 12f, Gravity = true, Air = false, Mass = 0.5f, Area = 0.1f,
-                    Phys = _phys.Create(BodySpec.Sphere(0.2f, at) with { Mass = 0.5f, Restitution = 0.6f, Expendable = true, AngularDamping = 0.3f }) });
+                    Phys = _phys.Create(BodySpec.Sphere(0.2f, at) with { Mass = 0.5f, Material = MaterialId("rubber"), Expendable = true, AngularDamping = 0.3f }) });
             }
         }
 
