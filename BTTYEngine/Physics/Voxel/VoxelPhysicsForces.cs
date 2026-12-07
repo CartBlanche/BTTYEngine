@@ -43,6 +43,9 @@ namespace BTTYEngine.Physics
             return n;
         }
 
+        // The area a body shows a blast: what the air can push on if that was given, else its average cross section.
+        internal float BlastArea(PhysicsBody body) => !TrySlot(body, out int id) ? 0f : _slots[id].DragArea > 0f ? _slots[id].DragArea : _slots[id].Section;
+
         const float SplashSpeed = 1f;                  // metres per second downwards before an entry counts (a bobbing body does not)
         const float WaterDragShape = 0.3f;             // drag coefficient for pushing through water, growing with the square of the speed
         const float SurfaceDamping = 0.8f;             // how much of a floater's bounce the surface takes (it goes into waves)

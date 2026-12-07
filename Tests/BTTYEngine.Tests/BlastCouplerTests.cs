@@ -23,7 +23,7 @@ namespace BTTYEngine.Tests
             {""id"":""cloth"",""density"":200,""friction"":0.6,""flammability"":0.5,""burnTicks"":100,""absorbency"":1}
           ],
           ""rules"":[{""id"":""fire-cloth"",""source"":""fire"",""target"":""cloth"",""effect"":""ignite"",""chance"":1}],
-          ""blasts"":[{""id"":""frag"",""radius"":4,""power"":10,""impulse"":600,""upward"":0.4,""maxSpeed"":12,""knock"":7,
+          ""blasts"":[{""id"":""frag"",""radius"":4,""power"":10,""impulse"":600,""upward"":0.4,""maxSpeed"":12,""minSpeed"":0.2,""knock"":7,
                        ""fireRadius"":2,""igniteChance"":1,""craterRadius"":3,""craterDepth"":2,""debris"":4}]
         }";
 
@@ -70,6 +70,27 @@ namespace BTTYEngine.Tests
             Assert.True(l > f && f > 0.5f, $"near {l} far {f}");
             Assert.True(s.Rig.Physics.GetVelocity(light).X > 0f && s.Rig.Physics.GetVelocity(light).Y > 0f);
             Assert.True(s.Rig.Physics.GetVelocity(outside).Length() < 0.01f);
+        }
+
+        // The same weak blast for paper and a grenade side by side (area over weight decides).
+        [Fact]
+        public void Paper_reacts_more_than_a_grenade_and_still_stirs_where_the_grenade_no_longer_moves()
+        {
+            var s = Make();
+            var def = Frag(Db(Json.Replace(@"""impulse"":600", @"""impulse"":250").Replace(@"""minSpeed"":0.2", @"""minSpeed"":0.3")));
+            PhysicsBody Paper(Vector3 at) => s.Rig.Physics.Create(BodySpec.Sphere(0.07f, at) with { Mass = 0.004f, DragArea = 0.04f });
+            PhysicsBody Grenade(Vector3 at) => s.Rig.Physics.Create(BodySpec.Sphere(0.07f, at) with { Mass = 0.45f });
+            float y = FloorSurface + 0.07f;
+            var nearPaper = Paper(new Vector3(5f, y, 4f)); var nearGrenade = Grenade(new Vector3(3f, y, 4f));
+            var edgePaper = Paper(new Vector3(4f, y, 7.5f)); var edgeGrenade = Grenade(new Vector3(4f, y, 0.5f));
+            s.Rig.Seconds(2f);
+            s.Blast.Detonate(def, Centre);
+            float Speed(PhysicsBody b) => s.Rig.Physics.GetVelocity(b).Length();
+            Assert.True(Speed(nearPaper) > Speed(nearGrenade) * 1.5f, $"near paper {Speed(nearPaper)} grenade {Speed(nearGrenade)}");
+            Assert.True(Speed(nearGrenade) > 1f);
+            Assert.True(Speed(edgePaper) > 0.5f && Speed(edgePaper) < Speed(nearPaper), $"edge paper {Speed(edgePaper)}");
+            Assert.True(Speed(edgeGrenade) < 0.01f);
+            Assert.False(s.Rig.Physics.IsAwake(edgeGrenade));              // too weak to stir it: it is not even woken
         }
 
         [Fact]
@@ -175,6 +196,7 @@ namespace BTTYEngine.Tests
         [InlineData(@"""radius"":4", @"""radius"":0", "DEF056")]
         [InlineData(@"""id"":""frag"",", "", "DEF057")]
         [InlineData(@"""blastResistance"":20", @"""blastResistance"":-1", "DEF058")]
+        [InlineData(@"""minSpeed"":0.2", @"""minSpeed"":-1", "DEF056")]
         public void Bad_blast_data_is_reported(string from, string to, string code)
         {
             var result = DefinitionDb.Load(("t", new MemoryStream(Encoding.UTF8.GetBytes(Json.Replace(from, to)))));

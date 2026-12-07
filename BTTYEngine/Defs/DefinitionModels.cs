@@ -121,10 +121,12 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("radius")] public float Radius { get; set; }
         /// <summary>Strength at the centre, in the units of a material's blastResistance.</summary>
         [JsonPropertyName("power")] public float Power { get; set; }
-        /// <summary>Newton seconds given to a body at the centre; its mass decides how fast it goes.</summary>
+        /// <summary>Newton seconds per square metre at the centre: what a body gets grows with the area it shows the blast, and its mass resists it.</summary>
         [JsonPropertyName("impulse")] public float Impulse { get; set; }
         [JsonPropertyName("upward")] public float Upward { get; set; } = 0.4f;
         [JsonPropertyName("maxSpeed")] public float MaxSpeed { get; set; } = 12f;
+        /// <summary>A push that would give less speed than this does not stir the body at all.</summary>
+        [JsonPropertyName("minSpeed")] public float MinSpeed { get; set; } = 0.3f;
         /// <summary>Speed an adult at the centre is knocked back at.</summary>
         [JsonPropertyName("knock")] public float Knock { get; set; }
         [JsonPropertyName("fireRadius")] public float FireRadius { get; set; }

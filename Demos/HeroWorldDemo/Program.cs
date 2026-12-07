@@ -1321,13 +1321,12 @@ namespace HeroWorldDemo
             {
                 if (!it.InBlast) continue;
                 var at = GrenadeAt(it);                      // the blast may just have thrown it
-                var away = at - p; float d = away.Length();
+                var vel = !it.Rest.IsNone && _phys.IsAlive(it.Rest) ? _phys.GetVelocity(it.Rest) : Vector3.Zero;      // and it keeps the push it was given, if any
                 if (!it.Rest.IsNone && _phys.IsAlive(it.Rest)) _phys.Remove(it.Rest);
                 it.Rest = default;
                 for (int i = _thrown.Count - 1; i >= 0; i--)
                     if (_thrown[i].It == it) { if (_phys.IsAlive(_thrown[i].Phys)) _phys.Remove(_thrown[i].Phys); _thrown.RemoveAt(i); }
                 if (_picking && _pickItem == it) { _pickPhase = PickPhase.None; _reachW = 0f; }
-                var vel = ((d < 0.01f ? Vector3.UnitY : away / d) * 3f + new Vector3(0f, 2.5f, 0f)) * Math.Max(0f, 1f - d / ChainRadius);
                 var from = at + new Vector3(0f, 0.05f, 0f);
                 _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = _rng.NextFloat(0.1f, 0.3f), Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, Material = MaterialId("steel"), Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
                 _grenadePart = it.Part;

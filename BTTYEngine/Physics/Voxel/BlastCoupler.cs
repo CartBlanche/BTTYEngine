@@ -152,8 +152,10 @@ namespace BTTYEngine.Physics
                 if (share <= 0f || mass <= 0f) continue;
                 var dir = (d < 0.01f ? Vector3.UnitY : away / d) + new Vector3(0f, blast.Upward, 0f);
                 dir.Normalize();
-                // The mass decides the speed; the cap (falling with distance) keeps light things from all leaving at once, or through the ground.
-                float speed = Math.Min(blast.MaxSpeed * (1f - d / blast.Radius), blast.Impulse * Falloff(blast, d) / mass) * share;
+                // The blast presses on the area a body shows it and its mass resists, so paper flies where a grenade only rolls and a crate hardly shifts.
+                // The cap (falling with distance) keeps light things from leaving too fast, or through the ground; too weak a push does not stir it.
+                float speed = Math.Min(blast.MaxSpeed * (1f - d / blast.Radius), blast.Impulse * Falloff(blast, d) * _physics.BlastArea(body) / mass) * share;
+                if (speed < blast.MinSpeed) continue;
                 _physics.Wake(body);
                 _physics.ApplyImpulse(body, dir * (speed * mass));
             }

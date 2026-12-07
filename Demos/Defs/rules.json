@@ -43,7 +43,7 @@
   // Hard strikes that throw off an element. Neither material changes: the element thrown off then follows the rules above.
   // Explosions, by the thing that explodes. "power" is in the units of the materials' blastResistance; "impulse" is newton seconds at the centre.
   "blasts": [
-    { "id": "frag", "radius": 3.8, "power": 20, "impulse": 1200, "upward": 0.4, "maxSpeed": 12, "knock": 7,
+    { "id": "frag", "radius": 3.8, "power": 20, "impulse": 350, "upward": 0.4, "maxSpeed": 12, "minSpeed": 0.3, "knock": 7,
       "fireRadius": 1.8, "igniteChance": 0.9, "heat": 8, "craterRadius": 4, "craterDepth": 3, "debris": 16 }
   ],
 

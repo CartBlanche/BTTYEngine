@@ -336,3 +336,8 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - Fixed: the throne is a prop, so bodies had been passing through it since they moved to the adapter; six fixed (kinematic) boxes make it solid. Its spikes are left open.
 - Also since P5b: bullets wear down whatever the axe can cut (`VoxelCutter`, shared damage).
 
+### Blast push by area and weight (2026-12-07, owner's description)
+- Replaces the P5b push formula. `impulse` is now per square metre: speed = `min(maxSpeed x (1 - d/radius), impulse x (1 - d/radius)^2 x area / mass) x exposure`, where area is the body's drag area or its average cross section. Below `minSpeed` the body is not stirred or woken.
+- So near a blast paper reacts far more than a grenade, near the edge paper still stirs where a grenade does not move, and heavy crates hardly shift. A grenade set off by the chain keeps the push the blast gave it.
+- Characters are unchanged (`KnockOn`, from `knock` and mass).
+

@@ -86,6 +86,7 @@ namespace BTTYEngine.Defs
         public float Power { get; init; }
         public float Impulse { get; init; }
         public float Upward { get; init; }
+        public float MinSpeed { get; init; }
         public float MaxSpeed { get; init; }
         public float Knock { get; init; }
         public float FireRadius { get; init; }
@@ -414,11 +415,11 @@ namespace BTTYEngine.Defs
                     diags.Add(new Diagnostic(Severity.Error, "DEF057", "A blast needs an id of its own.", $"{src}: blast"));
                     continue;
                 }
-                if (!(b.Radius > 0f && b.Radius <= 32f) || !(b.Power > 0f) || !(b.Impulse >= 0f) || !(b.Upward >= 0f) || !(b.MaxSpeed > 0f) || !(b.Knock >= 0f)
+                if (!(b.Radius > 0f && b.Radius <= 32f) || !(b.Power > 0f) || !(b.Impulse >= 0f) || !(b.Upward >= 0f) || !(b.MaxSpeed > 0f) || !(b.MinSpeed >= 0f) || !(b.Knock >= 0f)
                     || !(b.FireRadius >= 0f) || !(b.IgniteChance >= 0f && b.IgniteChance <= 1f) || !(b.Heat >= 0f)
                     || b.CraterRadius < 0 || b.CraterRadius > 8 || b.CraterDepth < 0 || b.CraterDepth > 8 || b.Debris < 0 || b.Debris > 64)
                     diags.Add(new Diagnostic(Severity.Error, "DEF056", "A blast number is out of range (radius 0..32, craters 0..8, debris 0..64, the rest 0 or more).", $"{src}: blast '{b.Id}'"));
-                blastDefs.Add(new BlastDef { Name = b.Id, Radius = b.Radius, Power = b.Power, Impulse = b.Impulse, Upward = b.Upward, MaxSpeed = b.MaxSpeed, Knock = b.Knock,
+                blastDefs.Add(new BlastDef { Name = b.Id, Radius = b.Radius, Power = b.Power, Impulse = b.Impulse, Upward = b.Upward, MaxSpeed = b.MaxSpeed, MinSpeed = b.MinSpeed, Knock = b.Knock,
                     FireRadius = b.FireRadius, IgniteChance = b.IgniteChance, Heat = b.Heat, CraterRadius = b.CraterRadius, CraterDepth = b.CraterDepth, Debris = b.Debris });
             }
 
