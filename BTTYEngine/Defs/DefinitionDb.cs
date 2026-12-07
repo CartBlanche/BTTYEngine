@@ -26,6 +26,8 @@ namespace BTTYEngine.Defs
         public float Friction { get; init; }
         /// <summary>0..1, bounce: the fraction of the approach speed given back on a hard hit.</summary>
         public float Restitution { get; init; }
+        /// <summary>0..1, rolling resistance: deceleration of a rolling ball as a fraction of g.</summary>
+        public float RollingResistance { get; init; }
         /// <summary>0..1, fraction of friction lost when fully wet.</summary>
         public float SlipWet { get; init; }
         /// <summary>Seconds of full heat a dry body takes to catch fire from heat alone; 0 means it does not.</summary>
@@ -233,6 +235,8 @@ namespace BTTYEngine.Defs
                     diags.Add(new Diagnostic(Severity.Error, "DEF018", "friction must be 0 or more.", where));
                 if (!(m.Restitution >= 0f && m.Restitution <= 1f))
                     diags.Add(new Diagnostic(Severity.Error, "DEF049", "restitution must be within 0..1.", where));
+                if (!(m.RollingResistance >= 0f && m.RollingResistance <= 1f))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF050", "rollingResistance must be within 0..1.", where));
                 if (m.SlipWet < 0f || m.SlipWet > 1f || float.IsNaN(m.SlipWet))
                     diags.Add(new Diagnostic(Severity.Error, "DEF019", "slipWet must be within 0..1.", where));
                 if (m.IgnitionHeat < 0f || float.IsNaN(m.IgnitionHeat) || float.IsInfinity(m.IgnitionHeat))
@@ -263,7 +267,7 @@ namespace BTTYEngine.Defs
                     Flammability = m.Flammability, BurnTicks = m.BurnTicks, BurnsInto = into,
                     ColorRgb = rgb, HasColor = hasColor,
                     Absorbency = m.Absorbency, Porosity = m.Porosity, Density = m.Density,
-                    Friction = m.Friction, Restitution = m.Restitution, SlipWet = m.SlipWet, IgnitionHeat = m.IgnitionHeat, DryBoost = m.DryBoost
+                    Friction = m.Friction, Restitution = m.Restitution, RollingResistance = m.RollingResistance, SlipWet = m.SlipWet, IgnitionHeat = m.IgnitionHeat, DryBoost = m.DryBoost
                 });
             }
 

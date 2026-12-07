@@ -1219,6 +1219,16 @@ namespace HeroWorldDemo
                 if (n >= 160) break;
                 float fade = Math.Min(1f, d.Life / Math.Max(0.001f, d.MaxLife * 0.4f));
                 ParticleCube.Create(ref _debrisVerts, ref _debrisIdx, d.P, n++, d.Size * (0.4f + 0.6f * fade), d.C);
+                // A physics body turns, so its cube turns with it: otherwise a rolling ball looks as if it slides.
+                if (!d.Phys.IsNone && _phys.IsAlive(d.Phys))
+                {
+                    var q = _phys.GetOrientation(d.Phys);
+                    for (int v = (n - 1) * 24; v < n * 24; v++)
+                    {
+                        _debrisVerts[v].position = d.P + Vector3.Transform(_debrisVerts[v].position - d.P, q);
+                        _debrisVerts[v].normal = Vector3.Transform(_debrisVerts[v].normal, q);
+                    }
+                }
             }
             if (n > 0)
             {

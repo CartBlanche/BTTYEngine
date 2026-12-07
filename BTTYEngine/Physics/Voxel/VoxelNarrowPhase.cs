@@ -37,6 +37,7 @@ namespace BTTYEngine.Physics
             if (pair.A.Mobility == CollidableMobility.Static || pair.B.Mobility == CollidableMobility.Static) NeutraliseSeamContacts(pair, ref manifold);
             if (pair.A.Mobility == CollidableMobility.Kinematic || pair.B.Mobility == CollidableMobility.Kinematic) RecordPush(workerIndex, pair, ref manifold);
             RecordImpact(workerIndex, pair, ref manifold);
+            RecordGround(pair, ref manifold);
             pairMaterial = new PairMaterialProperties { FrictionCoefficient = mu, MaximumRecoveryVelocity = 2f, SpringSettings = new SpringSettings(30f, 1f) };
             if (_shared.SpringBounce)
             {
@@ -82,6 +83,24 @@ namespace BTTYEngine.Physics
                 fa = _shared.Friction[pair.A.BodyHandle.Value]; fb = _shared.Friction[pair.B.BodyHandle.Value];
             }
             return MathF.Sqrt(fa * fb);
+        }
+
+        // A ball touching terrain from above: note the ground under it for rolling resistance. Writes from several pairs of one ball are harmless (same kind of value).
+        void RecordGround<TManifold>(CollidablePair pair, ref TManifold manifold) where TManifold : unmanaged, IContactManifold<TManifold>
+        {
+            bool aStatic = pair.A.Mobility == CollidableMobility.Static, bStatic = pair.B.Mobility == CollidableMobility.Static;
+            if (aStatic == bStatic) return;
+            var body = aStatic ? pair.B : pair.A;
+            int h = body.BodyHandle.Value;
+            if (!_shared.Rolls[h]) return;
+            for (int i = 0; i < manifold.Count; i++)
+            {
+                manifold.GetContact(i, out var offset, out var normal, out var depth, out _);
+                Vector3 up = aStatic ? -normal : normal;                    // from the terrain into the body
+                if (depth < -0.01f || up.Y < 0.7f) continue;
+                _shared.Ground[h] = 1 + _shared.TerrainMaterialAt(PositionOf(pair.A) + offset - up * 0.05f);
+                return;
+            }
         }
 
         // A hard contact: the closing speed along the normal, from the velocities before the solver changes them, for any contact that will touch

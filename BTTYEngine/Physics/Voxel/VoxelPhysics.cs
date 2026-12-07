@@ -67,7 +67,7 @@ namespace BTTYEngine.Physics
             if (_cfg.Divisor < 1) throw new ArgumentOutOfRangeException(nameof(config), "Divisor must be 1 or more.");
 
             _shared.DefaultFriction = _cfg.DefaultFriction;
-            if (db != null) foreach (var m in db.Materials) { _shared.MaterialFriction[m.Id] = m.Friction; _materialRestitution[m.Id] = m.Restitution; }
+            if (db != null) foreach (var m in db.Materials) { _shared.MaterialFriction[m.Id] = m.Friction; _materialRestitution[m.Id] = m.Restitution; _materialRolling[m.Id] = m.RollingResistance; }
 
             Simulation = Simulation.Create(_pool, new VoxelNarrowPhase(_shared), new VoxelPoseIntegrator(ToNum(_cfg.Gravity)),
                 new SolveDescription(_cfg.VelocityIterations, _cfg.Substeps));
@@ -108,6 +108,7 @@ namespace BTTYEngine.Physics
                 _shared.StepDt = step.Dt;
                 PrepareStep(step.Dt);
                 Simulation.Timestep(step.Dt);
+                ApplyRollingResistance(step.Dt);
                 AfterStep(step);
             }
             finally { _inStep = false; }
@@ -215,6 +216,32 @@ namespace BTTYEngine.Physics
         }
 
         readonly float[] _materialRestitution = new float[256];
+        readonly float[] _materialRolling = new float[256];
+
+        // BEPU has no rolling resistance, so a ball would roll for ever. A ball that touched the ground in the last step loses r x g of horizontal speed per second,
+        // taken from travel and spin together so it keeps rolling rather than skidding. r is the higher of the ball's and the ground's material.
+        void ApplyRollingResistance(float dt)
+        {
+            float g = _cfg.Gravity.Length();
+            for (int id = 0; id < _slotHighWater; id++)
+            {
+                ref var slot = ref _slots[id];
+                if (!slot.InUse || slot.Kinematic) continue;
+                int hv = slot.Handle.Value, ground = _shared.Ground[hv];
+                if (ground == 0) continue;
+                _shared.Ground[hv] = 0;
+                float r = MathF.Max(_materialRolling[slot.Material], _materialRolling[ground - 1]);
+                if (r <= 0f) continue;
+                var body = Simulation.Bodies.GetBodyReference(slot.Handle);
+                if (!body.Awake) continue;
+                var v = body.Velocity.Linear;
+                float speed = MathF.Sqrt(v.X * v.X + v.Z * v.Z);
+                if (speed < 1e-4f) continue;
+                float keep = MathF.Max(0f, speed - r * g * dt) / speed;
+                body.Velocity.Linear = new System.Numerics.Vector3(v.X * keep, v.Y, v.Z * keep);
+                body.Velocity.Angular *= keep;
+            }
+        }
 
         // BEPU 2.4 has no restitution: after a hard hit the two sides are given a separating speed of e x the approach speed along the normal, by one impulse shared by
         // mass, so momentum is kept (terrain and kinematic bodies do not move). It only ever adds speed up to that target, so a body touching two terrain boxes bounces
@@ -438,7 +465,7 @@ namespace BTTYEngine.Physics
 
             int hv = slot.Handle.Value;
             _shared.EnsureHandleCapacity(hv);
-            _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic; _shared.BounceDamping[hv] = DampingForRestitution(slot.Restitution);
+            _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic; _shared.Ground[hv] = 0; _shared.Rolls[hv] = spec.Shape == BodyShape.Sphere && !spec.Kinematic; _shared.BounceDamping[hv] = DampingForRestitution(slot.Restitution);
             if (spec.Kinematic) _kinematicCount++; else _dynamicCount++;
             OnBodyCreated(id, spec);
             return new PhysicsBody(id, generation);

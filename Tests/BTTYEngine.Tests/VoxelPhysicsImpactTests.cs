@@ -275,5 +275,25 @@ namespace BTTYEngine.Tests
                 Assert.InRange(r.Physics.GetPosition(crates[i]).Y, FloorSurface + 0.35f + i * 0.8f - 0.05f, FloorSurface + 0.45f + i * 0.8f + 0.05f);
             }
         }
+
+        const string RollingDefs = @"{
+          ""elements"":[{""id"":""fire""}],
+          ""materials"":[
+            {""id"":""ice"",""density"":900,""friction"":0.9},
+            {""id"":""turf"",""density"":300,""friction"":0.9,""rollingResistance"":0.2}
+          ],
+          ""rules"":[]}";
+
+        [Theory]
+        [InlineData("ice", 2.6f, 3.1f)]          // no rolling resistance: still rolling at nearly the rolling speed
+        [InlineData("turf", 0f, 0.05f)]          // 0.2 g: stopped well within two seconds
+        public void A_rolling_ball_is_slowed_by_the_ground_material(string floor, float min, float max)
+        {
+            var db = DefinitionDb.Load(("t", new MemoryStream(Encoding.UTF8.GetBytes(RollingDefs)))).Value;
+            var r = Make(Floor(4, 2, 2, Id(db, floor)), db);
+            var ball = r.Physics.Create(BodySpec.Sphere(0.2f, new Vector3(2f, FloorSurface + 0.2f, 4f)) with { Mass = 0.5f, Friction = 0.9f, Velocity = new Vector3(3f, 0f, 0f), AngularVelocity = new Vector3(0f, 0f, -15f) });
+            r.Seconds(2f);
+            Assert.InRange(r.Physics.GetVelocity(ball).X, min, max);
+        }
     }
 }
