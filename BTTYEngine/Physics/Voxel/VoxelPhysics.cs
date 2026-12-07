@@ -27,7 +27,7 @@ namespace BTTYEngine.Physics
             public bool Kinematic, Expendable;
             public bool RestitutionFixed; public float Restitution, Radius, Mass, GravityScale, LinearDamping, AngularDamping;
             public byte Material;
-            public float Displacement, DragArea, Submerged;
+            public float Displacement, DragArea, Section, Submerged;
             public float BottomOffset, SlipWet, BaseFriction;
             public BodyShape ShapeKind; public Vector3 ShapeSize; public bool FrictionFixed;
             public long CreatedOrder;

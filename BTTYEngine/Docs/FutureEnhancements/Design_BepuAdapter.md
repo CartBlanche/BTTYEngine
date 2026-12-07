@@ -319,4 +319,5 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - Spin: the lift acts through the body's inertia (capped per step for thin things) and the fluid's angular drag damps it.
 - Hero World: the demo's own water and air code is gone; items float or sink (the stick floats), balls float, floating items settle and are picked up where they are.
 - Not covered: the hero's own buoyancy, water pushed aside by bodies (one way coupling), and splashes.
+- Water energy and splashes (owner feedback, same day): hollow balls bounced off the surface like a trampoline. Added quadratic water drag (coefficient 0.3 on the shape's average section) and damping of vertical motion while a body breaks the surface; `VoxelPhysics.Splashed` reports entries above 1 m/s. Hero World draws voxel ripple rings and drops. The hero's wading and bullets make no rings yet.
 

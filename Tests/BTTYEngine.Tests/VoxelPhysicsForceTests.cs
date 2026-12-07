@@ -114,6 +114,39 @@ namespace BTTYEngine.Tests
             Assert.Equal(Throw(false), Throw(true));
         }
 
+        static BodySpec HollowBall(Vector3 at) => BodySpec.Sphere(0.2f, at) with { Mass = 0.5f, Displacement = 4f / 3f * MathF.PI * 0.008f, Restitution = 0f };
+
+        [Fact]
+        public void A_hollow_ball_dropped_on_water_is_not_thrown_back_and_comes_to_rest()
+        {
+            var rig = Pool(out _);
+            var ball = rig.Physics.Create(HollowBall(new Vector3(4f, Surface + 3f, 4f)));
+            bool entered = false; float rebound = 0f;
+            for (int i = 0; i < 240; i++)
+            {
+                rig.Seconds(1f / 60f);
+                float y = rig.Physics.GetPosition(ball).Y;
+                entered |= rig.Physics.GetSubmerged(ball) > 0f;
+                if (entered) rebound = MathF.Max(rebound, y - Surface);
+            }
+            Assert.True(entered);
+            Assert.True(rebound < 0.5f, $"rebound {rebound}");                         // dropped from 3 m
+            Assert.InRange(rig.Physics.GetPosition(ball).Y, Surface - 0.3f, Surface + 0.3f);
+            Assert.True(MathF.Abs(rig.Physics.GetVelocity(ball).Y) < 0.5f);
+        }
+
+        [Fact]
+        public void Entering_the_water_reports_one_splash_with_its_speed()
+        {
+            var rig = Pool(out _);
+            int splashes = 0; float speed = 0f;
+            rig.Physics.Splashed += s => { splashes++; speed = s.Speed; };
+            rig.Physics.Create(Crate(3000f, Surface + 2f));
+            rig.Seconds(3f);
+            Assert.Equal(1, splashes);
+            Assert.InRange(speed, 4f, 7f);
+        }
+
         [Fact]
         public void The_forces_allocate_nothing()
         {

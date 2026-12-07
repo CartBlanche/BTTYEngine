@@ -354,6 +354,7 @@ namespace HeroWorldDemo
             _heat.Add(_campHeat = new PointHeat(CampPos + new Vector3(0f, 0.15f, 0f), 6f)); _heat.Add(_torchHeat = new PointHeat(Vector3.Zero, 2f) { Enabled = false });
             Clock.Add(_heat);
             _phys = new VoxelPhysics(World, _defs, null, Telemetry) { GripProbe = _grip, Fluid = _fluid, Air = _air };      // the engine floats, drags and blows the bodies
+            _phys.Splashed += OnSplash;
             Clock.Add(_phys);           // after water, chemistry and air: it reads what they settled this tick
             _strikes = new ChemistryImpactCoupler(_phys, _chem, _defs);
             _strikes.Struck += OnStrike;
@@ -1027,7 +1028,7 @@ namespace HeroWorldDemo
         // ---------------------------------------------------------------- grenades, explosions, debris
 
         sealed class Grenade { public Vector3 Pos, Vel; public float Fuse, Spin, Beep; public PhysicsBody Phys; }
-        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air, Ball; public float Mass, Area; public PhysicsBody Phys; }       // Air: carried by the moving air (hot air above a fire, wind)
+        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air, Ball, Ripple; public float Mass, Area; public PhysicsBody Phys; }       // Air: carried by the moving air (hot air above a fire, wind)
         readonly List<Grenade> _grenades = new List<Grenade>();
         readonly List<Debris> _debris = new List<Debris>();
         Vector3 _knock; float _flash; Vector3 _flashPos; VoxelPart _grenadePart;
@@ -1046,9 +1047,30 @@ namespace HeroWorldDemo
             _heroPhys = default;
         }
 
+        // Something has hit the water: two rings of voxel tiles spread out over the surface, and drops are thrown up when it came in fast.
+        void OnSplash(Splash splash)
+        {
+            float surface = WaterSurfaceAt(splash.Position.X, splash.Position.Z);
+            if (surface < 0f) return;
+            float strength = Math.Clamp(splash.Speed / 6f, 0.35f, 1.2f), start = Math.Clamp(splash.Radius, 0.12f, 0.6f);
+            var centre = new Vector3(splash.Position.X, surface + 0.02f, splash.Position.Z);
+            const int tiles = 18;
+            for (int ring = 0; ring < 2; ring++)
+                for (int i = 0; i < tiles; i++)
+                {
+                    float a = MathF.Tau * (i + ring * 0.5f) / tiles;
+                    var outward = new Vector3(MathF.Sin(a), 0f, MathF.Cos(a));
+                    SpawnDebris(centre + outward * start * (ring == 0 ? 1f : 0.5f), outward * strength * (ring == 0 ? 1.4f : 0.8f), new Color(215, 238, 255), 0.07f + 0.05f * strength, 0.8f + 0.5f * ring, false);
+                    _debris[_debris.Count - 1].Ripple = true;
+                }
+            for (int i = 0; i < (int)(10f * strength); i++)
+                SpawnDebris(centre, new Vector3(_rng.NextFloat(-1f, 1f), _rng.NextFloat(1.2f, 3f) * strength, _rng.NextFloat(-1f, 1f)), new Color(150, 200, 255), 0.04f, 0.6f, true);
+            if (_trace) Console.WriteLine($"splash f{_frame} at {centre.X:0.00},{centre.Y:0.00},{centre.Z:0.00} speed {splash.Speed:0.0}");
+        }
+
         void SpawnDebris(Vector3 p, Vector3 v, Color c, float size, float life, bool gravity)
         {
-            if (_debris.Count >= 160) DropDebris(0);
+            if (_debris.Count >= MaxDebris) DropDebris(0);
             _debris.Add(new Debris { P = p, V = v, C = c, Size = size, Life = life, MaxLife = life, Gravity = gravity });
         }
 
@@ -1348,6 +1370,7 @@ namespace HeroWorldDemo
                 if (d.Gravity) d.V.Y -= 9.8f * dt;
                 if (d.Air) d.V += AirCoupler.Evaluate(_air, d.P, d.V, d.Mass, d.Area, 1f, dt) * dt;
                 d.P += d.V * dt;
+                if (d.Ripple && WaterSurfaceAt(d.P.X, d.P.Z) < 0f) { DropDebris(i); continue; }      // a ring stops at the bank
                 if (d.Gravity)
                 {
                     float ground = HeightAt(d.P.X, d.P.Z) + d.Size;
@@ -1426,10 +1449,10 @@ namespace HeroWorldDemo
 
         // Debris, sparks, smoke and paper are small voxel models: a few white shapes built once, tinted with each piece's colour and written into one buffer
         // (one draw call, nothing allocated while playing). A game could swap sprites in here later.
-        enum DebrisShape { Chunk, Spark, Puff, Paper }
+        enum DebrisShape { Chunk, Spark, Puff, Paper, Ripple }
         VoxelPart[] _debrisShapes; Vector3[] _shapeCentre; float[] _shapeHalf;
         VertexPositionNormalColor[] _debrisVerts; short[] _debrisIdx;
-        const int MaxDebris = 160;
+        const int MaxDebris = 320;
 
         static VoxelPart BuildDebrisShape(DebrisShape shape)
         {
@@ -1448,6 +1471,9 @@ namespace HeroWorldDemo
                     for (int x = 0; x < 3; x++) for (int y = 0; y < 3; y++) for (int z = 0; z < 3; z++)
                         if (Math.Abs(x - 1) + Math.Abs(y - 1) + Math.Abs(z - 1) <= 2) Add(x, y, z);
                     return VoxelPart.FromVoxels("puff", 3, 3, 3, v, new Vector3(1f));
+                case DebrisShape.Ripple:                                   // a flat tile of a ring on the water
+                    Add(0, 0, 0); Add(1, 0, 0); Add(2, 0, 0);
+                    return VoxelPart.FromVoxels("ripple", 3, 1, 1, v, new Vector3(1f, 0f, 0f));
                 default:                                                   // a flat torn scrap of paper
                     for (int x = 0; x < 3; x++) for (int z = 0; z < 4; z++) if (!((x == 2 && z == 3) || (x == 0 && z == 0))) Add(x, 0, z);
                     return VoxelPart.FromVoxels("paper", 3, 1, 4, v, new Vector3(1f, 0f, 1.5f));
@@ -1476,7 +1502,7 @@ namespace HeroWorldDemo
             {
                 if (drawn >= MaxDebris) break;
                 if (d.Ball) continue;
-                var shape = d.Air ? DebrisShape.Paper : d.Size < 0.05f ? DebrisShape.Spark : d.Gravity ? DebrisShape.Chunk : DebrisShape.Puff;
+                var shape = d.Ripple ? DebrisShape.Ripple : d.Air ? DebrisShape.Paper : d.Size < 0.05f ? DebrisShape.Spark : d.Gravity ? DebrisShape.Chunk : DebrisShape.Puff;
                 int k = (int)shape;
                 var part = _debrisShapes[k];
                 if (nv + part.VertexCount > short.MaxValue) break;                  // 16 bit indices
@@ -1487,6 +1513,7 @@ namespace HeroWorldDemo
                     var f = Vector3.Normalize(d.V);
                     turn = Quaternion.CreateFromYawPitchRoll(MathF.Atan2(f.X, f.Z), -MathF.Asin(MathHelper.Clamp(f.Y, -1f, 1f)), 0f);
                 }
+                else if (shape == DebrisShape.Ripple) turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(d.V.X, d.V.Z));       // lies across its way out
                 else turn = Quaternion.CreateFromYawPitchRoll(d.P.X * 4f, d.P.Y * 3f, d.P.Z * 4f);        // tumbles as it travels, still when it stops
                 float fade = Math.Min(1f, d.Life / Math.Max(0.001f, d.MaxLife * 0.4f));
                 float scale = d.Size * (0.4f + 0.6f * fade) / _shapeHalf[k] * (shape == DebrisShape.Spark ? 2f : 1f);
@@ -1913,7 +1940,7 @@ namespace HeroWorldDemo
             for (int i = 0; i < 14; i++)
             {
                 var o = new Vector3((_rng.NextFloat() - 0.5f) * 0.6f, 0.2f + _rng.NextFloat() * 0.5f, (_rng.NextFloat() - 0.5f) * 0.6f);
-                if (_debris.Count >= 160) DropDebris(0);
+                if (_debris.Count >= MaxDebris) DropDebris(0);
                 var at = CampPos + o;
                 var scrap = _phys.Create(BodySpec.Sphere(0.07f, at) with { Mass = 0.004f, DragArea = 0.04f, Expendable = true, LinearDamping = 0.2f, AngularDamping = 0.5f });
                 _debris.Add(new Debris { P = at, V = Vector3.Zero, C = new Color(238, 232, 214), Size = 0.07f, Life = 30f, MaxLife = 30f, Gravity = true, Air = true, Mass = 0.004f, Area = 0.04f, Phys = scrap });
