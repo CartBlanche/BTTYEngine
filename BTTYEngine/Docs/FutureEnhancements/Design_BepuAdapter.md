@@ -304,3 +304,9 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - `ChemistryImpactCoupler` (ISimSystem after the physics, same divisor) reads `VoxelPhysics.Impacts`, uses the per-step random stream, and raises `Struck` for effects. `minSpeed` below the physics' `MinImpactSpeed` (1.5) has no effect.
 - Not covered: terrain material is not part of `Apply`, so the torch and grenade behave as before; bodies carrying a `ChemistryBody` (crates) are not lit by sparks, only voxels.
 
+### Axe, reported hits and cutting (2026-12-07, owner request)
+- `ChemistryImpactCoupler.Report(materialA, materialB, point, normal, speed)`: hits the physics does not see (a swung blade) are judged by the same `impacts` table on the next step.
+- Material `chopHits` (DEF055) and `VoxelCutter` (`BTTYEngine/Voxel/`): hits needed to remove one voxel; wood takes 3 in the demo.
+- Hero World: an axe (package `tool.axe.basic`, capability `tool.chop`, left click or Space; right click still throws), a stone slab along the dry patch and a bare trunk.
+- Limits: the swing and its 7 m/s edge speed are demo code; no felling (the trunk settles by one voxel); a thrown axe is one steel body, so a handle-first landing also sparks (per part materials are not supported).
+

@@ -4,7 +4,7 @@
     "weapon.fire", "weapon.reload", "weapon.aim",
     "movement.stairs.up", "movement.stairs.down",
     "interact.sit", "interact.stand", "interact.push",
-    "tool.light", "tool.ignite", "weapon.throw",
+    "tool.light", "tool.ignite", "tool.chop", "weapon.throw",
     "carry.heavy", "movement.burdened"
   ],
   // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them. A condition names a flag that must be
@@ -70,6 +70,21 @@
       "capabilities": [
         { "capabilityId": "carry.heavy", "animationTags": ["carry_heavy"], "ikHints": { "rightHand": "grip_r", "leftHand": "grip_l" } },
         { "capabilityId": "movement.burdened", "conflictGroup": "movement.burden" }
+      ]
+    },
+    // A wooden handle with a steel head. The chop's swing is the game's; this grants it. What the edge does to what it hits is data: sparks from the
+    // "impacts" table in rules.json, and cutting from the material's chopHits.
+    {
+      "id": "tool.axe.basic",
+      "displayName": "Axe",
+      "sourceKind": "item",
+      "priority": 8,
+      "conflictGroup": "weapon.primary",
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
+      "evictionRules": { "lingerSeconds": 0.3, "hardEvictDistance": 4.0 },
+      "capabilities": [
+        { "capabilityId": "tool.chop", "inputHints": ["fire"], "animationTags": ["carry_torch"], "ikHints": { "rightHand": "grip_r" }, "cooldownSeconds": 0.8 }
       ]
     },
     {

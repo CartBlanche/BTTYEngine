@@ -66,6 +66,8 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("restitution")] public float Restitution { get; set; }
         /// <summary>0..1, how strongly a rolling ball is slowed: it loses this fraction of g every second while on the ground (grass about 0.2, stone 0.05). The higher of ball and ground wins.</summary>
         [JsonPropertyName("rollingResistance")] public float RollingResistance { get; set; }
+        /// <summary>Hits a cutting tool needs to remove one voxel (0 = cannot be cut).</summary>
+        [JsonPropertyName("chopHits")] public int ChopHits { get; set; }
         /// <summary>0..1, fraction of friction lost when fully wet (wet stone is slicker than wet grass). Default 0.5.</summary>
         [JsonPropertyName("slipWet")] public float SlipWet { get; set; } = 0.5f;
         /// <summary>Seconds of full heat a dry body of this material takes to catch fire from heat alone. 0 or absent: it does not heat-ignite.</summary>

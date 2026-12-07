@@ -50,7 +50,7 @@ namespace HeroWorldDemo
         sealed class Item
         {
             public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun; public float Mass = 1f;      // kilograms: the rigid body it becomes when thrown
-            public Vector3? UseCells; public float UsePitch; public bool TwoHanded; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float HomeHeading = 0.6f, Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
+            public Vector3? UseCells; public float UsePitch; public bool TwoHanded; public bool Chops; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float HomeHeading = 0.6f, Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
             public PhysicsBody Rest; public Vector3 BoxCentre, BoxHalf;   // an item is a rigid body while it lies in the world
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
@@ -69,6 +69,11 @@ namespace HeroWorldDemo
         bool _placing => _placePhase != PlacePhase.None;
         PickPhase _pickPhase; Item _pickItem; float _pickT, _pickTimer, _reachW, _reachLean, _reachCrouch;
         bool _picking => _pickPhase >= PickPhase.Reach;
+        float _chopTime = -1f;                          // seconds into the axe swing, negative when not swinging
+        float _chopRaise, _chopDown;                    // the swing's pose weights
+        Vector3? _chopAim; VoxelCutter _cutter; ChemistryImpactCoupler _strikes;
+        const float ChopRaiseEnd = 0.28f, ChopHitAt = 0.40f, ChopEnd = 0.65f, ChopEdgeSpeed = 7f;
+        const int TreeX = 17, TreeZ = 37, TreeHeight = 6;          // a bare trunk to chop (voxel indices)
         float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
         bool _footLock; float _curSpeed; Vector3 _rootVel; readonly TerrainGrade _grade = new TerrainGrade(); float _leanW = 1f;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
         IGroundProbe _probe; readonly IContactSource _standing = new BothFeetPlanted();
@@ -349,9 +354,10 @@ namespace HeroWorldDemo
             Clock.Add(_heat);
             _phys = new VoxelPhysics(World, _defs, null, Telemetry) { GripProbe = _grip };
             Clock.Add(_phys);           // after water, chemistry and air: it reads what they settled this tick
-            var strikes = new ChemistryImpactCoupler(_phys, _chem, _defs);
-            strikes.Struck += OnStrike;
-            Clock.Add(strikes);         // after the physics: it reads that step's impacts
+            _strikes = new ChemistryImpactCoupler(_phys, _chem, _defs);
+            _strikes.Struck += OnStrike;
+            _cutter = new VoxelCutter(World, _defs);
+            Clock.Add(_strikes);         // after the physics: it reads that step's impacts
             NewHeroBody();
             _chem.BodyBurningChanged += OnBodyBurning;
             _fire = new FireManager(Seed, setAsInstance: false); _adapter = new FireVisualAdapter(); _tint = new VoxelTint();
@@ -383,6 +389,14 @@ namespace HeroWorldDemo
                 new[] { (0, 0, 9, new Color(45, 38, 34)), (0, 0, 8, new Color(70, 52, 38)) }),
                 ("grip_r", new Vector3(0, 0, 0)));
             { var stick = _items[_items.Count - 1]; stick.HoldCells = new Vector3(3.5f, 2.5f, 6.5f); stick.Pitch = -0.38f; stick.UseCells = new Vector3(3f, -2.5f, 9f); stick.UsePitch = 1.2f; }     // carried forward at the waist, tip up a little; used, it dips to touch the ground ahead
+            // The axe: a wooden handle along z, the steel head at the far end with its edge downwards, which leads when it is swung.
+            var haft = new Color(132, 90, 50); var head = new Color(150, 156, 168); var edge = new Color(214, 220, 230);
+            var axeVoxels = new List<(int, int, int, Color)>();
+            for (int z = 0; z < 11; z++) axeVoxels.Add((0, 3, z, z >= 8 ? head : haft));
+            for (int z = 8; z < 11; z++) for (int y = 0; y < 3; y++) axeVoxels.Add((0, y, z, y == 0 ? edge : head));
+            AddItem("axe1", "tool.axe.basic", 10.4f, 15.6f, -0.5f, 0f, false, VoxelPart.FromVoxels("axe", 1, 4, 11, axeVoxels, new Vector3(0, 3, 2)),
+                ("grip_r", new Vector3(0, 0, 0)));
+            { var axe = _items[_items.Count - 1]; axe.Chops = true; axe.HoldCells = new Vector3(3.5f, 2.5f, 5.5f); axe.BallRadius = 0.2f; }
             var grenadePart = VoxelPart.Box("grenade", 3, 4, 3, new Color(70, 92, 58), new Vector3(1, 1, 1), new[] { (1, 3, 1, new Color(190, 190, 195)) });
             for (int g = 0; g < 3; g++)
             {
@@ -437,12 +451,54 @@ namespace HeroWorldDemo
         }
 
         // Kilograms. The torch stick is a wooden pole, the pistol and rifle are steel and wood, a frag grenade is under half a kilo, the chest is iron bound and full.
-        static float ItemMass(string id) => id.StartsWith("grenade") ? 0.45f : id switch { "pistol1" => 1.1f, "rifle1" => 3.8f, "stick1" => 0.9f, "chest1" => 60f, _ => 1f };
+        static float ItemMass(string id) => id.StartsWith("grenade") ? 0.45f : id switch { "pistol1" => 1.1f, "rifle1" => 3.8f, "stick1" => 0.9f, "axe1" => 1.8f, "chest1" => 60f, _ => 1f };
 
         void AddItem(string id, string package, float x, float z, float pitch, float muzzle, bool gun, VoxelPart part, params (string, Vector3)[] sockets)
         {
             var src = _osmosis.AddSource(id, package, x, HeightAt(x, z) + 0.1f, z);
             _items.Add(new Item { HomeX = x, HomeZ = z, Id = id, Part = part, Source = src, Pitch = pitch, Muzzle = muzzle, Gun = gun, Mass = ItemMass(id), Sockets = sockets.ToDictionary(t => t.Item1, t => t.Item2) });
+        }
+
+        void PutTrunk(int y) => Put(TreeX, y, TreeZ, new Color(186, 146, 96), new Color(112, 78, 46), "wood");
+
+        // The blade lands. Something solid at waist height ahead is struck from the side (the trunk, a wall); otherwise the floor at the aimed spot.
+        void ChopHit()
+        {
+            var forward = new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw));
+            int x = 0, y = 0, z = 0; Vector3 point = default, normal = default; bool found = false;
+            for (float d = 0.3f; d <= 1.2f && !found; d += 0.1f)
+            {
+                var p = new Vector3(_pos.X, _lastGround + 0.75f, _pos.Z) + forward * d;
+                x = (int)MathF.Round(p.X / Voxel.SIZE); y = (int)MathF.Round(p.Y / Voxel.SIZE); z = (int)MathF.Round(p.Z / Voxel.SIZE);
+                if (!World.GetVoxel(x, y, z).Active) continue;
+                point = p; found = true;
+                normal = MathF.Abs(forward.X) > MathF.Abs(forward.Z) ? new Vector3(-MathF.Sign(forward.X), 0f, 0f) : new Vector3(0f, 0f, -MathF.Sign(forward.Z));
+            }
+            if (!found)
+            {
+                float reach = _chopAim.HasValue ? Math.Clamp(Vector2.Distance(new Vector2(_chopAim.Value.X, _chopAim.Value.Z), new Vector2(_pos.X, _pos.Z)), 0.5f, 1.2f) : 0.9f;
+                var p = _pos + forward * reach;
+                float top = HeightAt(p.X, p.Z);
+                if (top > _lastGround + 0.8f || top < _lastGround - 0.8f) return;        // out of the swing's reach
+                x = (int)MathF.Round(p.X / Voxel.SIZE); y = (int)MathF.Round((top - Voxel.HALF_SIZE) / Voxel.SIZE); z = (int)MathF.Round(p.Z / Voxel.SIZE);
+                point = new Vector3(p.X, top, p.Z); normal = Vector3.Up;
+            }
+            var v = World.GetVoxel(x, y, z);
+            if (!v.Active) return;
+            _strikes.Report(MaterialId("steel"), v.Material, point, normal, ChopEdgeSpeed);
+            var cut = _cutter.Hit(x, y, z);
+            if (_trace) Console.WriteLine($"chop f{_frame} cell {x},{y},{z} material {v.Material} {cut}");
+            if (cut == CutResult.None) return;
+            for (int i = 0; i < (cut == CutResult.Removed ? 12 : 4); i++)
+                SpawnDebris(point + normal * 0.08f, normal * _rng.NextFloat(0.6f, 1.8f) + new Vector3(_rng.NextFloat(-1f, 1f), _rng.NextFloat(0.8f, 2.4f), _rng.NextFloat(-1f, 1f)),
+                    new Color(186, 146, 96), _rng.NextFloat(0.06f, 0.1f), 1.1f, true);
+            if (cut != CutResult.Removed) return;
+            Say("chopped through");
+            // The rest of the trunk settles by one voxel (there is no felling yet).
+            if (x != TreeX || z != TreeZ) return;
+            int highest = y;
+            while (highest + 1 < 31 && World.GetVoxel(x, highest + 1, z).Active) highest++;
+            if (highest > y) { PutTrunk(y); World.SetVoxelActive(x, highest, z, false); }
         }
 
         void Put(int x, int y, int z, Color top, Color? side = null, string material = null)
@@ -466,6 +522,9 @@ namespace HeroWorldDemo
                         dry ? "dry_grass" : y == bedTop && bedTop == GroundTop ? "grass" : "dirt");
                 }
             }
+            // A stone slab along the north edge of the dry patch, to strike sparks on, and a bare tree trunk to chop.
+            for (int x = DryX0; x <= CampX + 2; x++) for (int z = DryZ1 + 1; z <= DryZ1 + 4; z++) Put(x, GroundTop, z, new Color(150, 148, 140), new Color(110, 108, 100), "stone");
+            for (int y = 1; y <= TreeHeight; y++) PutTrunk(GroundTop + y);
             // A plateau reached by stairs on its west side: two steps of two voxels' depth, then the top.
             for (int x = PlateauX; x < 46; x++) for (int z = PlateauZ0; z < PlateauZ1; z++)
                 for (int y = GroundTop + 1; y <= PlateauTop; y++)
@@ -773,13 +832,15 @@ namespace HeroWorldDemo
             // Aiming: while a gun is fired or a grenade held and thrown, the hero turns to the point on the terrain under the mouse and the gun tilts to it.
             var mouse = Mouse.GetState();
             bool throwKey = k.IsKeyDown(Keys.T) || mouse.RightButton == ButtonState.Pressed || (_throwItemAt >= 0 && _frame >= _throwItemAt - 3 && _frame <= _throwItemAt);
-            bool wantsAim = _held != null && (((_held.Gun || _held.Grenade) && (k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire)) || (throwKey && _held.Throwable));
+            bool chopping = _held != null && _held.Chops && (_chopTime >= 0f || k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire);
+            bool wantsAim = chopping || _held != null && (((_held.Gun || _held.Grenade) && (k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire)) || (throwKey && _held.Throwable));
             Vector3? aimAt = null;
             if (wantsAim)
             {
                 if (_aimScripted.HasValue) aimAt = _aimScripted;
                 else if (GraphicsDevice.Viewport.Bounds.Contains(mouse.Position) && PickGround(mouse, out var hit)) aimAt = hit;
             }
+            if (_chopTime >= 0f && _chopAim.HasValue) aimAt = _chopAim;          // a swing keeps the direction it started with
             _aimTarget = aimAt;
             bool aiming = aimAt.HasValue;
 
@@ -843,6 +904,7 @@ namespace HeroWorldDemo
             }
             _time += dt; _dt = dt;
             bool trigger = k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire;
+            UpdateChop(trigger, dt);
             bool using_ = trigger && _held != null && _held.UseCells.HasValue && Granted("tool.ignite") && !_sitting && !_picking && !_placing;
             _useBlend += ((using_ ? 1f : 0f) - _useBlend) * Math.Min(1f, 8f * dt);
             if (trigger && _held != null && _held.Gun && !_reloading)
@@ -1687,6 +1749,21 @@ namespace HeroWorldDemo
             Telemetry.Event("shot hit", "water");
         }
 
+        // Click (or hold) to swing: the axe goes up, comes down fast, and eases back. The blade lands at ChopHitAt.
+        void UpdateChop(bool trigger, float dt)
+        {
+            bool able = _held != null && _held.Chops && !_sitting && !_picking && !_placing;
+            if (!able) { _chopTime = -1f; _chopRaise = _chopDown = 0f; return; }
+            if (_chopTime < 0f && trigger && Granted("tool.chop") && _cooldowns.TryUse("tool.chop", _time)) { _chopTime = 0f; _chopAim = _aimTarget; }
+            if (_chopTime < 0f) return;
+            float before = _chopTime; _chopTime += dt;
+            if (before < ChopHitAt && _chopTime >= ChopHitAt) ChopHit();
+            float t = _chopTime;
+            _chopRaise = t < ChopRaiseEnd ? MathHelper.SmoothStep(0f, 1f, t / ChopRaiseEnd) : t < ChopHitAt ? 1f - (t - ChopRaiseEnd) / (ChopHitAt - ChopRaiseEnd) : 0f;
+            _chopDown = t < ChopRaiseEnd ? 0f : t < ChopHitAt ? (t - ChopRaiseEnd) / (ChopHitAt - ChopRaiseEnd) : 1f - MathHelper.SmoothStep(0f, 1f, (t - ChopHitAt) / (ChopEnd - ChopHitAt));
+            if (_chopTime >= ChopEnd) { _chopTime = -1f; _chopRaise = _chopDown = 0f; }
+        }
+
         // The item's frame while held: a ready position in front of the chest, riding on the spine joint.
         Matrix HeldFrame(Item it, Matrix root)
         {
@@ -1695,6 +1772,13 @@ namespace HeroWorldDemo
             var origin = (it.HoldCells.HasValue ? it.HoldCells.Value * f : new Vector3(_shoulderRCells.X * 0.35f, _shoulderRCells.Y - 2f * f, 5f * f)) * Voxel.SIZE;
             float pitch = it.Pitch + (it.Gun ? _aimPitch : 0f);
             if (it.UseCells.HasValue && _useBlend > 0.001f) { origin = Vector3.Lerp(origin, it.UseCells.Value * f * Voxel.SIZE, _useBlend); pitch = MathHelper.Lerp(pitch, it.UsePitch, _useBlend); }
+            if (it.Chops && _chopTime >= 0f)
+            {
+                var raised = new Vector3(3f, 9f, 2f) * f * Voxel.SIZE; var struck = new Vector3(3f, -1.5f, 8.5f) * f * Voxel.SIZE;
+                var from = origin;
+                origin = from + (raised - from) * _chopRaise + (struck - from) * _chopDown;
+                pitch += (-1.9f - it.Pitch) * _chopRaise + (0.9f - it.Pitch) * _chopDown;
+            }
             return Matrix.CreateRotationX(pitch) * Matrix.CreateTranslation(origin) * _scratch[_spine];
         }
 
@@ -1866,6 +1950,14 @@ namespace HeroWorldDemo
                 foreach (var side in new[] { "L", "R" }) { BendU("hip" + side, -0.45f * u); BendU("knee" + side, 0.9f * u); BendU("ankle" + side, -0.42f * u); }
                 _pose.RootTranslation += new Vector3(0, -0.5f * u, 0);
             }
+            if (_chopRaise + _chopDown > 0.001f)
+            {
+                // The swing: back as the axe goes up, over and a little down as it lands.
+                void BendC(string joint, float angle) { int j = _rig.IndexOf(joint); _pose.Rotations[j] = Quaternion.Normalize(Quaternion.Concatenate(_pose.Rotations[j], Quaternion.CreateFromAxisAngle(Vector3.UnitX, angle))); }
+                BendC("spine", 0.45f * _chopDown - 0.18f * _chopRaise);
+                foreach (var side in new[] { "L", "R" }) { BendC("hip" + side, -0.2f * _chopDown); BendC("knee" + side, 0.4f * _chopDown); BendC("ankle" + side, -0.2f * _chopDown); }
+                _pose.RootTranslation += new Vector3(0, -0.2f * _chopDown, 0);
+            }
             if (_burden > 0.001f)
             {
                 // Carrying something heavy: the knees bend, the hips go forward a little and the ankles tilt to keep the feet flat, and the body drops to match
@@ -2018,7 +2110,7 @@ namespace HeroWorldDemo
             yield return "F = Pick up / swap / sit";
             yield return "G = Drop";
             yield return "MOUSE = Aim (hold SPACE or click)";
-            yield return "SPACE = Fire / use grenade";
+            yield return "SPACE = Fire / use grenade / chop";
             yield return "T / RIGHT-CLICK = Throw";
             yield return "C = Adult / child";
             yield return "L = Foot lock on / off";

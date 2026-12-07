@@ -143,6 +143,26 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void A_reported_hit_such_as_a_swung_blade_sparks_like_a_physics_impact_once()
+        {
+            var db = Db(); var w = World(db); var s = Make(db, w);
+            s.Coupler.Report(Id(db, "steel"), Id(db, "stone"), new Vector3(4f, FloorSurface, 4f), Vector3.Up, 7f);
+            s.Rig.Seconds(0.5f);
+            Assert.Equal(1, s.Sparks);
+            Assert.True(s.Chem.IsBurning(9, FloorTopIndex, 8));
+        }
+
+        [Fact]
+        public void A_reported_hit_obeys_the_table()
+        {
+            var db = Db(); var s = Make(db, World(db));
+            s.Coupler.Report(Id(db, "steel"), Id(db, "stone"), new Vector3(4f, FloorSurface, 4f), Vector3.Up, 2f);     // too slow
+            s.Coupler.Report(Id(db, "wood"), Id(db, "stone"), new Vector3(4f, FloorSurface, 4f), Vector3.Up, 7f);      // not listed
+            s.Rig.Seconds(0.5f);
+            Assert.Equal(0, s.Sparks);
+        }
+
+        [Fact]
         public void Reading_impacts_allocates_nothing_when_nothing_catches()
         {
             var db = Db(); var w = World(db, "stone"); var s = Make(db, w);
@@ -152,7 +172,7 @@ namespace BTTYEngine.Tests
             var r = new SimRng(5); var step = new SimStep(2, 1f / 60f, 9);
             s.Coupler.Step(step);
             long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 200; i++) { s.Coupler.Step(step); s.Chem.Strike(El(db, "spark"), 8, FloorTopIndex, 8, 2, ref r); }
+            for (int i = 0; i < 200; i++) { s.Coupler.Report(Id(db, "steel"), Id(db, "stone"), new Vector3(4f, FloorSurface, 4f), Vector3.Up, 7f); s.Coupler.Step(step); s.Chem.Strike(El(db, "spark"), 8, FloorTopIndex, 8, 2, ref r); }
             Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
         }
     }

@@ -78,7 +78,7 @@ namespace BTTYEngine.Tests
             var gated = input.RequireFromHints(db);
             Assert.Contains(Act.Fire, gated); Assert.Contains(Act.Reload, gated);
             Assert.DoesNotContain(Act.Move, gated);
-            Assert.Equal(new[] { "tool.ignite", "weapon.fire", "weapon.throw" }, input.RequirementsOf(Act.Fire));     // the grenade's throw and the torch's use carry the fire hint too
+            Assert.Equal(new[] { "tool.chop", "tool.ignite", "weapon.fire", "weapon.throw" }, input.RequirementsOf(Act.Fire));     // the grenade's throw, the torch's use and the axe's chop carry the fire hint too
             Assert.Equal(new[] { "weapon.reload" }, input.RequirementsOf(Act.Reload));
             Assert.True(input.IsAvailable(Act.Move));
             Assert.Equal(gated, input.RequireFromHints(db));            // repeatable
