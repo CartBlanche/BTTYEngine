@@ -51,6 +51,7 @@ namespace HeroWorldDemo
         {
             public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun; public float Mass = 1f;      // kilograms: the rigid body it becomes when thrown
             public Vector3? UseCells; public float UsePitch; public bool TwoHanded; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float HomeHeading = 0.6f, Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
+            public PhysicsBody Rest; public Vector3 BoxCentre, BoxHalf;   // grenades and the chest are rigid bodies while they lie in the world
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
@@ -889,6 +890,7 @@ namespace HeroWorldDemo
             if (_trace && _frame % 20 == 0 && _scrapsAt >= 0 && _frame >= _scrapsAt) { float top = -9f, sum = 0f; int n = 0; foreach (var d in _debris) if (d.Air) { top = Math.Max(top, d.P.Y); sum += d.P.Y; n++; } if (n > 0) Console.WriteLine($"scraps f{_frame} n {n} mean y {sum / n:0.00} top {top:0.00} campTop {CampPos.Y:0.00}"); }
             if (_trace && _frame % 10 == 0) Console.WriteLine($"f{_frame} pos {_pos.X:0.00},{_pos.Y:0.00},{_pos.Z:0.00} ground {_lastGround:0.00} water {_waterDepth:0.00} moving {_moving}");
             SyncHeroPhysics(dt);
+            SyncRestingItems();
             PushCrates();
             UpdateCrates(dt);
             UpdateTorch(dt);
@@ -916,6 +918,7 @@ namespace HeroWorldDemo
             foreach (var g in _grenades) if (_phys.IsAlive(g.Phys)) _phys.Remove(g.Phys);
             foreach (var t in _thrown) if (_phys.IsAlive(t.Phys)) _phys.Remove(t.Phys);
             foreach (var d in _debris) if (!d.Phys.IsNone && _phys.IsAlive(d.Phys)) _phys.Remove(d.Phys);
+            foreach (var it in _items) { if (!it.Rest.IsNone && _phys.IsAlive(it.Rest)) _phys.Remove(it.Rest); it.Rest = default; }
             _heroPhys = default;
         }
 
@@ -1035,6 +1038,41 @@ namespace HeroWorldDemo
 
         byte MaterialId(string name) => _defs.TryMaterial(name, out var m) ? m.Id : (byte)0;
 
+        static bool LiesAsBody(Item it) => it.Grenade || it.Id == "chest1";
+
+        // The item's box in mesh units, from its vertices: the body is the box, and the drawing puts the box's centre on the body.
+        static void MeshBox(VoxelPart part, out Vector3 centre, out Vector3 half)
+        {
+            Vector3 min = new Vector3(float.MaxValue), max = new Vector3(float.MinValue);
+            for (int i = 0; i < part.VertexCount; i++) { min = Vector3.Min(min, part.Vertices[i].position); max = Vector3.Max(max, part.Vertices[i].position); }
+            centre = (min + max) * 0.5f; half = (max - min) * (0.5f * Scale);
+        }
+
+        // Gives a lying grenade or chest its body and takes it away while the item is held, thrown, spent or being walked up to (so the hero does not shove away
+        // the thing he is about to pick up). The item's source follows the body, so picking up and the capability rules see where it really is.
+        void SyncRestingItems()
+        {
+            foreach (var it in _items)
+            {
+                if (!LiesAsBody(it)) continue;
+                bool wants = !it.Spent && !it.Flying && it != _held && !(_pickPhase != PickPhase.None && _pickItem == it);
+                bool has = !it.Rest.IsNone && _phys.IsAlive(it.Rest);
+                if (!wants) { if (has) _phys.Remove(it.Rest); it.Rest = default; continue; }
+                if (it.BoxHalf == Vector3.Zero) MeshBox(it.Part, out it.BoxCentre, out it.BoxHalf);
+                var half = it.BoxHalf;
+                if (!has)
+                {
+                    var at = new Vector3(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + half.Y + 0.002f, it.Source.Z);
+                    it.Rest = _phys.Create(BodySpec.Box(half, at) with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, it.Heading), Mass = it.Mass, Material = MaterialId("steel"), Owner = it });
+                    continue;
+                }
+                var pos = _phys.GetPosition(it.Rest);
+                var forward = Vector3.Transform(Vector3.UnitZ, _phys.GetOrientation(it.Rest));
+                if (forward.X * forward.X + forward.Z * forward.Z > 0.01f) it.Heading = MathF.Atan2(forward.X, forward.Z);
+                it.Source.X = pos.X; it.Source.Y = pos.Y - half.Y + 0.1f; it.Source.Z = pos.Z;
+            }
+        }
+
         void AddThrown(Item it, Vector3 pos, Vector3 vel, float heading, bool noSpin)
         {
             var body = _phys.Create(BodySpec.Sphere(it.BallRadius, pos) with { Velocity = vel, Mass = it.Mass, Material = MaterialId(it.Id == "stick1" ? "wood" : "steel"), Continuous = true, Expendable = true, AngularDamping = 0.4f, Owner = it });
@@ -1121,6 +1159,13 @@ namespace HeroWorldDemo
                 away = d < 0.01f ? Vector3.UnitY : away / d;
                 if (_phys.IsAlive(c.Phys)) _phys.ApplyImpulse(c.Phys, (away * 9f + new Vector3(0, 3.5f, 0)) * ((1f - d / 3.8f) * _phys.GetMass(c.Phys)));
                 if (d < 1.8f) _chem.ApplyToBody("fire", c.Body);
+            }
+            foreach (var it in _items)
+            {
+                if (it.Rest.IsNone || !_phys.IsAlive(it.Rest)) continue;
+                var away = _phys.GetPosition(it.Rest) - p; float d = away.Length();
+                if (d > 3.8f || d < 0.01f) continue;
+                _phys.ApplyImpulse(it.Rest, (away / d * 9f + new Vector3(0, 3.5f, 0)) * ((1f - d / 3.8f) * it.Mass));
             }
             var toHero = new Vector3(_pos.X - p.X, 0f, _pos.Z - p.Z); float dh = toHero.Length();
             if (dh < 3.4f && !_sitting) { toHero = dh < 0.01f ? Vector3.UnitX : toHero / dh; _knock += toHero * 7f * (1f - dh / 3.4f); }
@@ -1731,7 +1776,9 @@ namespace HeroWorldDemo
             {
                 if (it.Spent) continue;
                 var thrown = it.Flying ? _thrown.Find(t => t.It == it) : null;
-                Matrix world = it == _held ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * _heldWorld
+                bool lying = it != _held && !it.Rest.IsNone && _phys.IsAlive(it.Rest);
+                Matrix world = lying ? Matrix.CreateTranslation(-it.BoxCentre) * Matrix.CreateScale(Scale) * Matrix.CreateFromQuaternion(_phys.GetOrientation(it.Rest)) * Matrix.CreateTranslation(_phys.GetPosition(it.Rest))
+                    : it == _held ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * _heldWorld
                     : thrown != null ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationX(thrown.Spin) * Matrix.CreateRotationY(thrown.Heading) * Matrix.CreateTranslation(thrown.Pos)
                     : Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationY(it.Heading) * Matrix.CreateTranslation(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + it.RestLift, it.Source.Z);
                 VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
