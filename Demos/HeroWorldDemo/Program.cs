@@ -49,7 +49,7 @@ namespace HeroWorldDemo
 
         sealed class Item
         {
-            public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun;
+            public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun; public float Mass = 1f;      // kilograms: the rigid body it becomes when thrown
             public Vector3? UseCells; public float UsePitch; public bool TwoHanded; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float HomeHeading = 0.6f, Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
@@ -431,10 +431,13 @@ namespace HeroWorldDemo
             return VoxelPart.FromVoxels("chest", 13, 11, 10, voxels, new Vector3(6, 5, 4.5f));
         }
 
+        // Kilograms. The torch stick is a wooden pole, the pistol and rifle are steel and wood, a frag grenade is under half a kilo, the chest is iron bound and full.
+        static float ItemMass(string id) => id.StartsWith("grenade") ? 0.45f : id switch { "pistol1" => 1.1f, "rifle1" => 3.8f, "stick1" => 0.9f, "chest1" => 25f, _ => 1f };
+
         void AddItem(string id, string package, float x, float z, float pitch, float muzzle, bool gun, VoxelPart part, params (string, Vector3)[] sockets)
         {
             var src = _osmosis.AddSource(id, package, x, HeightAt(x, z) + 0.1f, z);
-            _items.Add(new Item { HomeX = x, HomeZ = z, Id = id, Part = part, Source = src, Pitch = pitch, Muzzle = muzzle, Gun = gun, Sockets = sockets.ToDictionary(t => t.Item1, t => t.Item2) });
+            _items.Add(new Item { HomeX = x, HomeZ = z, Id = id, Part = part, Source = src, Pitch = pitch, Muzzle = muzzle, Gun = gun, Mass = ItemMass(id), Sockets = sockets.ToDictionary(t => t.Item1, t => t.Item2) });
         }
 
         void Put(int x, int y, int z, Color top, Color? side = null, string material = null)
@@ -927,7 +930,7 @@ namespace HeroWorldDemo
                 var to = new Vector3(_aimTarget.Value.X - from.X, 0f, _aimTarget.Value.Z - from.Z); float d = Math.Min(to.Length(), 14f);
                 if (d > 0.1f) { float v = MathF.Sqrt(d * 9.8f), c = MathF.Sqrt(0.5f); vel = Vector3.Normalize(to) * v * c + new Vector3(0f, v * c, 0f); }
             }
-            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds, Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Density = 1500f, Restitution = 0.35f, Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
+            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds, Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, Restitution = 0.35f, Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
             _grenadePart = it.Part;
             it.Spent = true; it.Source.X = -999f; _held = null; _flags.Add("handsFree");
             Say("grenade away");
@@ -1025,7 +1028,7 @@ namespace HeroWorldDemo
 
         void AddThrown(Item it, Vector3 pos, Vector3 vel, float heading, bool noSpin)
         {
-            var body = _phys.Create(BodySpec.Sphere(it.BallRadius, pos) with { Velocity = vel, Density = 500f, Restitution = 0.3f, Continuous = true, Expendable = true, AngularDamping = 0.4f, Owner = it });
+            var body = _phys.Create(BodySpec.Sphere(it.BallRadius, pos) with { Velocity = vel, Mass = it.Mass, Restitution = 0.3f, Continuous = true, Expendable = true, AngularDamping = 0.4f, Owner = it });
             _thrown.Add(new Thrown { It = it, Pos = pos, Vel = vel, Heading = heading, NoSpin = noSpin, Phys = body });
         }
 
@@ -1450,7 +1453,7 @@ namespace HeroWorldDemo
             var origin = (it.HoldCells.HasValue ? it.HoldCells.Value * f : new Vector3(_shoulderRCells.X * 0.35f, _shoulderRCells.Y - 2f * f, 5f * f)) * Voxel.SIZE;
             float pitch = it.Pitch + (it.Gun ? _aimPitch : 0f);
             if (it.UseCells.HasValue && _useBlend > 0.001f) { origin = Vector3.Lerp(origin, it.UseCells.Value * f * Voxel.SIZE, _useBlend); pitch = MathHelper.Lerp(pitch, it.UsePitch, _useBlend); }
-            return Matrix.CreateRotationX(pitch) * Matrix.CreateScale(f) * Matrix.CreateTranslation(origin) * _scratch[_spine];
+            return Matrix.CreateRotationX(pitch) * Matrix.CreateTranslation(origin) * _scratch[_spine];
         }
 
         Matrix Root => Matrix.CreateScale(Scale) * Matrix.CreateRotationY(_yaw) * Matrix.CreateTranslation(_pos);
