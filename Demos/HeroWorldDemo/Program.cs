@@ -901,7 +901,7 @@ namespace HeroWorldDemo
         // ---------------------------------------------------------------- grenades, explosions, debris
 
         sealed class Grenade { public Vector3 Pos, Vel; public float Fuse, Spin, Beep; public PhysicsBody Phys; }
-        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air; public float Mass, Area; public PhysicsBody Phys; }       // Air: carried by the moving air (hot air above a fire, wind)
+        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air, Ball; public float Mass, Area; public PhysicsBody Phys; }       // Air: carried by the moving air (hot air above a fire, wind)
         readonly List<Grenade> _grenades = new List<Grenade>();
         readonly List<Debris> _debris = new List<Debris>();
         VertexPositionNormalColor[] _debrisVerts = new VertexPositionNormalColor[160 * 24];
@@ -1204,6 +1204,37 @@ namespace HeroWorldDemo
             }
         }
 
+        // A ball is a voxel sphere (9 across) with a white band, so it matches the round collision shape and its rolling can be seen.
+        VoxelPart _ballPart; Vector3 _ballCentre; float _ballMeshRadius;
+        static VoxelPart BuildBallPart()
+        {
+            const int N = 9; const float C = 4f, R = 4.4f;
+            var voxels = new List<(int, int, int, Color)>();
+            for (int x = 0; x < N; x++) for (int y = 0; y < N; y++) for (int z = 0; z < N; z++)
+                if ((x - C) * (x - C) + (y - C) * (y - C) + (z - C) * (z - C) <= R * R)
+                    voxels.Add((x, y, z, y == 4 || x == 4 ? new Color(240, 238, 230) : new Color(230, 70, 60)));
+            return VoxelPart.FromVoxels("ball", N, N, N, voxels, new Vector3(C, C, C));
+        }
+
+        void DrawBalls()
+        {
+            foreach (var d in _debris)
+            {
+                if (!d.Ball || d.Phys.IsNone || !_phys.IsAlive(d.Phys)) continue;
+                if (_ballPart == null)
+                {
+                    _ballPart = BuildBallPart();
+                    MeshBox(_ballPart, out _ballCentre, out var half);
+                    _ballMeshRadius = half.X / Scale;
+                }
+                float fade = Math.Min(1f, d.Life / Math.Max(0.001f, d.MaxLife * 0.4f));
+                var world = Matrix.CreateTranslation(-_ballCentre) * Matrix.CreateScale(d.Size / _ballMeshRadius * (0.4f + 0.6f * fade))
+                    * Matrix.CreateFromQuaternion(_phys.GetOrientation(d.Phys)) * Matrix.CreateTranslation(d.P);
+                VoxelFx.SetTint(Vector3.One); VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _ballPart.Vertices, 0, _ballPart.VertexCount, _ballPart.Indices, 0, _ballPart.Indices.Length / 3);
+            }
+        }
+
         void DrawGrenadesAndDebris()
         {
             if (_grenadePart != null)
@@ -1213,10 +1244,12 @@ namespace HeroWorldDemo
                     VoxelFx.SetTint(Vector3.One); VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
                     GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _grenadePart.Vertices, 0, _grenadePart.VertexCount, _grenadePart.Indices, 0, _grenadePart.Indices.Length / 3);
                 }
+            DrawBalls();
             int n = 0;
             foreach (var d in _debris)
             {
                 if (n >= 160) break;
+                if (d.Ball) continue;
                 float fade = Math.Min(1f, d.Life / Math.Max(0.001f, d.MaxLife * 0.4f));
                 ParticleCube.Create(ref _debrisVerts, ref _debrisIdx, d.P, n++, d.Size * (0.4f + 0.6f * fade), d.C);
                 // A physics body turns, so its cube turns with it: otherwise a rolling ball looks as if it slides.
@@ -1429,7 +1462,7 @@ namespace HeroWorldDemo
             for (int i = -1; i <= 1; i++)
             {
                 var at = centre + side * (i * 0.7f);
-                _debris.Add(new Debris { P = at, C = new Color(230, 70, 60), Size = 0.2f, Life = 12f, MaxLife = 12f, Gravity = true, Air = false, Mass = 0.5f, Area = 0.1f,
+                _debris.Add(new Debris { P = at, C = new Color(230, 70, 60), Size = 0.2f, Life = 12f, MaxLife = 12f, Gravity = true, Air = false, Ball = true, Mass = 0.5f, Area = 0.1f,
                     Phys = _phys.Create(BodySpec.Sphere(0.2f, at) with { Mass = 0.5f, Material = MaterialId("rubber"), Expendable = true, AngularDamping = 0.3f }) });
             }
         }
