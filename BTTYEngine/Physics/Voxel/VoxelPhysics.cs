@@ -263,6 +263,9 @@ namespace BTTYEngine.Physics
             }
             if (invA + invB <= 0f) return;
             var n = rec.Normal;                                                              // from B (or the terrain) into A
+            // A character walking into something pushes it; he does not strike it like a bat. No bounce when the kinematic side is the one moving in.
+            if (a.Kinematic && System.Numerics.Vector3.Dot(bodyA.Velocity.Linear, -n) > 0.1f) return;
+            if (rec.SlotB >= 0 && _slots[rec.SlotB].Kinematic && System.Numerics.Vector3.Dot(velocityB, n) > 0.1f) return;
             float separating = System.Numerics.Vector3.Dot(bodyA.Velocity.Linear - velocityB, n), target = e * rec.Speed;
             if (separating >= target) return;
             var impulse = n * ((target - separating) / (invA + invB));

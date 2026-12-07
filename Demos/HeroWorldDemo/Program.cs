@@ -93,12 +93,11 @@ namespace HeroWorldDemo
         DefinitionDb _defs; FluidSim _fluid; FluidMesh _mesh; ChemistrySim _chem;
         readonly List<Crate> _crates = new List<Crate>();
         // Rigid bodies (crates, thrown items, grenades, scraps, the hero's capsule) live in the BEPU adapter; the demo keeps game state around them.
-        VoxelPhysics _phys; PhysicsBody _heroPhys; Vector3 _heroPhysPrev; float _pushScale = 1f;
+        VoxelPhysics _phys; PhysicsBody _heroPhys; Vector3 _heroPhysPrev; float _pushScale = 1f; Vector2 _pushDir;
         const float AdultPushStrength = 600f, ChildPushStrength = 250f;       // kilograms the character can push at a fifth of walk speed (first guess)
+        const float AdultChestStrength = 70f, ChildChestStrength = 30f;       // the iron chest drags on its flat base, so it is far harder to shove than its mass says
         const float HeroRadius = 0.35f, HeroHeight = 2.9f;
         Vector3[] _crateSamples; int _frame;
-        VertexPositionNormalColor[] _bodyVerts = new VertexPositionNormalColor[32 * 24];
-        short[] _bodyIdx = new short[32 * 36];
         float _waterDepth;                                           // water at the hero's feet, world units
         // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
@@ -437,7 +436,7 @@ namespace HeroWorldDemo
         }
 
         // Kilograms. The torch stick is a wooden pole, the pistol and rifle are steel and wood, a frag grenade is under half a kilo, the chest is iron bound and full.
-        static float ItemMass(string id) => id.StartsWith("grenade") ? 0.45f : id switch { "pistol1" => 1.1f, "rifle1" => 3.8f, "stick1" => 0.9f, "chest1" => 25f, _ => 1f };
+        static float ItemMass(string id) => id.StartsWith("grenade") ? 0.45f : id switch { "pistol1" => 1.1f, "rifle1" => 3.8f, "stick1" => 0.9f, "chest1" => 60f, _ => 1f };
 
         void AddItem(string id, string package, float x, float z, float pitch, float muzzle, bool gun, VoxelPart part, params (string, Vector3)[] sockets)
         {
@@ -800,7 +799,10 @@ namespace HeroWorldDemo
                     float surface = WaterSurfaceAt(_pos.X, _pos.Z);
                     _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - _lastGround);
                     _curSpeed = Speed * _speedMul * _run.Scale * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f) * (_footLock ? _grade.SpeedFactor : 1f);
-                    _curSpeed *= _pushScale; var step = move * _curSpeed * dt;      // wading is slower the deeper it gets
+                    var step = move * _curSpeed * dt;
+                    // Only the part of the step that goes into the thing being pushed is slowed, so he can always step back or past it.
+                    float into = Vector2.Dot(step, _pushDir);
+                    if (_pushScale < 1f && into > 0f) { step -= _pushDir * (into * (1f - _pushScale)); _curSpeed = step.Length() / Math.Max(1e-5f, dt); }      // wading is slower the deeper it gets
                     // Try the full move, then each axis alone so the hero slides along walls.
                     if (Walkable(_pos.X + step.X, _pos.Z + step.Y, _lastGround)) { _pos.X += step.X; _pos.Z += step.Y; }
                     else if (Walkable(_pos.X + step.X, _pos.Z, _lastGround)) _pos.X += step.X;
@@ -1235,6 +1237,43 @@ namespace HeroWorldDemo
             }
         }
 
+        // A crate is a voxel model (plank sides inside darker corner braces) of the size of its box body, turned with it. Wet and burning are a tint.
+        VoxelPart _cratePart; Vector3 _crateCentre; float _crateMeshHalf;
+        static VoxelPart BuildCratePart()
+        {
+            const int N = 8;
+            var voxels = new List<(int, int, int, Color)>();
+            for (int x = 0; x < N; x++) for (int y = 0; y < N; y++) for (int z = 0; z < N; z++)
+            {
+                int edges = (x == 0 || x == N - 1 ? 1 : 0) + (y == 0 || y == N - 1 ? 1 : 0) + (z == 0 || z == N - 1 ? 1 : 0);
+                if (edges == 0) continue;                                                   // hollow: only the shell is drawn
+                var plank = (y / 2) % 2 == 0 ? new Color(160, 106, 52) : new Color(142, 92, 45);
+                voxels.Add((x, y, z, edges >= 2 ? new Color(96, 62, 32) : plank));
+            }
+            return VoxelPart.FromVoxels("crate", N, N, N, voxels, new Vector3((N - 1) * 0.5f));
+        }
+
+        void DrawCrates()
+        {
+            if (_cratePart == null)
+            {
+                _cratePart = BuildCratePart();
+                MeshBox(_cratePart, out _crateCentre, out var half);
+                _crateMeshHalf = half.X / Scale;
+            }
+            var wood = new Color(150, 98, 48).ToVector3();
+            foreach (var c in _crates)
+            {
+                if (c.Body.Burnt || !_phys.IsAlive(c.Phys)) continue;
+                var shade = c.Body.IsBurning ? new Color(255, 130, 40) : c.Body.Wet > 0 ? Color.Lerp(new Color(150, 98, 48), new Color(30, 60, 100), 0.4f * c.Body.Wet / 255f) : new Color(150, 98, 48);
+                var world = Matrix.CreateTranslation(-_crateCentre) * Matrix.CreateScale(CrateRadius / _crateMeshHalf)
+                    * Matrix.CreateFromQuaternion(_phys.GetOrientation(c.Phys)) * Matrix.CreateTranslation(_phys.GetPosition(c.Phys));
+                VoxelFx.SetTint(shade.ToVector3() / wood); VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
+                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _cratePart.Vertices, 0, _cratePart.VertexCount, _cratePart.Indices, 0, _cratePart.Indices.Length / 3);
+            }
+            VoxelFx.SetTint(Vector3.One);
+        }
+
         void DrawGrenadesAndDebris()
         {
             if (_grenadePart != null)
@@ -1391,13 +1430,33 @@ namespace HeroWorldDemo
             _phys.SetPose(_heroPhys, centre, Quaternion.Identity); _phys.SetVelocity(_heroPhys, vel);
         }
 
+        // How much the heavy things in front of him slow him. Judged just before he touches them (not from the contacts after): a kinematic body shoves anything at its
+        // full speed on first touch, and the thing then slides out of contact, so reacting late lets him bat even a very heavy chest along.
         void PushCrates()
         {
-            float strength = _who == 0 ? AdultPushStrength : ChildPushStrength, scale = 1f;
-            foreach (var pc in _phys.PushContacts)
-                if (pc.Pusher == _heroPhys && pc.Pressing > 0.05f) scale = Math.Min(scale, PushResistance.SpeedScale(pc.Mass, strength));
-            _pushScale = scale;
-            if (_trace && _frame % 30 == 0 && scale < 1f) Console.WriteLine($"push scale {scale:0.00}");
+            bool adult = _who == 0; _pushScale = 1f; _pushDir = Vector2.Zero;
+            foreach (var c in _crates)
+                if (!c.Body.Burnt && _phys.IsAlive(c.Phys)) Resist(c.Phys, new Vector3(CrateRadius), adult ? AdultPushStrength : ChildPushStrength);
+            foreach (var it in _items)
+                if (it.Id == "chest1" && !it.Rest.IsNone && _phys.IsAlive(it.Rest)) Resist(it.Rest, it.BoxHalf, adult ? AdultChestStrength : ChildChestStrength);
+            if (_trace && _frame % 30 == 0 && _pushScale < 1f) Console.WriteLine($"push scale {_pushScale:0.00}");
+        }
+
+        void Resist(PhysicsBody body, Vector3 half, float strength)
+        {
+            const float Reach = 0.12f;                                          // a few steps of walking: slowed before the capsule arrives
+            var centre = _phys.GetPosition(body);
+            if (centre.Y + half.Y < _pos.Y + 0.05f || centre.Y - half.Y > _pos.Y + HeroHeight) return;       // under his feet or over his head
+            var q = _phys.GetOrientation(body);
+            var at = new Vector3(_pos.X, MathHelper.Clamp(centre.Y, _pos.Y + HeroRadius, _pos.Y + HeroHeight - HeroRadius), _pos.Z);
+            var local = Vector3.Transform(at - centre, Quaternion.Conjugate(q));
+            var closest = centre + Vector3.Transform(Vector3.Clamp(local, -half, half), q);
+            var flat = new Vector2(closest.X - at.X, closest.Z - at.Z);
+            if (flat.Length() - HeroRadius > Reach) return;
+            if (flat.LengthSquared() < 1e-4f) flat = new Vector2(centre.X - at.X, centre.Z - at.Z);
+            if (flat.LengthSquared() < 1e-6f) return;
+            float s = PushResistance.SpeedScale(_phys.GetMass(body), strength);
+            if (s < _pushScale) { _pushScale = s; _pushDir = Vector2.Normalize(flat); }
         }
 
         // Crates: the physics does gravity, contact and friction; the water adds buoyancy and drag (the fluid coupler) as an impulse each frame.
@@ -1826,14 +1885,7 @@ namespace HeroWorldDemo
             }
             DrawThrone();
             DrawGrenadesAndDebris();
-            int n = 0;
-            foreach (var c in _crates) if (!c.Body.Burnt && n < 30) ParticleCube.Create(ref _bodyVerts, ref _bodyIdx, c.Body.Position, n++, CrateRadius, c.Body.IsBurning ? new Color(255, 130, 40) : c.Body.Wet > 0 ? Color.Lerp(new Color(150, 98, 48), new Color(30, 60, 100), 0.4f * c.Body.Wet / 255f) : new Color(150, 98, 48));
-            if (n > 0)
-            {
-                VoxelFx.SetTint(Vector3.One);
-                VoxelFx.Apply(Camera.WorldMatrix, Camera.ViewMatrix, Camera.ProjectionMatrix);
-                GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _bodyVerts, 0, n * 24, _bodyIdx, 0, n * 12);
-            }
+            DrawCrates();
             if (_mesh.BatchCount > 0)
             {
                 var old = GraphicsDevice.BlendState;

@@ -295,5 +295,17 @@ namespace BTTYEngine.Tests
             r.Seconds(2f);
             Assert.InRange(r.Physics.GetVelocity(ball).X, min, max);
         }
+
+        [Fact]
+        public void A_walking_character_pushes_a_bouncy_box_without_kicking_it_away()
+        {
+            var r = Make(Floor(4, 2, 2), null, new VoxelPhysicsConfig { WorldFloorY = -20f });
+            var hero = r.Physics.Create(BodySpec.Capsule(0.35f, 1.1f, new Vector3(2f, FloorSurface + 1.45f, 4f)) with { Kinematic = true });
+            var box = r.Physics.Create(BodySpec.Box(new Vector3(0.3f), new Vector3(3f, FloorSurface + 0.3f + 0.002f, 4f)) with { Mass = 25f, Restitution = 0.35f });
+            r.Physics.SetVelocity(hero, new Vector3(2.4f, 0f, 0f));
+            float fastest = 0f;
+            for (int i = 0; i < 60; i++) { r.Steps(1); fastest = Math.Max(fastest, r.Physics.GetVelocity(box).X); }
+            Assert.InRange(fastest, 2.0f, 2.7f);           // carried along at his pace, not launched
+        }
     }
 }
