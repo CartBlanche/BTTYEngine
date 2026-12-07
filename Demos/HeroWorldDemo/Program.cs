@@ -528,9 +528,15 @@ namespace HeroWorldDemo
                     new Color(186, 146, 96), _rng.NextFloat(0.06f, 0.1f), 1.1f, true);
             if (cut != CutResult.Removed) return;
             Say("chopped through");
+            TrunkCut(x, y, z, v.Material);
+        }
+
+        // A block cut out of the tree by the axe or a bullet.
+        void TrunkCut(int x, int y, int z, byte material)
+        {
             // The rest of the tree settles by one voxel (there is no felling yet); after the third block the leaves come apart and fall. What is left of a
             // burnt tree settles the same way, so charred wood stays charred and burnt-off leaves stay gone.
-            if (x != TreeX || z != TreeZ || (v.Material != MaterialId("wood") && v.Material != MaterialId("charcoal"))) return;
+            if (x != TreeX || z != TreeZ || (material != MaterialId("wood") && material != MaterialId("charcoal"))) return;
             int highest = y;
             while (highest + 1 < 31 && World.GetVoxel(x, highest + 1, z).Active && !IsLeaves(x, highest + 1, z)) highest++;
             for (int yy = y; yy < highest; yy++) MoveDown(x, yy + 1, z);
@@ -1856,6 +1862,17 @@ namespace HeroWorldDemo
                 SpawnDebris(p, -dir * 1.2f + new Vector3(_rng.NextFloat(-1.5f, 1.5f), _rng.NextFloat(0.5f, 2.2f), _rng.NextFloat(-1.5f, 1.5f)), new Color(255, 225, 140), 0.03f, 0.25f, true);
             for (int i = 0; i < 3; i++)                                                      // chips of whatever it hit, in its own colour
                 SpawnDebris(p, -dir * 0.8f + new Vector3(_rng.NextFloat(-1.2f, 1.2f), _rng.NextFloat(0.6f, 2.0f), _rng.NextFloat(-1.2f, 1.2f)), colour, 0.05f, 0.9f, true);
+            // What the axe can cut, bullets wear away too (the material's chopHits; the damage is shared).
+            var cut = _cutter.Hit(ix, iy, iz);
+            if (_trace) Console.WriteLine($"shot f{_frame} cell {ix},{iy},{iz} material {v.Material} {cut}");
+            if (cut == CutResult.Removed)
+            {
+                for (int i = 0; i < 8; i++)
+                    SpawnDebris(p, dir * _rng.NextFloat(0.5f, 1.5f) + new Vector3(_rng.NextFloat(-1f, 1f), _rng.NextFloat(0.4f, 1.8f), _rng.NextFloat(-1f, 1f)), colour, _rng.NextFloat(0.06f, 0.1f), 1.1f, true);
+                Telemetry.Event("shot hit", $"voxel {ix},{iy},{iz} removed");
+                TrunkCut(ix, iy, iz, v.Material);
+                return;
+            }
             bool burning = _chem.IsBurning(ix, iy, iz) || _chem.WetLevel(ix, iy, iz) > 0;
             if (!burning && v.TR + v.TG + v.TB > 150)                                       // a scorch mark: the voxel darkens a little with every hit
                 World.SetVoxel(ix, iy, iz, true, v.Destructable, v.Type,
