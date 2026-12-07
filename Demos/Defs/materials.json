@@ -7,6 +7,7 @@
   "materials": [
     { "id": "grass", "tags": ["organic", "flammable"], "flammability": 0.4,  "burnTicks": 60,  "burnsInto": "ash",  "color": "#4A9A3A", "absorbency": 0.8, "density": 300, "rollingResistance": 0.2, "restitution": 0.1, "friction": 0.65, "slipWet": 0.3 },
     { "id": "wood",  "tags": ["organic", "flammable"], "flammability": 0.25, "burnTicks": 240, "burnsInto": "ash",  "color": "#8A5A2B", "absorbency": 0.5, "density": 600, "rollingResistance": 0.05, "restitution": 0.25, "friction": 0.8, "slipWet": 0.4, "chopHits": 3 },
+    { "id": "leaves", "tags": ["organic", "flammable"], "flammability": 0.6, "burnTicks": 40, "burnsInto": "ash", "color": "#3F7A35", "absorbency": 0.4, "density": 100, "friction": 0.6, "restitution": 0.05, "rollingResistance": 0.25, "chopHits": 1 },
     { "id": "dry_grass", "tags": ["organic", "flammable"], "flammability": 0.85, "burnTicks": 25, "burnsInto": "ash", "color": "#A89A55", "absorbency": 0.3, "density": 250, "rollingResistance": 0.25, "restitution": 0.05 },
     { "id": "straw", "tags": ["organic", "flammable"], "flammability": 0.9,  "burnTicks": 30,                       "color": "#D8C060", "density": 150, "rollingResistance": 0.25, "restitution": 0.05 },
     { "id": "dirt",  "tags": ["earth"],                                                                              "color": "#6B4A2B", "porosity": 0.3, "density": 1500, "rollingResistance": 0.15, "restitution": 0.1, "friction": 0.7, "slipWet": 0.5 },

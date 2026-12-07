@@ -73,7 +73,8 @@ namespace HeroWorldDemo
         float _chopRaise, _chopDown;                    // the swing's pose weights
         Vector3? _chopAim; VoxelCutter _cutter; ChemistryImpactCoupler _strikes;
         const float ChopRaiseEnd = 0.28f, ChopHitAt = 0.40f, ChopEnd = 0.65f, ChopEdgeSpeed = 7f;
-        const int TreeX = 17, TreeZ = 37, TreeHeight = 6;          // a bare trunk to chop (voxel indices)
+        const int TreeX = 17, TreeZ = 37, TreeHeight = 10;         // a tree to chop (voxel indices): the leaves start above the hero's head
+        int _trunkHeight;
         float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
         bool _footLock; float _curSpeed; Vector3 _rootVel; readonly TerrainGrade _grade = new TerrainGrade(); float _leanW = 1f;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
         IGroundProbe _probe; readonly IContactSource _standing = new BothFeetPlanted();
@@ -108,7 +109,7 @@ namespace HeroWorldDemo
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
         // Surface grip: each footfall is checked against the grip under it; the engine reports a slip, the game decides what it means (here only a message).
         ChemistryBody _heroBody; FireEmitter _heroFire; readonly PatDown _pat = new PatDown(); readonly AirField _air = new AirField(); HeatSystem _heat; PointHeat _campHeat, _torchHeat; readonly RunPosture _run = new RunPosture(); readonly SlipMonitor _slip = new SlipMonitor(); readonly FootfallDetector _footfalls = new FootfallDetector(); IGripProbe _grip; float _prevYaw, _turnRate;
-        float[] _wet => Me.Wet; float _dt = 1f / 60f; readonly SimRng _rng = SimRng.ForStream(5, "drips");
+        float[] _wet => Me.Wet; float _dt = 1f / 60f; SimRng _rng = SimRng.ForStream(5, "drips");      // not readonly: it is a struct, and a readonly one would repeat the same number
         const float DryTime = 30f;                                   // seconds for a soaked part to dry completely
         float AverageWet() { float t = 0; foreach (var w in _wet) t += w; return t / _wet.Length; }
 
@@ -461,6 +462,33 @@ namespace HeroWorldDemo
 
         void PutTrunk(int y) => Put(TreeX, y, TreeZ, new Color(186, 146, 96), new Color(112, 78, 46), "wood");
 
+        // Leaves overhead are not ground: the hero walks under them, and aiming and crater depth look through them.
+        bool IsLeaves(int x, int y, int z) { var v = World.GetVoxel(x, y, z); return v.Active && v.Material == MaterialId("leaves"); }
+
+        // Four layers of leaves round the top of the trunk.
+        void PutCanopy()
+        {
+            int top = GroundTop + _trunkHeight;
+            for (int layer = -2; layer <= 1; layer++)
+                for (int dx = -2; dx <= 2; dx++)
+                    for (int dz = -2; dz <= 2; dz++)
+                    {
+                        int far = Math.Abs(dx) + Math.Abs(dz), y = top + layer;
+                        if (far > (layer == 1 ? 1 : layer == -1 ? 3 : 2 + Math.Abs(dx * dz) % 2)) continue;
+                        if (dx == 0 && dz == 0 && layer <= 0) continue;                 // the trunk
+                        int shade = Speckle(dx, y, dz) % 36 - 18;
+                        Put(TreeX + dx, y, TreeZ + dz, new Color(70 + shade, 140 + shade, 58 + shade), new Color(48 + shade, 104 + shade, 42 + shade), "leaves");
+                    }
+        }
+
+        void ClearCanopy()
+        {
+            for (int y = 31; y > GroundTop; y--)
+                for (int x = TreeX - 2; x <= TreeX + 2; x++)
+                    for (int z = TreeZ - 2; z <= TreeZ + 2; z++)
+                        if (IsLeaves(x, y, z)) World.SetVoxelActive(x, y, z, false);
+        }
+
         // The blade lands. Something solid at waist height ahead is struck from the side (the trunk, a wall); otherwise the floor at the aimed spot.
         void ChopHit()
         {
@@ -494,11 +522,19 @@ namespace HeroWorldDemo
                     new Color(186, 146, 96), _rng.NextFloat(0.06f, 0.1f), 1.1f, true);
             if (cut != CutResult.Removed) return;
             Say("chopped through");
-            // The rest of the trunk settles by one voxel (there is no felling yet).
-            if (x != TreeX || z != TreeZ) return;
+            // The rest of the tree settles by one voxel (there is no felling yet); after the third block the leaves come apart and fall.
+            if (x != TreeX || z != TreeZ || v.Material != MaterialId("wood")) return;
+            ClearCanopy();
             int highest = y;
             while (highest + 1 < 31 && World.GetVoxel(x, highest + 1, z).Active) highest++;
             if (highest > y) { PutTrunk(y); World.SetVoxelActive(x, highest, z, false); }
+            _trunkHeight--;
+            int cutSoFar = TreeHeight - _trunkHeight;
+            if (cutSoFar < 3) PutCanopy();
+            else if (cutSoFar == 3)
+                for (int i = 0; i < 60; i++)
+                    SpawnDebris(new Vector3(TreeX * Voxel.SIZE + _rng.NextFloat(-1.2f, 1.2f), (GroundTop + _trunkHeight) * Voxel.SIZE + _rng.NextFloat(-0.8f, 0.8f), TreeZ * Voxel.SIZE + _rng.NextFloat(-1.2f, 1.2f)),
+                        new Vector3(_rng.NextFloat(-1f, 1f), _rng.NextFloat(-0.5f, 1.5f), _rng.NextFloat(-1f, 1f)), new Color(70, 140, 58), _rng.NextFloat(0.1f, 0.18f), 1.8f, true);
         }
 
         void Put(int x, int y, int z, Color top, Color? side = null, string material = null)
@@ -522,9 +558,11 @@ namespace HeroWorldDemo
                         dry ? "dry_grass" : y == bedTop && bedTop == GroundTop ? "grass" : "dirt");
                 }
             }
-            // A stone slab along the north edge of the dry patch, to strike sparks on, and a bare tree trunk to chop.
+            // A stone slab along the north edge of the dry patch, to strike sparks on, and a tree to chop.
             for (int x = DryX0; x <= CampX + 2; x++) for (int z = DryZ1 + 1; z <= DryZ1 + 4; z++) Put(x, GroundTop, z, new Color(150, 148, 140), new Color(110, 108, 100), "stone");
+            _trunkHeight = TreeHeight;
             for (int y = 1; y <= TreeHeight; y++) PutTrunk(GroundTop + y);
+            PutCanopy();
             // A plateau reached by stairs on its west side: two steps of two voxels' depth, then the top.
             for (int x = PlateauX; x < 46; x++) for (int z = PlateauZ0; z < PlateauZ1; z++)
                 for (int y = GroundTop + 1; y <= PlateauTop; y++)
@@ -661,7 +699,7 @@ namespace HeroWorldDemo
 
         float ColumnTop(int ix, int iz)
         {
-            for (int y = 31; y >= 0; y--) if (World.GetVoxel(ix, y, iz).Active) return y * Voxel.SIZE + Voxel.HALF_SIZE;
+            for (int y = 31; y >= 0; y--) if (World.GetVoxel(ix, y, iz).Active && !IsLeaves(ix, y, iz)) return y * Voxel.SIZE + Voxel.HALF_SIZE;
             return 0f;
         }
 
@@ -1168,7 +1206,7 @@ namespace HeroWorldDemo
         void Explode(Vector3 p)
         {
             int cx = (int)MathF.Round(p.X / Voxel.SIZE), cz = (int)MathF.Round(p.Z / Voxel.SIZE);
-            int gTop = 0; for (int y = 31; y >= 0; y--) if (World.GetVoxel(cx, y, cz).Active) { gTop = y; break; }
+            int gTop = 0; for (int y = 31; y >= 0; y--) if (World.GetVoxel(cx, y, cz).Active && !IsLeaves(cx, y, cz)) { gTop = y; break; }
             int removed = 0;
             for (int x = cx - CraterRadius; x <= cx + CraterRadius; x++)
                 for (int z = cz - CraterRadius; z <= cz + CraterRadius; z++)
@@ -1614,7 +1652,7 @@ namespace HeroWorldDemo
                 var p = near + dir * t;
                 int x = (int)MathF.Round(p.X / Voxel.SIZE), y = (int)MathF.Round(p.Y / Voxel.SIZE), z = (int)MathF.Round(p.Z / Voxel.SIZE);
                 if (x < 0 || y < 0 || z < 0 || x >= World.X_SIZE || y >= World.Y_SIZE || z >= World.Z_SIZE) continue;
-                if (World.GetVoxel(x, y, z).Active) { hit = p; return true; }
+                if (World.GetVoxel(x, y, z).Active && !IsLeaves(x, y, z)) { hit = p; return true; }
             }
             hit = Vector3.Zero; return false;
         }

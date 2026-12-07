@@ -4,6 +4,8 @@
     { "id": "fire-grass",  "source": "fire",  "target": "grass", "effect": "ignite", "chance": 0.13 },
     { "id": "fire-wood",   "source": "fire",  "target": "wood",  "effect": "ignite", "chance": 0.13 },
     { "id": "fire-dry_grass", "source": "fire", "target": "dry_grass", "effect": "ignite", "chance": 0.13 },
+    { "id": "fire-leaves", "source": "fire", "target": "leaves", "effect": "ignite", "chance": 0.13 },
+    { "id": "water-leaves", "source": "water", "target": "leaves", "effect": "wet" },
     { "id": "fire-straw",  "source": "fire",  "target": "straw", "effect": "ignite", "chance": 0.13 },
     { "id": "water-grass", "source": "water", "target": "grass", "effect": "wet" },
     { "id": "water-wood",  "source": "water", "target": "wood",  "effect": "wet" },
@@ -32,6 +34,7 @@
     { "id": "spark-straw", "source": "spark", "target": "straw", "effect": "ignite", "chance": 0.9 },
     { "id": "spark-grass", "source": "spark", "target": "grass", "effect": "ignite", "chance": 0.1 },
     { "id": "spark-wood",  "source": "spark", "target": "wood",  "effect": "ignite", "chance": 0.1 },
+    { "id": "spark-leaves", "source": "spark", "target": "leaves", "effect": "ignite", "chance": 0.1 },
     { "id": "spark-cloth", "source": "spark", "target": "cloth", "effect": "ignite", "chance": 0.1 }
 
     // Rule 3 (materials never change materials) is enforced by the loader: a rule whose source is a material is an error.
