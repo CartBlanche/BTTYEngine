@@ -97,7 +97,7 @@ namespace HeroWorldDemo
         const float AdultPushStrength = 600f, ChildPushStrength = 250f;       // kilograms the character can push at a fifth of walk speed (first guess)
         const float AdultChestStrength = 70f, ChildChestStrength = 30f;       // the iron chest drags on its flat base, so it is far harder to shove than its mass says
         const float HeroRadius = 0.35f, HeroHeight = 2.9f;
-        Vector3[] _crateSamples; int _frame;
+        Vector3[] _crateSamples, _crateTurned; int _frame;
         float _waterDepth;                                           // water at the hero's feet, world units
         // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
@@ -340,7 +340,7 @@ namespace HeroWorldDemo
             _chem = new ChemistrySim(World, _defs, Telemetry) { Fluid = _fluid };
             _grip = new ChemistryGripProbe(World, _defs, _chem);
             _slip.Slipped += e => { Telemetry?.Count("slip.episodes"); Say($"SLIP! needed grip {e.Needed:0.00}, had {e.Grip:0.00} ({(e.Descending ? "going down" : "going up")} at {e.Speed:0.0})"); _messageTicks = 240; if (_trace) Console.WriteLine($"slip f{_frame} speed {e.Speed:0.00} needed {e.Needed:0.00} grip {e.Grip:0.00} down {e.Descending}"); };
-            _crateSamples = FluidCoupler.BoxSamples(new Vector3(CrateRadius), 5);
+            _crateSamples = FluidCoupler.BoxSamples(new Vector3(CrateRadius), 5); _crateTurned = new Vector3[_crateSamples.Length];
             Clock.Add(_fluid);          // water first, then chemistry reads it
             Clock.Add(_chem);
             // Hot air: burning cells, the campfire and the lit torch heat the air above them; light bodies are carried up (the fire element's plume is data).
@@ -1468,9 +1468,14 @@ namespace HeroWorldDemo
                 if (b.Burnt) { if (_phys.IsAlive(c.Phys)) _phys.Remove(c.Phys); continue; }
                 if (!_phys.IsAlive(c.Phys)) continue;
                 float volume = 8f * CrateRadius * CrateRadius * CrateRadius, mass = _phys.GetMass(c.Phys);
-                var f = FluidCoupler.Evaluate(_fluid, b.Position, _phys.GetVelocity(c.Phys), Vector3.Zero, _crateSamples, volume, mass);
+                // The sample points turn with the crate, so a tipped crate is lifted where it really is under water and the lift rights it.
+                var q = _phys.GetOrientation(c.Phys); var spin = _phys.GetAngularVelocity(c.Phys);
+                for (int i = 0; i < _crateSamples.Length; i++) _crateTurned[i] = Vector3.Transform(_crateSamples[i], q);
+                var f = FluidCoupler.Evaluate(_fluid, b.Position, _phys.GetVelocity(c.Phys), spin, _crateTurned, volume, mass);
                 var impulse = (f.Buoyancy + f.Drag) * dt;
                 if (impulse != Vector3.Zero) _phys.ApplyImpulse(c.Phys, impulse);
+                // Torque from the lift and the water's angular drag. A cube turns equally easily about any axis: inertia = m x side^2 / 6.
+                if (f.Torque != Vector3.Zero) _phys.SetAngularVelocity(c.Phys, spin + f.Torque * (dt * 6f / (mass * 4f * CrateRadius * CrateRadius)));
             }
         }
 
