@@ -11,7 +11,7 @@ Two jobs in one document:
 1. **A showcase.** When the updated BTTYEngine is revealed, a voxelised version of this trailer shows off everything the engine can do, in one piece of footage a viewer already knows how to read.
 2. **A bar for the engine.** The trailer is a statement of the kind of game the engine should be able to carry: believable stealth, grounded melee and gun combat, enemies that react to the hero and to each other, wounds, a living wet environment and physical destruction. Each beat below is therefore also a capability requirement. Where the engine cannot yet do something, that gap belongs on the engine plan, not only in the trailer.
 
-The owner's three headline beats: the violent encounter; the hero fights through a sequence where enemies react to her and to each other; the action is brutal and grounded, and the characters are hurt and desperate.
+The owner's three headline beats: the violent encounter; the hero fights through a sequence where enemies react to the hero and to each other; the action is brutal and grounded, and the characters are hurt and desperate.
 
 Source of the beats: the owner's own breakdown of the trailer (below), not a transcript. **Scope (owner, 2026-12-06):** only the gameplay part is in scope. The opening (a festive setting, pure cutscene, which includes the kiss the first beat cuts away from) and the ending were left out of the breakdown on purpose, so the section numbering starts at 2 and nothing is missing. The remake covers the gameplay only; the smash cut in section 2 is its start.
 
@@ -88,7 +88,7 @@ Real and tested today:
 
 ## 4. The work, in the proposed order
 
-Proposed, not yet approved. Sizes as in the master plan (S under 1 day, M 1 to 3, L 3 to 8, XL over 8) and rough: none of these is designed. Each step gets its own design and demo.
+The first slice below was approved for design (owner, 2026-12-07; [Design_BottleSlice.md](./Design_BottleSlice.md)); the rest of the order is a proposal. Sizes as in the master plan (S under 1 day, M 1 to 3, L 3 to 8, XL over 8) and rough: none of these is designed. Each step gets its own design and demo.
 
 | Step | What | Size | Why here |
 |---|---|---|---|
@@ -112,4 +112,4 @@ Risks to settle early: repeatable takes with physics (T1); ragdolls that look ri
 - Treat each step in section 4 as a candidate milestone and put it on the master plan when its turn comes; each gets its own design review and demo, like the others.
 - Do not start work from this document alone. It is a goal and a map; designs come first.
 - Do not plan shots yet. When the time comes, the owner supplies the exact shots wanted, and a shot list (cue by cue) is written then, for the `game-trailer-recorder` skill. Whether any cutscene bookends are added around the gameplay is the owner's call and not assumed.
-- Keep the voxel look in mind: the aim is a stylised, recognisable homage built from the engine's own strengths, not a shot-for-shot reproduction.
+- Keep the voxel look in mind: a close remake (section 1a), stylised in voxels and built from the engine's own strengths, with none of the original's footage, audio or assets.
