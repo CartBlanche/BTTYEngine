@@ -18,6 +18,7 @@ Source of the beats: the owner's own breakdown of the trailer (below), not a tra
 ## 1a. Owner decisions (2026-12-07)
 
 - **A close remake** of the gameplay part.
+- **A night or dusk scene.** The owner can supply screenshots of the scenes when the look matters (reference only, not to be committed).
 - **The protagonist is a man**, not the original's lead, with a nod to Nathan Fillion.
 - **Everything is scripted from start to finish, enemy AI included.** AI is generally game specific and can be faked for the trailer. **The physical things must really work in the engine.**
 - **Why:** BTTYEngine is open source. The trailer has to impress enough to bring in contributors and sponsors, and the technology it shows has to be real.

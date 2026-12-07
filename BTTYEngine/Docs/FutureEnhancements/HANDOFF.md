@@ -1,0 +1,69 @@
+# Handoff: where the work stands
+
+Read this first in a new session. **Keep it current: update it at the end of every build step, before the session is cleared.** Last updated 2026-12-07.
+
+## Where we are
+
+- Branch `feature/engine-enhancements-plan`. **Do not merge into `main`** until the trailer is finished (owner decision).
+- Goal now: the voxel trailer, [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md). Scripted decisions, simulated consequences.
+- Current work: [Design_BottleSlice.md](./Design_BottleSlice.md). **Designed, not approved, no code.** Next step after approval: **B1** (separate the character controller from input, game pad reading, no change in behaviour).
+- Open questions to the owner (section 11 of that design), not yet answered:
+  1. Knocked out enemy stays down for this slice? (recommended yes)
+  2. Bottle shatters on impact? (recommended yes)
+  3. Game pad: X pick up, right trigger throw, right stick aim?
+  4. New `BottleDemo`, with moving pick-up and throw also in Hero World?
+
+## Slice progress
+
+| Step | State |
+|---|---|
+| B1 controller and input | Not started |
+| B2 pick up on the move | Not started |
+| B3 throw on the move | Not started |
+| B4 joints and ragdoll | Not started |
+| B5 bottle, hit, response | Not started |
+| B6 timeline and scripted scene | Not started |
+
+## Built so far (details in the design docs' build logs)
+
+Fixed step clock, definitions, telemetry; chemistry (fire, water, wind, heat, sparks); fluids; Osmosis packages; procedural animation (rigs, layers, IK, stairs, run, pat-down, blast stumble); BEPU voxel physics P1 to P7 ([Design_BepuAdapter.md](./Design_BepuAdapter.md) section 14), including water and air on bodies, blasts with cover, area based push and a `BlastHit` report; axe and bullet cutting. Hero World is the demo that carries most of it. Overall plan and TODOs: [EnginePlan_Master.md](./EnginePlan_Master.md).
+
+## How the owner works
+
+- Design and integration analysis before new features; no patching; aim for excellent. If a design does not work against the code, stop and say so.
+- Tests first, headless. Full suite before every commit; report failures. Build and run the demo before calling a step done. Update docs as built.
+- The owner tries each step in the demo and judges how it looks. Stills and numbers are not enough to say movement looks right.
+- Each milestone gets its own demo project. Draw everything as voxels for now.
+- The VoxelShooter side-scroller must behave as before; `PhysicsManager` and its four neighbours keep their API.
+- Zero allocation in per step and per frame paths, measured. BEPU types stay inside the adapter. Graphics work on the main thread.
+- Commits: one sentence, one line, no body and no attribution trailers. Stage files by name. The owner pushes.
+- Uncommitted platform project files, plists, the tool manifest and several untracked files are the owner's own: leave them alone.
+
+## Build, test, run
+
+```
+dotnet test Tests/BTTYEngine.Tests                      # 655 passing at this handoff
+dotnet build Demos/HeroWorldDemo
+cd Demos/HeroWorldDemo && dotnet run                    # interactive
+```
+
+- MonoGame is `3.8.6.21-CartBlanche`, restored from a local package folder on the owner's machine. CI access to these packages is unchecked.
+- The game: build `Dependencies/TiledLib` and `Dependencies/TiledContentPipeline` with `-c Release` first, then `VoxelShooter/Desktop/VoxelShooter.csproj`.
+- Headless demo check: `--frames N`, `--screenshot path`, `--trace`, `--cam yaw,pitch,distance,x,z,y`, `--at x,z`, `--face yaw`, `--hold itemId`, `--fire`, `--aim x,z`, `--walk`, `--run`, `--press-f-at`, `--throw-item-at`, `--wall-blast frame`, `--hash`. Put a timeout on it (for example `perl -e 'alarm 100; exec @ARGV' dotnet run --no-build -- ...`).
+
+## Things that have bitten
+
+- `SimRng` is a struct: a `readonly` field repeats the same number.
+- Chain the commit behind the test run (`if dotnet test ...; then git commit ...; fi`); a failing test once got committed.
+- `--aim` applies at the start only; afterwards aim follows the real mouse.
+- Hero World's logic runs on the frame time when played, and on a fixed 1/60 s only in scripted runs.
+- In zsh, `status` is read only.
+- Blast data: `impulse` is per square metre of the body; things drawn much bigger than their weight need a realistic `DragArea`.
+
+## Known gaps
+
+Pick-up stops the hero (being fixed by this slice). No joints or ragdoll. Rain exists only in demo code. The throne's spikes are not solid. Items snap upright when approached. An untraced allocation of about 38 KB in a 200 body pile. BEPU 2.5 experiment parked on `experiment/bepu-2.5-beta`; do not merge it unasked. Two handed carrying, backpack and slot bar are TODOs with unanswered design questions.
+
+## Trailer look
+
+Night or dusk. The owner can supply screenshots of the scenes on request. They are reference only and from copyrighted material: do not commit them.
