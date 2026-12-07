@@ -312,3 +312,11 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - Fixed on the way: the demo's `SimRng` field was `readonly`, so as a struct it returned the same number every call (debris and sparks stacked on each other).
 - Burnt trees and grenade chains (2026-12-07): leaves now burn away completely, wood burns into `charcoal` (2 chops) in the shared demo definitions, and a blast sets off grenades within 2.8 units (no shielding by walls; one in the hand is left alone). Demo flag `--burn-tree`.
 
+### P6 water and air on rigid bodies (built 2026-12-07)
+- `VoxelPhysics.Fluid` and `.Air` (`Physics/Voxel/VoxelPhysicsForces.cs`): applied on the main thread before each timestep with `FluidCoupler` and `AirCoupler`; `GetSubmerged(body)`.
+- `BodySpec.Displacement` (0 = mass over density, never more than the shape, so a steel pistol sinks; a hollow ball is given its whole volume) and `DragArea` (0 = a quarter of the shape's surface).
+- Still air is skipped, so throws are as before. Sleeping bodies wake only for lift, current or wind above 0.5 m/s2, or when their water drains away.
+- Spin: the lift acts through the body's inertia (capped per step for thin things) and the fluid's angular drag damps it.
+- Hero World: the demo's own water and air code is gone; items float or sink (the stick floats), balls float, floating items settle and are picked up where they are.
+- Not covered: the hero's own buoyancy, water pushed aside by bodies (one way coupling), and splashes.
+

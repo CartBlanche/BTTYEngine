@@ -30,6 +30,11 @@ namespace BTTYEngine.Physics
         public float Friction;
         /// <summary>Fraction of the closing speed given back on a hit hard enough to raise an impact event (0.5 = bounces to a quarter of the height). Negative (the default) = take it from <see cref="Material"/>. The livelier of the two surfaces wins.</summary>
         public float Restitution;
+        /// <summary>Cubic metres of water it pushes aside (its lift). 0 = the volume of its own substance, mass over density, never more than the shape;
+        /// give a hollow thing (a ball) its shape's volume. Negative = water ignores it.</summary>
+        public float Displacement;
+        /// <summary>Square metres the moving air pushes on. 0 = worked out from the shape; negative = air ignores it.</summary>
+        public float DragArea;
         public float LinearDamping;
         public float AngularDamping;
         /// <summary>1 = normal gravity, 0 = none (a floating balloon, a glider), negative flips it.</summary>
@@ -49,7 +54,7 @@ namespace BTTYEngine.Physics
         {
             Shape = BodyShape.Sphere; Size = new Vector3(0.5f); Position = Vector3.Zero; Orientation = Quaternion.Identity;
             Velocity = Vector3.Zero; AngularVelocity = Vector3.Zero; Material = 0; Density = 0f; Mass = 0f; Friction = 0f; Restitution = -1f;
-            LinearDamping = 0f; AngularDamping = 0f; GravityScale = 1f; Continuous = false; Expendable = false; Kinematic = false;
+            Displacement = 0f; DragArea = 0f; LinearDamping = 0f; AngularDamping = 0f; GravityScale = 1f; Continuous = false; Expendable = false; Kinematic = false;
             Chemistry = null; Owner = null;
         }
 

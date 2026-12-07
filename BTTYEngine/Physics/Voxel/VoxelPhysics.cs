@@ -27,6 +27,7 @@ namespace BTTYEngine.Physics
             public bool Kinematic, Expendable;
             public bool RestitutionFixed; public float Restitution, Radius, Mass, GravityScale, LinearDamping, AngularDamping;
             public byte Material;
+            public float Displacement, DragArea, Submerged;
             public float BottomOffset, SlipWet, BaseFriction;
             public BodyShape ShapeKind; public Vector3 ShapeSize; public bool FrictionFixed;
             public long CreatedOrder;
@@ -438,6 +439,7 @@ namespace BTTYEngine.Physics
             slot.SlipWet = def != null ? def.SlipWet : 0f; slot.BaseFriction = friction;
             slot.Material = spec.Material; slot.CreatedOrder = ++_createCounter; slot.Chemistry = spec.Chemistry; slot.Owner = spec.Owner;
             slot.RestitutionFixed = spec.Restitution >= 0f; slot.Restitution = slot.RestitutionFixed ? spec.Restitution : def != null ? def.Restitution : 0f;
+            SetForceShape(ref slot, spec, mass, density);
 
             int hv = slot.Handle.Value;
             _shared.EnsureHandleCapacity(hv);

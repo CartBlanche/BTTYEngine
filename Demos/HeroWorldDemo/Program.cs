@@ -103,7 +103,7 @@ namespace HeroWorldDemo
         const float AdultPushStrength = 600f, ChildPushStrength = 250f;       // kilograms the character can push at a fifth of walk speed (first guess)
         const float AdultChestStrength = 70f, ChildChestStrength = 30f;       // the iron chest drags on its flat base, so it is far harder to shove than its mass says
         const float HeroRadius = 0.35f, HeroHeight = 2.9f;
-        Vector3[] _crateSamples, _crateTurned; int _frame;
+        int _frame;
         float _waterDepth;                                           // water at the hero's feet, world units
         // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
@@ -346,7 +346,6 @@ namespace HeroWorldDemo
             _chem = new ChemistrySim(World, _defs, Telemetry) { Fluid = _fluid };
             _grip = new ChemistryGripProbe(World, _defs, _chem);
             _slip.Slipped += e => { Telemetry?.Count("slip.episodes"); Say($"SLIP! needed grip {e.Needed:0.00}, had {e.Grip:0.00} ({(e.Descending ? "going down" : "going up")} at {e.Speed:0.0})"); _messageTicks = 240; if (_trace) Console.WriteLine($"slip f{_frame} speed {e.Speed:0.00} needed {e.Needed:0.00} grip {e.Grip:0.00} down {e.Descending}"); };
-            _crateSamples = FluidCoupler.BoxSamples(new Vector3(CrateRadius), 5); _crateTurned = new Vector3[_crateSamples.Length];
             Clock.Add(_fluid);          // water first, then chemistry reads it
             Clock.Add(_chem);
             // Hot air: burning cells, the campfire and the lit torch heat the air above them; light bodies are carried up (the fire element's plume is data).
@@ -354,7 +353,7 @@ namespace HeroWorldDemo
             _heat = new HeatSystem(_air, _chem); _heat.Add(new ChemistryHeat(_chem));
             _heat.Add(_campHeat = new PointHeat(CampPos + new Vector3(0f, 0.15f, 0f), 6f)); _heat.Add(_torchHeat = new PointHeat(Vector3.Zero, 2f) { Enabled = false });
             Clock.Add(_heat);
-            _phys = new VoxelPhysics(World, _defs, null, Telemetry) { GripProbe = _grip };
+            _phys = new VoxelPhysics(World, _defs, null, Telemetry) { GripProbe = _grip, Fluid = _fluid, Air = _air };      // the engine floats, drags and blows the bodies
             Clock.Add(_phys);           // after water, chemistry and air: it reads what they settled this tick
             _strikes = new ChemistryImpactCoupler(_phys, _chem, _defs);
             _strikes.Struck += OnStrike;
@@ -1122,8 +1121,6 @@ namespace HeroWorldDemo
                 if (_phys.IsAlive(g.Phys))
                 {
                     g.Pos = _phys.GetPosition(g.Phys); g.Vel = _phys.GetVelocity(g.Phys);
-                    float surface = WaterSurfaceAt(g.Pos.X, g.Pos.Z);
-                    if (surface > 0f && g.Pos.Y < surface) _phys.ApplyImpulse(g.Phys, -g.Vel * (3.5f * dt * _phys.GetMass(g.Phys)));
                 }
                 if (_trace && (int)(g.Fuse * 10) % 3 == 0) Console.WriteLine($"grenade {g.Pos.X:0.00},{g.Pos.Y:0.00},{g.Pos.Z:0.00} vel {g.Vel.X:0.0},{g.Vel.Y:0.0},{g.Vel.Z:0.0}");
                 if (g.Fuse <= 0f) { if (_phys.IsAlive(g.Phys)) _phys.Remove(g.Phys); Explode(g.Pos); _grenades.RemoveAt(i); }
@@ -1184,7 +1181,7 @@ namespace HeroWorldDemo
                 var half = it.BoxHalf;
                 if (!has)
                 {
-                    var at = new Vector3(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + half.Y + 0.002f, it.Source.Z);
+                    var at = new Vector3(it.Source.X, RestBase(it) + half.Y + 0.002f, it.Source.Z);
                     it.Rest = _phys.Create(BodySpec.Box(half, at) with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, it.Heading), Mass = it.Mass, Material = MaterialId(it.Id == "stick1" ? "wood" : "steel"), Owner = it });
                     continue;
                 }
@@ -1194,6 +1191,9 @@ namespace HeroWorldDemo
                 it.Source.X = pos.X; it.Source.Y = pos.Y - half.Y + 0.1f; it.Source.Z = pos.Z;
             }
         }
+
+        // The height an item lies at: the ground, or higher when it is afloat (its source follows its body, 0.1 above its underside).
+        float RestBase(Item it) => Math.Max(HeightAt(it.Source.X, it.Source.Z), it.Source.Y - 0.1f);
 
         void AddThrown(Item it, Vector3 pos, Vector3 vel, float heading, bool noSpin)
         {
@@ -1210,8 +1210,6 @@ namespace HeroWorldDemo
                 if (alive)
                 {
                     t.Pos = _phys.GetPosition(t.Phys); t.Vel = _phys.GetVelocity(t.Phys);
-                    float surface = WaterSurfaceAt(t.Pos.X, t.Pos.Z);
-                    if (surface > 0f && t.Pos.Y < surface) _phys.ApplyImpulse(t.Phys, -t.Vel * (3f * dt * _phys.GetMass(t.Phys)));       // water drag
                 }
                 bool resting = alive && t.Age > 0.4f && t.Vel.LengthSquared() < 0.36f;
                 if (!resting && !t.NoSpin) t.Spin += 9f * dt;
@@ -1219,8 +1217,10 @@ namespace HeroWorldDemo
                 t.It.Source.X = t.Pos.X; t.It.Source.Y = t.Pos.Y; t.It.Source.Z = t.Pos.Z;
                 if (resting || !alive || t.Age > 8f)
                 {
+                    bool wet = alive && _phys.GetSubmerged(t.Phys) > 0f;       // in water it settles where it is, so a floating thing stays up
                     if (alive) _phys.Remove(t.Phys);
-                    t.It.Flying = false; t.It.Heading = t.Heading; t.It.Source.X = t.Pos.X; t.It.Source.Z = t.Pos.Z; t.It.Source.Y = HeightAt(t.Pos.X, t.Pos.Z) + 0.1f;
+                    t.It.Flying = false; t.It.Heading = t.Heading; t.It.Source.X = t.Pos.X; t.It.Source.Z = t.Pos.Z;
+                    t.It.Source.Y = (wet ? Math.Max(HeightAt(t.Pos.X, t.Pos.Z), t.Pos.Y - t.It.BallRadius) : HeightAt(t.Pos.X, t.Pos.Z)) + 0.1f;
                     _thrown.RemoveAt(i);
                 }
             }
@@ -1343,7 +1343,6 @@ namespace HeroWorldDemo
                 {
                     if (!_phys.IsAlive(d.Phys)) { _debris.RemoveAt(i); continue; }
                     d.P = _phys.GetPosition(d.Phys); d.V = _phys.GetVelocity(d.Phys);
-                    if (d.Air) _phys.ApplyImpulse(d.Phys, AirCoupler.Evaluate(_air, d.P, d.V, d.Mass, d.Area, 1f, dt) * (d.Mass * dt));
                     continue;
                 }
                 if (d.Gravity) d.V.Y -= 9.8f * dt;
@@ -1674,23 +1673,11 @@ namespace HeroWorldDemo
         }
 
         // Crates: the physics does gravity, contact and friction; the water adds buoyancy and drag (the fluid coupler) as an impulse each frame.
+        // The water and the air act on the crates inside the engine; only burning them away is the game's.
         void UpdateCrates(float dt)
         {
             foreach (var c in _crates)
-            {
-                var b = c.Body;
-                if (b.Burnt) { if (_phys.IsAlive(c.Phys)) _phys.Remove(c.Phys); continue; }
-                if (!_phys.IsAlive(c.Phys)) continue;
-                float volume = 8f * CrateRadius * CrateRadius * CrateRadius, mass = _phys.GetMass(c.Phys);
-                // The sample points turn with the crate, so a tipped crate is lifted where it really is under water and the lift rights it.
-                var q = _phys.GetOrientation(c.Phys); var spin = _phys.GetAngularVelocity(c.Phys);
-                for (int i = 0; i < _crateSamples.Length; i++) _crateTurned[i] = Vector3.Transform(_crateSamples[i], q);
-                var f = FluidCoupler.Evaluate(_fluid, b.Position, _phys.GetVelocity(c.Phys), spin, _crateTurned, volume, mass);
-                var impulse = (f.Buoyancy + f.Drag) * dt;
-                if (impulse != Vector3.Zero) _phys.ApplyImpulse(c.Phys, impulse);
-                // Torque from the lift and the water's angular drag. A cube turns equally easily about any axis: inertia = m x side^2 / 6.
-                if (f.Torque != Vector3.Zero) _phys.SetAngularVelocity(c.Phys, spin + f.Torque * (dt * 6f / (mass * 4f * CrateRadius * CrateRadius)));
-            }
+                if (c.Body.Burnt && _phys.IsAlive(c.Phys)) _phys.Remove(c.Phys);
         }
 
         // Where the mouse ray first meets the terrain (the surface point, not the voxel centre).
@@ -1714,7 +1701,7 @@ namespace HeroWorldDemo
         Vector3 LyingSocket(Item it, string socket)
         {
             var cells = it.Sockets.TryGetValue(socket, out var c) ? c : Vector3.Zero;
-            return Vector3.Transform(cells * Voxel.SIZE, Matrix.CreateScale(Scale) * Matrix.CreateRotationY(it.Heading) * Matrix.CreateTranslation(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + it.RestLift, it.Source.Z));
+            return Vector3.Transform(cells * Voxel.SIZE, Matrix.CreateScale(Scale) * Matrix.CreateRotationY(it.Heading) * Matrix.CreateTranslation(it.Source.X, RestBase(it) + it.RestLift, it.Source.Z));
         }
 
         void StartPick(Item it) { _pickItem = it; _pickPhase = PickPhase.Approach; _pickTimer = 0f; }
@@ -1724,7 +1711,7 @@ namespace HeroWorldDemo
         void BeginReach()
         {
             var it = _pickItem;
-            float itemH = HeightAt(it.Source.X, it.Source.Z) + it.RestLift - _pos.Y;
+            float itemH = RestBase(it) + it.RestLift - _pos.Y;
             float extra = Math.Max(0f, (Me.ShoulderH - itemH) - Me.ArmLen * 0.8f);
             _reachLean = Math.Clamp(extra / 0.9f, 0f, 1f) * (it.TwoHanded ? 0.85f : 0.75f);
             _reachCrouch = Math.Clamp((extra - 0.5f) / 0.8f, 0f, 1f);
@@ -1741,7 +1728,7 @@ namespace HeroWorldDemo
             {
                 var at = centre + side * (i * 0.7f);
                 _debris.Add(new Debris { P = at, C = new Color(230, 70, 60), Size = 0.2f, Life = 12f, MaxLife = 12f, Gravity = true, Air = false, Ball = true, Mass = 0.5f, Area = 0.1f,
-                    Phys = _phys.Create(BodySpec.Sphere(0.2f, at) with { Mass = 0.5f, Material = MaterialId("rubber"), Expendable = true, AngularDamping = 0.3f }) });
+                    Phys = _phys.Create(BodySpec.Sphere(0.2f, at) with { Mass = 0.5f, Displacement = 4f / 3f * MathF.PI * 0.008f, Material = MaterialId("rubber"), Expendable = true, AngularDamping = 0.3f }) });
             }
         }
 
@@ -1928,7 +1915,7 @@ namespace HeroWorldDemo
                 var o = new Vector3((_rng.NextFloat() - 0.5f) * 0.6f, 0.2f + _rng.NextFloat() * 0.5f, (_rng.NextFloat() - 0.5f) * 0.6f);
                 if (_debris.Count >= 160) DropDebris(0);
                 var at = CampPos + o;
-                var scrap = _phys.Create(BodySpec.Sphere(0.07f, at) with { Mass = 0.004f, Expendable = true, LinearDamping = 0.2f, AngularDamping = 0.5f });
+                var scrap = _phys.Create(BodySpec.Sphere(0.07f, at) with { Mass = 0.004f, DragArea = 0.04f, Expendable = true, LinearDamping = 0.2f, AngularDamping = 0.5f });
                 _debris.Add(new Debris { P = at, V = Vector3.Zero, C = new Color(238, 232, 214), Size = 0.07f, Life = 30f, MaxLife = 30f, Gravity = true, Air = true, Mass = 0.004f, Area = 0.04f, Phys = scrap });
             }
         }
@@ -2138,7 +2125,7 @@ namespace HeroWorldDemo
                 Matrix world = lying ? Matrix.CreateTranslation(-it.BoxCentre) * Matrix.CreateScale(Scale) * Matrix.CreateFromQuaternion(_phys.GetOrientation(it.Rest)) * Matrix.CreateTranslation(_phys.GetPosition(it.Rest))
                     : it == _held ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * _heldWorld
                     : thrown != null ? Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationX(thrown.Spin) * Matrix.CreateRotationY(thrown.Heading) * Matrix.CreateTranslation(thrown.Pos)
-                    : Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationY(it.Heading) * Matrix.CreateTranslation(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + it.RestLift, it.Source.Z);
+                    : Matrix.CreateTranslation(-it.Part.PivotInMesh) * Matrix.CreateScale(Scale) * Matrix.CreateRotationY(it.Heading) * Matrix.CreateTranslation(it.Source.X, RestBase(it) + it.RestLift, it.Source.Z);
                 VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
                 GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, it.Part.Vertices, 0, it.Part.VertexCount, it.Part.Indices, 0, it.Part.Indices.Length / 3);
             }
