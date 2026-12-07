@@ -327,5 +327,5 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - Crater: below the surface only inside the bowl, so it can still be climbed out of; above it, within the crater radius. Soil layers shield each other, so the demo's power is 20.
 - Heat: a pool of four `PointHeat`s fading over one second.
 - Hero World: the grenade uses it (the demo's own crater, rim fire and pushing are gone); the chain respects cover; the tree comes down where its trunk is blown out. New in play: the hero can catch fire from a blast within 1.8, and stone mostly survives.
+- Cover test (2026-12-07): the map is now 64 x 64, with a stone and a wooden wall at the south end, a spare grenade behind each, and K for a blast 1.5 in front of the nearer wall. Cover for the chain is judged before the blast breaks anything, as the engine already does for bodies and the hero.
 - Not built: the blast back package (decision 9), severing, water attenuating a blast; the side-scroller keeps `VoxelWorld.Explode`.
-

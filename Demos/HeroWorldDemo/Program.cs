@@ -44,12 +44,14 @@ namespace HeroWorldDemo
         const int PoolSillZ = 42, PoolSillBed = 3;                   // the stream ends in a sill; the pool behind it (z 24 to 41) is hip-deep
         const int CampX = 20, CampZ = 24;                       // the campfire (voxel indices), on the grass between the start and the stairs
         const int StreamX = 8, StreamHalfWidth = 4;   // the stream runs north to south (along z) through the west side
+        const int MapSize = 64;                                     // voxels along x and z (the world above)
         const float CrateRadius = 0.4f;
+        const int WallZ = 53, WallHeight = 4, StoneWallX = 20, WoodWallX = 31, WallLength = 6;   // two walls to test blast cover, on the open ground at the south end (voxel indices)
         const int ChairX = 38, ChairZ = 32;                                         // seat centre voxel; the chair faces west (-X)
 
         sealed class Item
         {
-            public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun; public float Mass = 1f;      // kilograms: the rigid body it becomes when thrown
+            public string Id; public bool InBlast; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun; public float Mass = 1f;      // kilograms: the rigid body it becomes when thrown
             public Vector3? UseCells; public float UsePitch; public bool TwoHanded; public bool Chops; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float HomeHeading = 0.6f, Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
             public PhysicsBody Rest; public Vector3 BoxCentre, BoxHalf;   // an item is a rigid body while it lies in the world
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
@@ -160,11 +162,11 @@ namespace HeroWorldDemo
         KeyboardState _prev;
         string _message = ""; int _messageTicks;
         int _ballAt = -1;
-        float _stopX = float.NaN; int _exitAt = -1; float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold; bool _wetStairs, _soapStairs, _runFlag; int _scrapsAt = -1; float _speedMul = 1f;
+        float _stopX = float.NaN; int _exitAt = -1; float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold; bool _wetStairs, _soapStairs, _runFlag; int _scrapsAt = -1, _wallBlastAt = -1; float _speedMul = 1f;
 
         protected override string Title => "BTTYEngine Hero World Demo";
         protected override Color ClearColor => new Color(150, 195, 235);
-        protected override VoxelWorld CreateWorld() => new VoxelWorld(3, 2, 3);     // 48 x 32 x 48 voxels
+        protected override VoxelWorld CreateWorld() => new VoxelWorld(4, 2, 4);     // 64 x 32 x 64 voxels
         public HeroWorldDemoGame(string[] args) : base(args) { }
 
         protected override bool HandleArg(string arg, Func<string> next)
@@ -185,6 +187,7 @@ namespace HeroWorldDemo
             if (arg == "--wet-stairs") { _wetStairs = true; return true; }         // keep the stairs wet (water lowers their grip; a fast footfall on them slips)
             if (arg == "--speed") { _speedMul = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }   // walking speed multiplier (a test aid: there is no run yet)
             if (arg == "--balls-at") { _ballAt = int.Parse(next()); return true; }               // drop the bouncy balls at this frame (the Y key, for tests)
+            if (arg == "--wall-blast") { _wallBlastAt = int.Parse(next()); return true; }   // set off the test blast by the nearest wall at this frame (the K key, for tests)
             if (arg == "--scraps") { _scrapsAt = int.Parse(next()); return true; }   // drop paper scraps over the campfire at this frame (the P key, for tests)
             if (arg == "--run") { _runFlag = true; return true; }                 // run all the time (Shift runs)
             if (arg == "--soap-stairs") { _soapStairs = true; return true; }       // keep the stairs soapy (grip lower still)
@@ -299,7 +302,7 @@ namespace HeroWorldDemo
             _fluid.ClearSources(); _fluid.ClearDrains();
             _fluid.AddSource(StreamX, StreamBed(StreamX, 2) + 1, 2, 80);
             for (int dx = -StreamHalfWidth + 1; dx <= StreamHalfWidth - 1; dx++)                 // drains across the whole channel at the south end, so it never floods
-                for (int z = 45; z <= 47; z++) _fluid.AddDrain(StreamX + dx, StreamBed(StreamX + dx, z) + 1, z);
+                for (int z = MapSize - 3; z < MapSize; z++) _fluid.AddDrain(StreamX + dx, StreamBed(StreamX + dx, z) + 1, z);
             // The pool behind the sill starts full (it would take minutes to fill from the source), up to the sill's height.
             for (int z = 24; z < PoolSillZ; z++)
                 for (int x = StreamX - 3; x <= StreamX + 3; x++)
@@ -378,7 +381,7 @@ namespace HeroWorldDemo
             StartStream();
             for (int i = 0; i < _warmup; i++) Clock.Advance(1.0 / 60.0);        // 20 s: let the stream fill and flow before the player arrives
             if (_waterReport)
-                for (int z = 0; z < 48; z += 2)
+                for (int z = 0; z < MapSize; z += 2)
                 {
                     var sb = new System.Text.StringBuilder($"z{z,2} bed {StreamBed(StreamX, z)}:");
                     for (int dx = -5; dx <= 16; dx++) { int tot = 0; for (int y = 0; y < 10; y++) tot += _fluid.Level(StreamX + dx, y, z); sb.Append($" {tot * 100 / FluidSim.MaxLevel,4}"); }
@@ -406,6 +409,13 @@ namespace HeroWorldDemo
             for (int g = 0; g < 3; g++)
             {
                 AddItem("grenade" + (g + 1), "weapon.grenade.frag", 11.6f + 0.55f * g, 19.2f - 0.3f * g, 0f, 0f, false, grenadePart, ("grip_r", new Vector3(0, 0, 0)));
+                _items[_items.Count - 1].Grenade = true;
+            }
+            // One more behind each wall: cover decides whether a blast on the near side sets it off.
+            for (int g = 0; g < 2; g++)
+            {
+                int wallX = g == 0 ? StoneWallX : WoodWallX;
+                AddItem("grenade" + (g + 4), "weapon.grenade.frag", (wallX + (WallLength - 1) * 0.5f) * Voxel.SIZE, (WallZ + 1.6f) * Voxel.SIZE, 0f, 0f, false, grenadePart, ("grip_r", new Vector3(0, 0, 0)));
                 _items[_items.Count - 1].Grenade = true;
             }
             // A treasure chest: an iron-bound strongbox with a domed lid, gold corner studs and a lock. Metal, so it does not burn, and it sinks. It is
@@ -563,7 +573,7 @@ namespace HeroWorldDemo
         void BuildScene()
         {
             var rng = new Random(7);
-            for (int x = 0; x < 48; x++) for (int z = 0; z < 48; z++)
+            for (int x = 0; x < MapSize; x++) for (int z = 0; z < MapSize; z++)
             {
                 int j = rng.Next(-8, 9);
                 int bedTop = StreamBed(x, z);
@@ -591,6 +601,15 @@ namespace HeroWorldDemo
             for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) Put(CampX + dx, GroundTop, CampZ + dz, new Color(150, 148, 140), new Color(110, 108, 100), "stone");
             var log = new Color(96, 62, 34);
             for (int d = -1; d <= 1; d++) { Put(CampX + d, GroundTop + 1, CampZ, log); Put(CampX, GroundTop + 1, CampZ + d, log); _blocked.Add((CampX + d, CampZ)); _blocked.Add((CampX, CampZ + d)); }
+            // Cover to test blasts against: a stone wall and a wooden one, each one voxel thick.
+            for (int i = 0; i < WallLength; i++)
+                for (int y = GroundTop + 1; y <= GroundTop + WallHeight; y++)
+                {
+                    int shade = ((i + y) & 1) == 0 ? 0 : 14;
+                    Put(StoneWallX + i, y, WallZ, new Color(92 - shade, 92 - shade, 96 - shade), new Color(70 - shade, 70 - shade, 76 - shade), "stone");
+                    int plank = (i & 1) == 0 ? 0 : 16;
+                    Put(WoodWallX + i, y, WallZ, new Color(120 - plank, 84 - plank, 50 - plank), new Color(96 - plank, 64 - plank, 36 - plank), "wood");
+                }
             BuildThroneBlocks();
         }
 
@@ -722,7 +741,7 @@ namespace HeroWorldDemo
         bool Walkable(float wx, float wz, float fromGround)
         {
             int ix = (int)MathF.Round(wx / Voxel.SIZE), iz = (int)MathF.Round(wz / Voxel.SIZE);
-            if (ix < 1 || iz < 1 || ix > 46 || iz > 46) return false;
+            if (ix < 1 || iz < 1 || ix > MapSize - 2 || iz > MapSize - 2) return false;
             if (_blocked.Contains((ix, iz))) return false;
             return ColumnTop(ix, iz) - fromGround <= MaxStep;
         }
@@ -770,6 +789,7 @@ namespace HeroWorldDemo
             // B wets the stairs, N makes them soapy, V dries them (and stops the keeping-wet). Wet and soap are kept topped up so they last while testing.
             // P drops paper scraps above the campfire (light: the hot air carries them up). A scrap is 4 grams and 20 cm across; the crates are heavy and stay put.
             if (Pressed(Keys.P) || (_scrapsAt >= 0 && _frame == _scrapsAt)) SpawnScraps();
+            if (Pressed(Keys.K) || (_wallBlastAt >= 0 && _frame == _wallBlastAt)) WallBlast();
             if (Pressed(Keys.B)) { _wetStairs = true; _soapStairs = false; CoatStairs("water"); Say("stairs: wet (B wet, N soap, V dry)"); }
             if (Pressed(Keys.N)) { _wetStairs = true; _soapStairs = true; CoatStairs("water"); CoatStairs("soap"); Say("stairs: soapy"); }
             if (Pressed(Keys.V)) { _wetStairs = false; _soapStairs = false; CoatStairs(null); Say("stairs: dry"); }
@@ -1030,7 +1050,7 @@ namespace HeroWorldDemo
 
         // ---------------------------------------------------------------- grenades, explosions, debris
 
-        sealed class Grenade { public Vector3 Pos, Vel; public float Fuse, Spin, Beep; public PhysicsBody Phys; }
+        sealed class Grenade { public bool InBlast; public Vector3 Pos, Vel; public float Fuse, Spin, Beep; public PhysicsBody Phys; }
         sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air, Ball, Ripple; public float Mass, Area; public PhysicsBody Phys; }       // Air: carried by the moving air (hot air above a fire, wind)
         readonly List<Grenade> _grenades = new List<Grenade>();
         readonly List<Debris> _debris = new List<Debris>();
@@ -1282,25 +1302,44 @@ namespace HeroWorldDemo
 
         // The blast: a bowl carved into the terrain around the grenade (the Wildfire dig, scaled up), debris and smoke, fire on the rim, a push on crates
         // and on the hero, and a flash of light. The bowl is a cone so every step down is at most one voxel and the hero can climb back out.
+        // K: a blast at a fixed spot in front of whichever test wall is nearer, so cover can be tried without having to land a throw.
+        void WallBlast()
+        {
+            float stone = (StoneWallX + (WallLength - 1) * 0.5f) * Voxel.SIZE, wood = (WoodWallX + (WallLength - 1) * 0.5f) * Voxel.SIZE;
+            float x = Math.Abs(_pos.X - stone) <= Math.Abs(_pos.X - wood) ? stone : wood, z = WallZ * Voxel.SIZE - 1.5f;
+            Explode(new Vector3(x, HeightAt(x, z) + 0.16f, z));
+        }
+
         // A blast sets off the grenades near it, a moment apart, so a pile goes off as a chain: lying ones become live, live ones lose their fuse.
         // Cover shields them, and one held in the hand is left alone.
         const float ChainRadius = 2.8f;
-        void SetOffGrenades(BlastDef blast, Vector3 p)
+
+        Vector3 GrenadeAt(Item it) => !it.Rest.IsNone && _phys.IsAlive(it.Rest) ? _phys.GetPosition(it.Rest) : new Vector3(it.Source.X, it.Source.Y, it.Source.Z);
+
+        // Which grenades the blast gets to. Asked before it goes off, so a wall it is about to break still counts as cover.
+        void MarkGrenades(BlastDef blast, Vector3 p)
+        {
+            var centre = p + new Vector3(0f, 0.15f, 0f);
+            bool Reached(Vector3 at) => Vector3.Distance(at, p) < ChainRadius && _blast.Exposure(blast, centre, at) > 0f;
+            foreach (var g in _grenades) g.InBlast = Reached(g.Pos);
+            foreach (var it in _items) it.InBlast = it.Grenade && !it.Spent && it != _held && Reached(GrenadeAt(it));
+        }
+
+        void SetOffGrenades(Vector3 p)
         {
             foreach (var g in _grenades)
-                if (Vector3.Distance(g.Pos, p) < ChainRadius) g.Fuse = Math.Min(g.Fuse, _rng.NextFloat(0.08f, 0.22f));
+                if (g.InBlast) g.Fuse = Math.Min(g.Fuse, _rng.NextFloat(0.08f, 0.22f));
             foreach (var it in _items)
             {
-                if (!it.Grenade || it.Spent || it == _held) continue;
-                var at = !it.Rest.IsNone && _phys.IsAlive(it.Rest) ? _phys.GetPosition(it.Rest) : new Vector3(it.Source.X, it.Source.Y, it.Source.Z);
+                if (!it.InBlast) continue;
+                var at = GrenadeAt(it);                      // the blast may just have thrown it
                 var away = at - p; float d = away.Length();
-                if (d >= ChainRadius || _blast.Exposure(blast, p + new Vector3(0f, 0.15f, 0f), at) <= 0f) continue;     // cover protects them
                 if (!it.Rest.IsNone && _phys.IsAlive(it.Rest)) _phys.Remove(it.Rest);
                 it.Rest = default;
                 for (int i = _thrown.Count - 1; i >= 0; i--)
                     if (_thrown[i].It == it) { if (_phys.IsAlive(_thrown[i].Phys)) _phys.Remove(_thrown[i].Phys); _thrown.RemoveAt(i); }
                 if (_picking && _pickItem == it) { _pickPhase = PickPhase.None; _reachW = 0f; }
-                var vel = ((d < 0.01f ? Vector3.UnitY : away / d) * 3f + new Vector3(0f, 2.5f, 0f)) * (1f - d / ChainRadius);
+                var vel = ((d < 0.01f ? Vector3.UnitY : away / d) * 3f + new Vector3(0f, 2.5f, 0f)) * Math.Max(0f, 1f - d / ChainRadius);
                 var from = at + new Vector3(0f, 0.05f, 0f);
                 _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = _rng.NextFloat(0.1f, 0.3f), Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, Material = MaterialId("steel"), Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
                 _grenadePart = it.Part;
@@ -1313,10 +1352,14 @@ namespace HeroWorldDemo
         void Explode(Vector3 p)
         {
             _defs.TryBlast("frag", out var frag);
-            var knock = _blast.KnockOn(frag, p, _pos + new Vector3(0f, 1.4f, 0f), _who == 0 ? 75f : 30f);       // asked before the cover is blown away
+            var chest = _pos + new Vector3(0f, 1.4f, 0f);
+            var knock = _blast.KnockOn(frag, p, chest, _who == 0 ? 75f : 30f);       // both asked before the cover is blown away
+            float reached = _blast.Exposure(frag, p + new Vector3(0f, 0.15f, 0f), chest);
+            bool near = Vector3.Distance(p, chest) < frag.Radius;
             int cx = (int)MathF.Round(p.X / Voxel.SIZE), cz = (int)MathF.Round(p.Z / Voxel.SIZE);
+            MarkGrenades(frag, p);
             int removed = _blast.Detonate(frag, p);
-            SetOffGrenades(frag, p);
+            SetOffGrenades(p);
             SettleTree();
             // Fireball and smoke.
             for (int i = 0; i < 26; i++)
@@ -1327,6 +1370,8 @@ namespace HeroWorldDemo
             for (int i = 0; i < 14; i++)
                 SpawnDebris(p + new Vector3(0, 0.3f, 0), new Vector3(_rng.NextFloat(-0.8f, 0.8f), _rng.NextFloat(0.8f, 2.2f), _rng.NextFloat(-0.8f, 0.8f)), new Color(70, 68, 66), _rng.NextFloat(0.14f, 0.24f), _rng.NextFloat(1.0f, 1.8f), false);
             if (!_sitting) _knock += knock;
+            if (near) Say($"blast: {reached * 100f:0}% reached the hero");
+            if (_trace) Console.WriteLine($"hero exposure {reached:0.00} near {near}");
             _flash = 1f; _flashPos = p + new Vector3(0, 0.4f, 0);
             Telemetry.Event("explosion", $"{cx},{cz} removed {removed} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00}");
             if (_trace) Console.WriteLine($"explosion f{_frame} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00} removed {removed}");
@@ -1542,7 +1587,7 @@ namespace HeroWorldDemo
             _run.Reset();
             if (_sitPhase != SitPhase.None) { _sitPhase = SitPhase.None; _sitS = 0f; _flags.Remove("seated"); _flags.Add("standing"); }
             _held = null; _flags.Add("handsFree"); _pickPhase = PickPhase.None; _reachW = 0f;
-            for (int x = 0; x < 48; x++) for (int y = 0; y < 32; y++) for (int z = 0; z < 48; z++)
+            for (int x = 0; x < World.X_SIZE; x++) for (int y = 0; y < World.Y_SIZE; y++) for (int z = 0; z < World.Z_SIZE; z++)
                 if (World.GetVoxel(x, y, z).Active) World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0);
             _tint.Clear(); _adapter.Clear(_fire); _fire.Reset();
             if (_torchEmitter != null) { _fire.RemoveEmitter(_torchEmitter); _torchEmitter = null; }
@@ -2207,6 +2252,7 @@ namespace HeroWorldDemo
             yield return "C = Adult / child";
             yield return "L = Foot lock on / off";
             yield return "Y = Drop bouncy balls";
+            yield return "K = Test blast by a wall";
             yield return "R = Reload";
             yield return "BACKSPACE = Reset world";
         }
