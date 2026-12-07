@@ -5,13 +5,14 @@
     "movement.stairs.up", "movement.stairs.down",
     "interact.sit", "interact.stand", "interact.push",
     "tool.light", "tool.ignite", "tool.chop", "weapon.throw",
-    "carry.heavy", "movement.burdened"
+    "carry.heavy", "movement.burdened",
+    "reaction.stumble"
   ],
   // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them. A condition names a flag that must be
   // set ("grounded") or, with a leading "!", one that must not be set ("!seated"). Items name only what actually blocks them, so a held gun works
   // standing, walking or sitting.
   // Weapons set requiresContact: they grant their capabilities only while the character is holding them (picking up and dropping are baseline abilities).
-  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet", "burdened" ],
+  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet", "burdened", "staggered" ],
 
   "packages": [
     {
@@ -131,6 +132,22 @@
       "capabilities": [
         { "capabilityId": "interact.sit",   "conditions": ["grounded", "!seated", "!burdened"], "animationTags": ["sit_down"], "ikHints": { "hips": "seat", "hands": "armrests" } },
         { "capabilityId": "interact.stand", "conditions": ["seated"],              "animationTags": ["stand_up"] }
+      ]
+    },
+    {
+      // Given to a character a blast reaches, for as long as they are reeling, then taken away. The numbers are the stumble's tuning (see BlastStumble):
+      // the knock speed that staggers and that stumbles hard, how long each lasts, the lean, the knees and the catching steps.
+      "id": "reaction.blast",
+      "displayName": "Blown back",
+      "sourceKind": "environment",
+      "priority": 50,
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1.0, "exitRadius": 2.0 },
+      "evictionRules": { "lingerSeconds": 0.0 },
+      "params": { "lightSpeed": 0.6, "hardSpeed": 3.0, "lightSeconds": 0.55, "hardSeconds": 1.1, "lightControl": 0.5, "lean": 0.42, "crouch": 0.35,
+                  "stepTrigger": 0.25, "stepSeconds": 0.15, "stepLift": 0.18 },
+      "capabilities": [
+        { "capabilityId": "reaction.stumble", "conditions": ["staggered"] }
       ]
     }
   ]

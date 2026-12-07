@@ -341,3 +341,10 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - So near a blast paper reacts far more than a grenade, near the edge paper still stirs where a grenade does not move, and heavy crates hardly shift. A grenade set off by the chain keeps the push the blast gave it. Things drawn much larger than their weight (the demo grenade) set `DragArea` to a realistic one.
 - Characters are unchanged (`KnockOn`, from `knock` and mass).
 
+### Blast back: the stumble (built 2026-12-07)
+- Owner: the reaction is a stumble backwards, staying on the feet (no launch or knock down for now); a hard one drops what is held; someone seated stays seated.
+- Only characters have it. Loose objects react through the physics push, voxels by their material; the package never touches them.
+- `BlastStumble` (`Animation/`, a layer like `PatDown`): the knock speed from `BlastCoupler.KnockOn` gives nothing, a light stagger or a hard stumble; it carries the body (the game moves it, so walls stop it), leans the trunk, flings the free arms and takes catching steps with the leg solvers, with planted feet held still.
+- Package `reaction.blast` grants `reaction.stumble` while the `staggered` flag is set; its `params` are the tuning. The game adds it as a source on the character and removes it when the stumble ends.
+- Hero World: control is lost for the first half of a hard stumble and halved in a stagger. Not built: being thrown off the ground, ragdoll, falling, reactions for other kinds of character.
+
