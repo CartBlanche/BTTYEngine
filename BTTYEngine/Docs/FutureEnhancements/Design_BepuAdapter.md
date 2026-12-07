@@ -329,3 +329,10 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - Hero World: the grenade uses it (the demo's own crater, rim fire and pushing are gone); the chain respects cover; the tree comes down where its trunk is blown out. New in play: the hero can catch fire from a blast within 1.8, and stone mostly survives.
 - Cover test (2026-12-07): the map is now 64 x 64, with a stone and a wooden wall at the south end, a spare grenade behind each, and K for a blast 1.5 in front of the nearer wall. Cover for the chain is judged before the blast breaks anything, as the engine already does for bodies and the hero.
 - Not built: the blast back package (decision 9), severing, water attenuating a blast; the side-scroller keeps `VoxelWorld.Explode`.
+
+### P7 Hero World migration (built 2026-12-07)
+- Crates, thrown items, grenades and scraps had already moved to the adapter in earlier steps; this removed what was left behind: the unused `StepBall` mover and the air force on hand moved particles.
+- Still moved by hand, on purpose: sparks, chips, smoke and ripples (for the eye only, and more of them than the body cap allows) and the hero's own controller.
+- Fixed: the throne is a prop, so bodies had been passing through it since they moved to the adapter; six fixed (kinematic) boxes make it solid. Its spikes are left open.
+- Also since P5b: bullets wear down whatever the axe can cut (`VoxelCutter`, shared damage).
+

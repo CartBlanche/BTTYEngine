@@ -358,6 +358,7 @@ namespace HeroWorldDemo
             Clock.Add(_heat);
             _phys = new VoxelPhysics(World, _defs, null, Telemetry) { GripProbe = _grip, Fluid = _fluid, Air = _air };      // the engine floats, drags and blows the bodies
             _phys.Splashed += OnSplash;
+            BuildThroneBodies();
             _blast = new BlastCoupler(World, _phys, _defs, _chem, _heat);
             _blast.DebrisThrown += OnBlastDebris;
             Clock.Add(_blast);
@@ -631,7 +632,7 @@ namespace HeroWorldDemo
         static float PlateauSurface => PlateauTop * Voxel.SIZE + Voxel.HALF_SIZE;
         static Vector3 ThroneOrigin => new Vector3((ChairX - 0.5f) * Voxel.SIZE, PlateauSurface, ChairZ * Voxel.SIZE);
         readonly List<VoxelPart> _throneParts = new List<VoxelPart>();
-        readonly HashSet<long> _throneSolid = new HashSet<long>();     // every cell of the prop, so grenades, thrown things and bullets can hit it
+        readonly HashSet<long> _throneSolid = new HashSet<long>();     // every cell of the prop, so bullets can hit it
         static long TKey(int x, int y, int z) => ((long)(x + 1024) << 40) | ((long)(y + 1024) << 20) | (long)(z + 1024);
 
         static int Speckle(int x, int y, int z) { unchecked { int h = x * 73856093 ^ y * 19349663 ^ z * 83492791; h ^= h >> 13; h *= 1274126177; return (h ^ (h >> 16)) & 0x7fffffff; } }
@@ -718,6 +719,24 @@ namespace HeroWorldDemo
             }
             foreach (var key in cells.Keys) _throneSolid.Add(TKey(key.x, key.y, key.z));
             Telemetry.Event("throne", $"{cells.Count} cells in {_throneParts.Count} tiles");
+        }
+
+        // The throne is a prop, so the terrain colliders know nothing of it: a few fixed boxes (in prop cells) make it solid to rigid bodies. The seat, the two
+        // armrests, the tall middle of the back and its two lower sides; the spikes are left open. Bullets still test the exact cells (ThroneSolidAt).
+        void BuildThroneBodies()
+        {
+            void Solid(int x0, int x1, int y0, int y1, int z0, int z1)
+            {
+                var half = new Vector3(x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1) * (PropCell * 0.5f);
+                var centre = ThroneOrigin + new Vector3(x0 + x1, y0 + y1, z0 + z1) * (PropCell * 0.5f);
+                _phys.Create(BodySpec.Box(half, centre) with { Kinematic = true, Material = MaterialId("steel") });
+            }
+            Solid(0, 8, 0, SeatCellsH - 1, -7, 7);
+            Solid(-4, 12, 0, 9, 8, 14);
+            Solid(-4, 12, 0, 9, -14, -8);
+            Solid(9, 22, 0, 47, -18, 18);
+            Solid(9, 17, 0, 33, 19, 28);
+            Solid(9, 17, 0, 33, -28, -19);
         }
 
         void DrawThrone()
@@ -1013,7 +1032,7 @@ namespace HeroWorldDemo
                 else ThrowItem();
             }
             UpdateGrenades(dt); UpdateThrown(dt); UpdateDebris(dt); UpdateKnock(dt);
-            if (_trace && _ballAt >= 0 && _frame >= _ballAt) foreach (var d in _debris) if (d.Mass == 0.5f) { Console.WriteLine($"ball f{_frame} y {d.P.Y:0.000}"); break; }
+            if (_trace && _ballAt >= 0 && _frame >= _ballAt) foreach (var d in _debris) if (d.Ball) { Console.WriteLine($"ball f{_frame} y {d.P.Y:0.000}"); break; }
             _prev = k; _prevLeft = mouse.LeftButton; _prevRight = mouse.RightButton;
             if (_messageTicks > 0) _messageTicks--;
             _osmosis.CharacterPosition = _pos;
@@ -1057,7 +1076,7 @@ namespace HeroWorldDemo
         // ---------------------------------------------------------------- grenades, explosions, debris
 
         sealed class Grenade { public bool InBlast; public Vector3 Pos, Vel; public float Fuse, Spin, Beep; public PhysicsBody Phys; }
-        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air, Ball, Ripple; public float Mass, Area; public PhysicsBody Phys; }       // Air: carried by the moving air (hot air above a fire, wind)
+        sealed class Debris { public Vector3 P, V; public Color C; public float Size, Life, MaxLife; public bool Gravity, Air, Ball, Ripple; public PhysicsBody Phys; }       // With a body it follows the physics; without one it is only a particle for the eye. Air: a paper scrap
         readonly List<Grenade> _grenades = new List<Grenade>();
         readonly List<Debris> _debris = new List<Debris>();
         Vector3 _knock; float _flash; Vector3 _flashPos; VoxelPart _grenadePart;
@@ -1154,41 +1173,6 @@ namespace HeroWorldDemo
         {
             var o = ThroneOrigin;
             return _throneSolid.Contains(TKey((int)MathF.Round((p.X - o.X) / PropCell), (int)MathF.Round((p.Y - o.Y) / PropCell), (int)MathF.Round((p.Z - o.Z) / PropCell)));
-        }
-
-        // Moves a ball: gravity, optional drag, then pushes it out of solid voxels and out of the throne's cells along each axis from its six extreme points,
-        // bouncing by the restitution. Returns true when it rests on something below. Shared by grenades and thrown items.
-        bool StepBall(ref Vector3 pos, ref Vector3 vel, float radius, float dt, float drag, float restitution)
-        {
-            vel.Y -= 9.8f * dt;
-            if (drag > 0f) vel *= MathF.Exp(-drag * dt);
-            pos += vel * dt; bool ground = false;
-            var o = ThroneOrigin; float[] origin = { o.X, o.Y, o.Z };
-            for (int pass = 0; pass < 2; pass++)
-                for (int axis = 0; axis < 6; axis++)
-                {
-                    int sign = (axis & 1) == 0 ? 1 : -1, a = axis >> 1;
-                    float[] cc = { pos.X, pos.Y, pos.Z }; cc[a] += sign * radius;
-                    float face; bool solid = false;
-                    int vx = (int)MathF.Round(cc[0] / Voxel.SIZE), vy = (int)MathF.Round(cc[1] / Voxel.SIZE), vz = (int)MathF.Round(cc[2] / Voxel.SIZE);
-                    if (vx >= 0 && vy >= 0 && vz >= 0 && vx < World.X_SIZE && vy < World.Y_SIZE && vz < World.Z_SIZE && World.GetVoxel(vx, vy, vz).Active)
-                    { int[] v = { vx, vy, vz }; face = v[a] * Voxel.SIZE - sign * Voxel.HALF_SIZE; solid = true; }
-                    else
-                    {
-                        int tx = (int)MathF.Round((cc[0] - o.X) / PropCell), ty = (int)MathF.Round((cc[1] - o.Y) / PropCell), tz = (int)MathF.Round((cc[2] - o.Z) / PropCell);
-                        int[] t = { tx, ty, tz };
-                        if (!_throneSolid.Contains(TKey(tx, ty, tz))) continue;
-                        face = origin[a] + t[a] * PropCell - sign * PropCell * 0.5f; solid = true;
-                    }
-                    if (!solid) continue;
-                    float pen = (cc[a] - face) * sign;
-                    if (pen <= 0f) continue;
-                    float[] pp = { pos.X, pos.Y, pos.Z }, vv = { vel.X, vel.Y, vel.Z };
-                    pp[a] -= sign * pen; if (vv[a] * sign > 0f) vv[a] = -vv[a] * restitution;
-                    if (a == 1 && sign < 0) ground = true;
-                    pos = new Vector3(pp[0], pp[1], pp[2]); vel = new Vector3(vv[0], vv[1], vv[2]);
-                }
-            return ground;
         }
 
         void UpdateGrenades(float dt)
@@ -1306,8 +1290,6 @@ namespace HeroWorldDemo
             }
         }
 
-        // The blast: a bowl carved into the terrain around the grenade (the Wildfire dig, scaled up), debris and smoke, fire on the rim, a push on crates
-        // and on the hero, and a flash of light. The bowl is a cone so every step down is at most one voxel and the hero can climb back out.
         // K: a blast at a fixed spot in front of whichever test wall is nearer, so cover can be tried without having to land a throw.
         void WallBlast()
         {
@@ -1406,7 +1388,6 @@ namespace HeroWorldDemo
                     continue;
                 }
                 if (d.Gravity) d.V.Y -= 9.8f * dt;
-                if (d.Air) d.V += AirCoupler.Evaluate(_air, d.P, d.V, d.Mass, d.Area, 1f, dt) * dt;
                 d.P += d.V * dt;
                 if (d.Ripple && WaterSurfaceAt(d.P.X, d.P.Z) < 0f) { DropDebris(i); continue; }      // a ring stops at the bank
                 if (d.Gravity)
@@ -1792,7 +1773,7 @@ namespace HeroWorldDemo
             for (int i = -1; i <= 1; i++)
             {
                 var at = centre + side * (i * 0.7f);
-                _debris.Add(new Debris { P = at, C = new Color(230, 70, 60), Size = 0.2f, Life = 12f, MaxLife = 12f, Gravity = true, Air = false, Ball = true, Mass = 0.5f, Area = 0.1f,
+                _debris.Add(new Debris { P = at, C = new Color(230, 70, 60), Size = 0.2f, Life = 12f, MaxLife = 12f, Gravity = true, Ball = true,
                     Phys = _phys.Create(BodySpec.Sphere(0.2f, at) with { Mass = 0.5f, Displacement = 4f / 3f * MathF.PI * 0.008f, Material = MaterialId("rubber"), Expendable = true, AngularDamping = 0.3f }) });
             }
         }
@@ -1992,7 +1973,7 @@ namespace HeroWorldDemo
                 if (_debris.Count >= MaxDebris) DropDebris(0);
                 var at = CampPos + o;
                 var scrap = _phys.Create(BodySpec.Sphere(0.07f, at) with { Mass = 0.004f, DragArea = 0.04f, Expendable = true, LinearDamping = 0.2f, AngularDamping = 0.5f });
-                _debris.Add(new Debris { P = at, V = Vector3.Zero, C = new Color(238, 232, 214), Size = 0.07f, Life = 30f, MaxLife = 30f, Gravity = true, Air = true, Mass = 0.004f, Area = 0.04f, Phys = scrap });
+                _debris.Add(new Debris { P = at, V = Vector3.Zero, C = new Color(238, 232, 214), Size = 0.07f, Life = 30f, MaxLife = 30f, Gravity = true, Air = true, Phys = scrap });
             }
         }
 
