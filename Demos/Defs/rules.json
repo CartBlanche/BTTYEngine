@@ -25,8 +25,21 @@
     { "id": "petrol-straw", "source": "petrol", "target": "straw", "effect": "soak", "factor": 3 },
 
     // Rule 2: elements change elements.
-    { "id": "water-fire",  "source": "water", "target": "fire",  "effect": "extinguish" }
+    { "id": "water-fire",  "source": "water", "target": "fire",  "effect": "extinguish" },
+
+    // What a spark can light (chance x the material's flammability, tried once per strike): dry grass and straw readily, green grass, wood and cloth rarely.
+    { "id": "spark-dry_grass", "source": "spark", "target": "dry_grass", "effect": "ignite", "chance": 0.9 },
+    { "id": "spark-straw", "source": "spark", "target": "straw", "effect": "ignite", "chance": 0.9 },
+    { "id": "spark-grass", "source": "spark", "target": "grass", "effect": "ignite", "chance": 0.1 },
+    { "id": "spark-wood",  "source": "spark", "target": "wood",  "effect": "ignite", "chance": 0.1 },
+    { "id": "spark-cloth", "source": "spark", "target": "cloth", "effect": "ignite", "chance": 0.1 }
 
     // Rule 3 (materials never change materials) is enforced by the loader: a rule whose source is a material is an error.
+  ],
+
+  // Hard strikes that throw off an element. Neither material changes: the element thrown off then follows the rules above.
+  "impacts": [
+    { "between": ["steel", "stone"], "emits": "spark", "minSpeed": 3, "chance": 0.7, "reach": 2 },
+    { "between": ["steel", "steel"], "emits": "spark", "minSpeed": 3, "chance": 0.5, "reach": 1 }
   ]
 }

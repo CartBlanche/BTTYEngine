@@ -306,6 +306,51 @@ namespace BTTYEngine.Chemistry
             if (!had) _order.Add(key);
         }
 
+        /// <summary>
+        /// A brief element (a spark) scatters from a point: every exposed cell within <paramref name="reach"/> voxels that has an ignite rule for it may catch,
+        /// with the rule's chance x the material's flammability x any accelerant, and starts burning as <see cref="HeatElement"/>. Unlike <see cref="Apply"/> it is weak:
+        /// nothing wet, or in or beside water, ever catches. Returns how many cells caught.
+        /// </summary>
+        public int Strike(byte element, int x, int y, int z, int reach, ref SimRng rng)
+        {
+            if (element == 0 || element > _db.Elements.Count || !_db.TryElement(HeatElement, out var heat)) return 0;
+            int lit = 0;
+            for (int cy = y - reach; cy <= y + reach; cy++)
+                for (int cz = z - reach; cz <= z + reach; cz++)
+                    for (int cx = x - reach; cx <= x + reach; cx++)
+                    {
+                        if (cx < 0 || cy < 0 || cz < 0 || cx >= _world.X_SIZE || cy >= _world.Y_SIZE || cz >= _world.Z_SIZE) continue;
+                        var v = _world.GetVoxel(cx, cy, cz);
+                        if (!v.Active || v.Material == 0) continue;
+                        float rule = _igniteChance[element, v.Material];
+                        if (rule <= 0f || !Exposed(cx, cy, cz)) continue;
+                        long key = Key(cx, cy, cz);
+                        _cells.TryGetValue(key, out var cell);
+                        if (cell.Fire != 0 || cell.Wet > 0) continue;
+                        if (Fluid != null && (Fluid.WaterLevel(cx, cy, cz) > 0 || FindAdjacentWater(cx, cy, cz, out _, out _, out _))) continue;
+                        float accel = cell.Fuel == 0 ? 1f : 1f + (cell.Factor - 1f) * cell.Fuel / 255f;
+                        if (!rng.Chance(rule * _db.Material(v.Material).Flammability * accel)) continue;
+                        cell.Fire = heat.Id; cell.BurnLeft = Math.Max(1, _db.Material(v.Material).BurnTicks);
+                        TotalIgnitions++; _tel?.Count("chem.ignitions");
+                        Store(key, cell);
+                        BurningChanged?.Invoke(cx, cy, cz, true);
+                        lit++;
+                    }
+            return lit;
+        }
+
+        // A spark flies through air: a cell with solid voxels on all six sides cannot be reached.
+        bool Exposed(int x, int y, int z)
+        {
+            for (int d = 0; d < 6; d++)
+            {
+                int nx = x + Dx[d], ny = y + Dy[d], nz = z + Dz[d];
+                if (nx < 0 || ny < 0 || nz < 0 || nx >= _world.X_SIZE || ny >= _world.Y_SIZE || nz >= _world.Z_SIZE) continue;
+                if (!_world.GetVoxel(nx, ny, nz).Active) return true;
+            }
+            return false;
+        }
+
         /// <summary>An element acts on a body from outside: fire ignites it (rule 1), water wets it or puts it out (rules 1 and 2). Chance is skipped.</summary>
         public bool ApplyToBody(string element, ChemistryBody body)
         {

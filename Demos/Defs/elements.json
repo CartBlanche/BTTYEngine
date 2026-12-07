@@ -3,6 +3,8 @@
     { "id": "fire",  "tags": ["hot"], "plume": { "speed": 4, "height": 1.2, "radius": 0.5, "countFull": 4, "turbulence": 0.5 }, "radiant": { "radius": 3.5, "scale": 0.35 } },
     { "id": "water", "tags": ["wet"] },
     { "id": "petrol", "tags": ["liquid", "accelerant"] },
-    { "id": "soap",  "tags": ["liquid", "slippery"] }
+    { "id": "soap",  "tags": ["liquid", "slippery"] },
+    // spark: thrown off by a hard strike (see "impacts" in rules.json). Brief and weak: it never lights anything wet.
+    { "id": "spark", "tags": ["hot"] }
   ]
 }

@@ -10,6 +10,7 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("materials")] public List<MaterialEntry> Materials { get; set; }
         [JsonPropertyName("rules")] public List<RuleEntry> Rules { get; set; }
         [JsonPropertyName("fluids")] public List<FluidEntry> Fluids { get; set; }
+        [JsonPropertyName("impacts")] public List<ImpactEntry> Impacts { get; set; }
     }
 
     public sealed class ElementEntry
@@ -93,6 +94,18 @@ namespace BTTYEngine.Defs
         /// <summary>Resistance to a body moving through it, per second. Higher settles floating bodies sooner.</summary>
         [JsonPropertyName("linearDrag")] public float LinearDrag { get; set; } = 2.5f;
         [JsonPropertyName("angularDrag")] public float AngularDrag { get; set; } = 1.5f;
+    }
+
+    /// <summary>A hard hit between two materials throws off an element (steel on stone throws a spark). The materials are not changed; ordinary rules say what the element then does.</summary>
+    public sealed class ImpactEntry
+    {
+        [JsonPropertyName("between")] public List<string> Between { get; set; }
+        [JsonPropertyName("emits")] public string Emits { get; set; }
+        /// <summary>Closing speed (m/s) the hit needs. The physics reports no hit below its own threshold.</summary>
+        [JsonPropertyName("minSpeed")] public float MinSpeed { get; set; }
+        [JsonPropertyName("chance")] public float Chance { get; set; } = 1f;
+        /// <summary>How many voxels from the contact the element scatters (0 to 4).</summary>
+        [JsonPropertyName("reach")] public int Reach { get; set; } = 1;
     }
 
     public sealed class RuleEntry

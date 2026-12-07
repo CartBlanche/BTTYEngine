@@ -349,6 +349,9 @@ namespace HeroWorldDemo
             Clock.Add(_heat);
             _phys = new VoxelPhysics(World, _defs, null, Telemetry) { GripProbe = _grip };
             Clock.Add(_phys);           // after water, chemistry and air: it reads what they settled this tick
+            var strikes = new ChemistryImpactCoupler(_phys, _chem, _defs);
+            strikes.Struck += OnStrike;
+            Clock.Add(strikes);         // after the physics: it reads that step's impacts
             NewHeroBody();
             _chem.BodyBurningChanged += OnBodyBurning;
             _fire = new FireManager(Seed, setAsInstance: false); _adapter = new FireVisualAdapter(); _tint = new VoxelTint();
@@ -1587,6 +1590,16 @@ namespace HeroWorldDemo
                 _debris.Add(new Debris { P = at, C = new Color(230, 70, 60), Size = 0.2f, Life = 12f, MaxLife = 12f, Gravity = true, Air = false, Ball = true, Mass = 0.5f, Area = 0.1f,
                     Phys = _phys.Create(BodySpec.Sphere(0.2f, at) with { Mass = 0.5f, Material = MaterialId("rubber"), Expendable = true, AngularDamping = 0.3f }) });
             }
+        }
+
+        // The sparks you see; what they light is decided by the chemistry (the coupler has already done it).
+        void OnStrike(ImpactStrike k)
+        {
+            for (int i = 0; i < 8; i++)
+                SpawnDebris(k.Point + k.Normal * 0.05f, k.Normal * _rng.NextFloat(0.8f, 2.2f) + new Vector3(_rng.NextFloat(-1.6f, 1.6f), _rng.NextFloat(0.3f, 2f), _rng.NextFloat(-1.6f, 1.6f)), new Color(255, 230, 150), 0.03f, 0.35f, true);
+            Telemetry.Event("spark", $"{k.Point.X:0.00},{k.Point.Y:0.00},{k.Point.Z:0.00} speed {k.ApproachSpeed:0.0} lit {k.Lit}");
+            if (_trace) Console.WriteLine($"spark at {k.Point.X:0.00},{k.Point.Y:0.00},{k.Point.Z:0.00} speed {k.ApproachSpeed:0.0} lit {k.Lit}");
+            if (k.Lit > 0) Say("a spark caught");
         }
 
         void Say(string text) { _message = text; _messageTicks = 90; }

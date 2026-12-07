@@ -295,3 +295,12 @@ Code: `BTTYEngine/Physics/Voxel/`. Tests: `Tests/BTTYEngine.Tests/VoxelPhysics*T
 - A character does not bounce what he walks into: no restitution when the kinematic side is the one moving in (he walks at 2.4 m/s, above MinImpactSpeed, and was batting items away). Learned for design decision 4: PushContacts arrive too late to resist a heavy loose object (the first touch shoves it at full walking speed and it slides out of contact), so the Hero World applies PushResistance from a proximity check just before contact; a P5+ character controller should do the same.
 - **Decided (owner, 2026-12-07): Spring bounce mode removed.** Impulse is the only bounce; the Spring notes above are kept as the record of why.
 - **Build order changed (owner, 2026-12-07):** P5 sparks, then P6 couplers on rigid bodies, then P5b blasts (blasts are tuned once water and air forces are final).
+
+### P5 impact sparks (built 2026-12-07)
+Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `spark` rule with a material source is rejected by RULE3, `Apply` on the struck stone lights nothing, and `Apply` ignores wetness. Built as agreed with the owner instead:
+- A `spark` element, and ordinary ignite rules for what it lights (dry grass and straw 0.9; grass, wood and cloth 0.1; each times the material's flammability).
+- A separate `impacts` table: `{ between: [a, b], emits, minSpeed, chance, reach }` (DEF051 to DEF054). The materials do not change; they throw off an element. Demo data: steel on stone, steel on steel, 3 m/s.
+- `ChemistrySim.Strike`: tries every exposed cell within `reach` of the contact once; never a wet cell or one in or beside water; what catches burns as `fire`.
+- `ChemistryImpactCoupler` (ISimSystem after the physics, same divisor) reads `VoxelPhysics.Impacts`, uses the per-step random stream, and raises `Struck` for effects. `minSpeed` below the physics' `MinImpactSpeed` (1.5) has no effect.
+- Not covered: terrain material is not part of `Apply`, so the torch and grenade behave as before; bodies carrying a `ChemistryBody` (crates) are not lit by sparks, only voxels.
+

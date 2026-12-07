@@ -63,6 +63,17 @@ namespace BTTYEngine.Defs
         public float RadiantScale { get; init; }
     }
 
+    /// <summary>A pair of materials that throw off an element when they strike each other (either way round).</summary>
+    public sealed class ImpactDef
+    {
+        public byte MaterialA { get; init; }
+        public byte MaterialB { get; init; }
+        public byte Element { get; init; }
+        public float MinSpeed { get; init; }
+        public float Chance { get; init; }
+        public int Reach { get; init; }
+    }
+
     public sealed class RuleDef
     {
         public string Name { get; init; }
@@ -98,6 +109,7 @@ namespace BTTYEngine.Defs
         public IReadOnlyList<RuleDef> Rules { get; }
         public IReadOnlyList<string> Tags => _tags;
         public IReadOnlyList<FluidDef> Fluids { get; }
+        public IReadOnlyList<ImpactDef> Impacts { get; private init; } = Array.Empty<ImpactDef>();
 
         DefinitionDb(MaterialDef[] m, ElementDef[] e, RuleDef[] r, string[] tags, FluidDef[] fluids)
         {
@@ -133,6 +145,7 @@ namespace BTTYEngine.Defs
             var materials = new List<(MaterialEntry m, string src)>();
             var rules = new List<(RuleEntry r, string src)>();
             var fluids = new List<(FluidEntry f, string src)>();
+            var impacts = new List<(ImpactEntry i, string src)>();
 
             foreach (var (name, stream) in sources)
             {
@@ -155,6 +168,7 @@ namespace BTTYEngine.Defs
                 if (file.Materials != null) materials.AddRange(file.Materials.Select(x => (x, name)));
                 if (file.Rules != null) rules.AddRange(file.Rules.Select(x => (x, name)));
                 if (file.Fluids != null) fluids.AddRange(file.Fluids.Select(x => (x, name)));
+                if (file.Impacts != null) impacts.AddRange(file.Impacts.Select(x => (x, name)));
             }
 
             // Identity checks.
@@ -336,8 +350,28 @@ namespace BTTYEngine.Defs
                 });
             }
 
+            // Impacts: which struck pairs throw off an element.
+            var impactDefs = new List<ImpactDef>();
+            var pairs = new HashSet<int>();
+            foreach (var (i, src) in impacts)
+            {
+                string where = $"{src}: impact";
+                if (i?.Between == null || i.Between.Count != 2 || !materialIds.Contains(i.Between[0]) || !materialIds.Contains(i.Between[1]))
+                {
+                    diags.Add(new Diagnostic(Severity.Error, "DEF051", "An impact needs 'between' with two known materials.", where));
+                    continue;
+                }
+                where = $"{src}: impact {i.Between[0]} on {i.Between[1]}";
+                if (i.Emits == null || !elementIds.Contains(i.Emits)) { diags.Add(new Diagnostic(Severity.Error, "DEF052", "'emits' must be a known element.", where)); continue; }
+                if (!(i.MinSpeed >= 0f) || !(i.Chance >= 0f && i.Chance <= 1f) || i.Reach < 0 || i.Reach > 4)
+                    diags.Add(new Diagnostic(Severity.Error, "DEF053", "minSpeed must be 0 or more, chance within 0..1 and reach within 0..4.", where));
+                byte a = MaterialId(i.Between[0]), b = MaterialId(i.Between[1]);
+                if (!pairs.Add(Math.Min(a, b) * 256 + Math.Max(a, b))) diags.Add(new Diagnostic(Severity.Error, "DEF054", "This pair is already listed.", where));
+                impactDefs.Add(new ImpactDef { MaterialA = a, MaterialB = b, Element = ElementId(i.Emits), MinSpeed = i.MinSpeed, Chance = i.Chance, Reach = i.Reach });
+            }
+
             bool failed = diags.Any(d => d.Severity == Severity.Error);
-            var db = failed ? null : new DefinitionDb(materialDefs.ToArray(), elementDefs.ToArray(), ruleDefs.ToArray(), tags, fluidDefs.ToArray());
+            var db = failed ? null : new DefinitionDb(materialDefs.ToArray(), elementDefs.ToArray(), ruleDefs.ToArray(), tags, fluidDefs.ToArray()) { Impacts = impactDefs.ToArray() };
             return new LoadResult<DefinitionDb>(db, diags);
         }
 
