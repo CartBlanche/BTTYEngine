@@ -1,0 +1,184 @@
+using System;
+using System.IO;
+using System.Text;
+using BTTYEngine.Chemistry;
+using BTTYEngine.Defs;
+using BTTYEngine.Physics;
+using Microsoft.Xna.Framework;
+using Xunit;
+using static BTTYEngine.Tests.VoxelPhysicsTestKit;
+
+namespace BTTYEngine.Tests
+{
+    /// <summary>P5b: one blast for every source, shielded by what is in the way.</summary>
+    [Collection(VoxelPhysicsTestKit.CollectionName)]
+    public class BlastCouplerTests
+    {
+        const string Json = @"{
+          ""elements"":[{""id"":""fire""}],
+          ""materials"":[
+            {""id"":""stone"",""density"":2500,""friction"":0.6,""blastResistance"":20},
+            {""id"":""wood"",""density"":600,""friction"":0.8,""blastResistance"":2},
+            {""id"":""dirt"",""density"":1500,""friction"":0.7,""blastResistance"":1},
+            {""id"":""cloth"",""density"":200,""friction"":0.6,""flammability"":0.5,""burnTicks"":100,""absorbency"":1}
+          ],
+          ""rules"":[{""id"":""fire-cloth"",""source"":""fire"",""target"":""cloth"",""effect"":""ignite"",""chance"":1}],
+          ""blasts"":[{""id"":""frag"",""radius"":4,""power"":10,""impulse"":600,""upward"":0.4,""maxSpeed"":12,""knock"":7,
+                       ""fireRadius"":2,""igniteChance"":1,""craterRadius"":3,""craterDepth"":2,""debris"":4}]
+        }";
+
+        static DefinitionDb Db(string json = Json) => DefinitionDb.Load(("t", new MemoryStream(Encoding.UTF8.GetBytes(json)))).Value;
+        static byte Id(DefinitionDb db, string m) { db.TryMaterial(m, out var d); return d.Id; }
+        static BlastDef Frag(DefinitionDb db) { Assert.True(db.TryBlast("frag", out var b)); return b; }
+        // The blast goes off just above the stone floor at voxel (8, 8), world (4, 4).
+        static Vector3 Centre => new Vector3(4f, FloorSurface + 0.15f, 4f);
+
+        sealed class Setup { public DefinitionDb Db; public VoxelWorld World; public Rig Rig; public ChemistrySim Chem; public BlastCoupler Blast; }
+
+        static Setup Make(string floor = "stone")
+        {
+            var db = Db(); var w = Floor(material: Id(db, floor));
+            var s = new Setup { Db = db, World = w, Rig = VoxelPhysicsTestKit.Make(w, db), Chem = new ChemistrySim(w, db) };
+            s.Blast = new BlastCoupler(w, s.Rig.Physics, db, s.Chem);
+            s.Rig.Clock.Add(s.Blast);
+            return s;
+        }
+
+        static PhysicsBody Box(Setup s, float x, float mass) =>
+            s.Rig.Physics.Create(BodySpec.Box(new Vector3(0.2f), new Vector3(x, FloorSurface + 0.2f, 4f)) with { Mass = mass });
+
+        // A wall across the line from the blast towards +x, at voxel x = 10.
+        static void Wall(Setup s, string material, int thickness)
+        {
+            for (int t = 0; t < thickness; t++) for (int y = 1; y <= 4; y++) for (int z = 4; z <= 12; z++)
+                s.World.SetVoxel(10 + t, FloorTopIndex + y, z, true, 0, VoxelType.Ground, C, C, Id(s.Db, material));
+        }
+
+        [Fact]
+        public void Mass_and_distance_decide_the_push_and_nothing_moves_beyond_the_radius()
+        {
+            var s = Make();
+            var light = Box(s, 5.5f, 20f); var heavy = s.Rig.Physics.Create(BodySpec.Box(new Vector3(0.2f), new Vector3(2.5f, FloorSurface + 0.2f, 4f)) with { Mass = 200f });
+            var farther = s.Rig.Physics.Create(BodySpec.Box(new Vector3(0.2f), new Vector3(4f, FloorSurface + 0.2f, 6.5f)) with { Mass = 20f });
+            var outside = s.Rig.Physics.Create(BodySpec.Box(new Vector3(0.2f), new Vector3(4f, FloorSurface + 0.2f, 8.5f)) with { Mass = 20f });
+            s.Rig.Seconds(2f);
+            Assert.False(s.Rig.Physics.IsAwake(light));
+            s.Blast.Detonate(Frag(s.Db), Centre);
+            Assert.True(s.Rig.Physics.IsAwake(light));
+            float l = s.Rig.Physics.GetVelocity(light).Length(), h = s.Rig.Physics.GetVelocity(heavy).Length(), f = s.Rig.Physics.GetVelocity(farther).Length();
+            Assert.True(l > h * 3f, $"light {l} heavy {h}");
+            Assert.True(l > f && f > 0.5f, $"near {l} far {f}");
+            Assert.True(s.Rig.Physics.GetVelocity(light).X > 0f && s.Rig.Physics.GetVelocity(light).Y > 0f);
+            Assert.True(s.Rig.Physics.GetVelocity(outside).Length() < 0.01f);
+        }
+
+        [Fact]
+        public void A_thick_stone_wall_shields_and_stands_while_a_thin_wooden_one_breaks_and_lets_some_through()
+        {
+            float Push(string material, int thickness, out bool standing)
+            {
+                var s = Make();
+                if (thickness > 0) Wall(s, material, thickness);
+                var box = Box(s, 6f, 20f);
+                s.Blast.Detonate(Frag(s.Db), Centre);
+                standing = thickness > 0 && s.World.GetVoxel(10, FloorTopIndex + 1, 8).Active;
+                return s.Rig.Physics.GetVelocity(box).Length();
+            }
+            float open = Push(null, 0, out _), stone = Push("stone", 1, out bool stoneUp), wood = Push("wood", 1, out bool woodUp);
+            Assert.True(stoneUp); Assert.Equal(0f, stone);
+            Assert.False(woodUp);
+            Assert.True(wood > 0.2f && wood < open, $"open {open} wood {wood}");
+        }
+
+        [Fact]
+        public void Soft_ground_gets_a_bowl_with_steps_of_one_voxel_and_hard_ground_far_out_survives()
+        {
+            var s = Make("dirt");
+            int removed = s.Blast.Detonate(Frag(s.Db), Centre);
+            Assert.True(removed > 10);
+            Assert.False(s.World.GetVoxel(8, FloorTopIndex, 8).Active);
+            Assert.False(s.World.GetVoxel(8, FloorTopIndex - 1, 8).Active);
+            Assert.True(s.World.GetVoxel(8, FloorTopIndex - 2, 8).Active);              // craterDepth 2
+            Assert.True(s.World.GetVoxel(12, FloorTopIndex, 8).Active);                 // outside craterRadius 3
+            var hard = Make("stone");
+            hard.Blast.Detonate(Frag(hard.Db), Centre);
+            Assert.True(hard.World.GetVoxel(8, FloorTopIndex, 8).Active);               // resistance 20 is above the blast's power
+        }
+
+        [Fact]
+        public void Debris_bodies_are_thrown_from_what_was_destroyed_and_reported()
+        {
+            var s = Make("dirt");
+            int thrown = 0; BlastEvent seen = default;
+            s.Blast.DebrisThrown += (body, voxel) => { thrown++; Assert.True(s.Rig.Physics.IsAlive(body)); };
+            s.Blast.Blasted += e => seen = e;
+            int removed = s.Blast.Detonate(Frag(s.Db), Centre);
+            Assert.Equal(4, thrown);
+            Assert.Equal(4, s.Rig.Physics.BodyCount);
+            Assert.Equal(removed, seen.Removed);
+            Assert.Equal(4f, seen.Radius);
+        }
+
+        [Fact]
+        public void Dry_flammable_bodies_near_it_catch_and_wet_or_distant_ones_do_not()
+        {
+            var s = Make();
+            var dry = new ChemistryBody(new Vector3(5f, FloorSurface + 0.2f, 4f), 0.3f, Id(s.Db, "cloth"));
+            var wet = new ChemistryBody(new Vector3(3f, FloorSurface + 0.2f, 4f), 0.3f, Id(s.Db, "cloth")) { Wet = 200 };
+            var far = new ChemistryBody(new Vector3(4f, FloorSurface + 0.2f, 7f), 0.3f, Id(s.Db, "cloth"));
+            s.Chem.AddBody(dry); s.Chem.AddBody(wet); s.Chem.AddBody(far);
+            s.Blast.Detonate(Frag(s.Db), Centre);
+            Assert.True(dry.IsBurning); Assert.False(wet.IsBurning); Assert.False(far.IsBurning);
+        }
+
+        [Fact]
+        public void A_lighter_character_is_knocked_further_and_cover_protects()
+        {
+            var s = Make();
+            var at = new Vector3(6f, FloorSurface + 0.8f, 4f);
+            var adult = s.Blast.KnockOn(Frag(s.Db), Centre, at, 75f);
+            var child = s.Blast.KnockOn(Frag(s.Db), Centre, at, 30f);
+            Assert.True(adult.X > 1f && adult.Y == 0f && child.Length() > adult.Length() * 1.3f);
+            Wall(s, "stone", 1);
+            Assert.Equal(Vector3.Zero, s.Blast.KnockOn(Frag(s.Db), Centre, new Vector3(6f, FloorSurface + 0.3f, 4f), 75f));
+        }
+
+        [Fact]
+        public void The_same_blast_gives_the_same_poses()
+        {
+            Vector3 Run()
+            {
+                var s = Make("dirt");
+                var box = Box(s, 5.5f, 5f);
+                s.Rig.Seconds(0.5f);
+                s.Blast.Detonate(Frag(s.Db), Centre);
+                s.Rig.Seconds(1.5f);
+                return s.Rig.Physics.GetPosition(box);
+            }
+            Assert.Equal(Run(), Run());
+        }
+
+        [Fact]
+        public void A_blast_that_breaks_nothing_allocates_nothing()
+        {
+            var s = Make("stone");
+            for (int i = 0; i < 6; i++) Box(s, 4.8f + i * 0.5f, 10f);
+            s.Rig.Seconds(1f);
+            var def = Frag(s.Db);
+            s.Blast.Detonate(def, Centre); s.Rig.Seconds(1f);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            s.Blast.Detonate(def, Centre);
+            Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+
+        [Theory]
+        [InlineData(@"""radius"":4", @"""radius"":0", "DEF056")]
+        [InlineData(@"""id"":""frag"",", "", "DEF057")]
+        [InlineData(@"""blastResistance"":20", @"""blastResistance"":-1", "DEF058")]
+        public void Bad_blast_data_is_reported(string from, string to, string code)
+        {
+            var result = DefinitionDb.Load(("t", new MemoryStream(Encoding.UTF8.GetBytes(Json.Replace(from, to)))));
+            Assert.Contains(result.Diagnostics, d => d.ToString().Contains(code));
+        }
+    }
+}

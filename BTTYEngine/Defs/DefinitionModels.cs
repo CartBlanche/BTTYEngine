@@ -11,6 +11,7 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("rules")] public List<RuleEntry> Rules { get; set; }
         [JsonPropertyName("fluids")] public List<FluidEntry> Fluids { get; set; }
         [JsonPropertyName("impacts")] public List<ImpactEntry> Impacts { get; set; }
+        [JsonPropertyName("blasts")] public List<BlastEntry> Blasts { get; set; }
     }
 
     public sealed class ElementEntry
@@ -68,6 +69,8 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("rollingResistance")] public float RollingResistance { get; set; }
         /// <summary>Hits a cutting tool needs to remove one voxel (0 = cannot be cut).</summary>
         [JsonPropertyName("chopHits")] public int ChopHits { get; set; }
+        /// <summary>How much of a blast a voxel of it soaks up, and what must arrive to destroy it.</summary>
+        [JsonPropertyName("blastResistance")] public float BlastResistance { get; set; }
         /// <summary>0..1, fraction of friction lost when fully wet (wet stone is slicker than wet grass). Default 0.5.</summary>
         [JsonPropertyName("slipWet")] public float SlipWet { get; set; } = 0.5f;
         /// <summary>Seconds of full heat a dry body of this material takes to catch fire from heat alone. 0 or absent: it does not heat-ignite.</summary>
@@ -108,6 +111,30 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("chance")] public float Chance { get; set; } = 1f;
         /// <summary>How many voxels from the contact the element scatters (0 to 4).</summary>
         [JsonPropertyName("reach")] public int Reach { get; set; } = 1;
+    }
+
+    /// <summary>An explosion, as data on whatever explodes: see BlastCoupler.</summary>
+    public sealed class BlastEntry
+    {
+        [JsonPropertyName("id")] public string Id { get; set; }
+        /// <summary>World units the push, the knock and the shielding reach.</summary>
+        [JsonPropertyName("radius")] public float Radius { get; set; }
+        /// <summary>Strength at the centre, in the units of a material's blastResistance.</summary>
+        [JsonPropertyName("power")] public float Power { get; set; }
+        /// <summary>Newton seconds given to a body at the centre; its mass decides how fast it goes.</summary>
+        [JsonPropertyName("impulse")] public float Impulse { get; set; }
+        [JsonPropertyName("upward")] public float Upward { get; set; } = 0.4f;
+        [JsonPropertyName("maxSpeed")] public float MaxSpeed { get; set; } = 12f;
+        /// <summary>Speed an adult at the centre is knocked back at.</summary>
+        [JsonPropertyName("knock")] public float Knock { get; set; }
+        [JsonPropertyName("fireRadius")] public float FireRadius { get; set; }
+        [JsonPropertyName("igniteChance")] public float IgniteChance { get; set; }
+        /// <summary>Strength of the short burst of heat, as a number of burning cells.</summary>
+        [JsonPropertyName("heat")] public float Heat { get; set; }
+        [JsonPropertyName("craterRadius")] public int CraterRadius { get; set; }
+        [JsonPropertyName("craterDepth")] public int CraterDepth { get; set; }
+        /// <summary>Most pieces of the destroyed voxels thrown out as bodies.</summary>
+        [JsonPropertyName("debris")] public int Debris { get; set; }
     }
 
     public sealed class RuleEntry

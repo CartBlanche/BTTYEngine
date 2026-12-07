@@ -30,6 +30,8 @@ namespace BTTYEngine.Defs
         public float RollingResistance { get; init; }
         /// <summary>Hits a cutting tool needs to remove one voxel (0 = cannot be cut).</summary>
         public int ChopHits { get; init; }
+        /// <summary>How much of a blast a voxel of it soaks up, and what must arrive to destroy it.</summary>
+        public float BlastResistance { get; init; }
         /// <summary>0..1, fraction of friction lost when fully wet.</summary>
         public float SlipWet { get; init; }
         /// <summary>Seconds of full heat a dry body takes to catch fire from heat alone; 0 means it does not.</summary>
@@ -76,6 +78,24 @@ namespace BTTYEngine.Defs
         public int Reach { get; init; }
     }
 
+    /// <summary>An explosion's numbers (see <see cref="BlastEntry"/>).</summary>
+    public sealed class BlastDef
+    {
+        public string Name { get; init; }
+        public float Radius { get; init; }
+        public float Power { get; init; }
+        public float Impulse { get; init; }
+        public float Upward { get; init; }
+        public float MaxSpeed { get; init; }
+        public float Knock { get; init; }
+        public float FireRadius { get; init; }
+        public float IgniteChance { get; init; }
+        public float Heat { get; init; }
+        public int CraterRadius { get; init; }
+        public int CraterDepth { get; init; }
+        public int Debris { get; init; }
+    }
+
     public sealed class RuleDef
     {
         public string Name { get; init; }
@@ -112,6 +132,12 @@ namespace BTTYEngine.Defs
         public IReadOnlyList<string> Tags => _tags;
         public IReadOnlyList<FluidDef> Fluids { get; }
         public IReadOnlyList<ImpactDef> Impacts { get; private init; } = Array.Empty<ImpactDef>();
+        public IReadOnlyList<BlastDef> Blasts { get; private init; } = Array.Empty<BlastDef>();
+        public bool TryBlast(string name, out BlastDef blast)
+        {
+            foreach (var b in Blasts) if (string.Equals(b.Name, name, StringComparison.Ordinal)) { blast = b; return true; }
+            blast = null; return false;
+        }
 
         DefinitionDb(MaterialDef[] m, ElementDef[] e, RuleDef[] r, string[] tags, FluidDef[] fluids)
         {
@@ -148,6 +174,7 @@ namespace BTTYEngine.Defs
             var rules = new List<(RuleEntry r, string src)>();
             var fluids = new List<(FluidEntry f, string src)>();
             var impacts = new List<(ImpactEntry i, string src)>();
+            var blasts = new List<(BlastEntry b, string src)>();
 
             foreach (var (name, stream) in sources)
             {
@@ -171,6 +198,7 @@ namespace BTTYEngine.Defs
                 if (file.Rules != null) rules.AddRange(file.Rules.Select(x => (x, name)));
                 if (file.Fluids != null) fluids.AddRange(file.Fluids.Select(x => (x, name)));
                 if (file.Impacts != null) impacts.AddRange(file.Impacts.Select(x => (x, name)));
+                if (file.Blasts != null) blasts.AddRange(file.Blasts.Select(x => (x, name)));
             }
 
             // Identity checks.
@@ -255,6 +283,8 @@ namespace BTTYEngine.Defs
                     diags.Add(new Diagnostic(Severity.Error, "DEF050", "rollingResistance must be within 0..1.", where));
                 if (m.ChopHits < 0 || m.ChopHits > 1000)
                     diags.Add(new Diagnostic(Severity.Error, "DEF055", "chopHits must be within 0..1000.", where));
+                if (!(m.BlastResistance >= 0f) || float.IsInfinity(m.BlastResistance))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF058", "blastResistance must be 0 or more.", where));
                 if (m.SlipWet < 0f || m.SlipWet > 1f || float.IsNaN(m.SlipWet))
                     diags.Add(new Diagnostic(Severity.Error, "DEF019", "slipWet must be within 0..1.", where));
                 if (m.IgnitionHeat < 0f || float.IsNaN(m.IgnitionHeat) || float.IsInfinity(m.IgnitionHeat))
@@ -285,7 +315,7 @@ namespace BTTYEngine.Defs
                     Flammability = m.Flammability, BurnTicks = m.BurnTicks, BurnsInto = into,
                     ColorRgb = rgb, HasColor = hasColor,
                     Absorbency = m.Absorbency, Porosity = m.Porosity, Density = m.Density,
-                    Friction = m.Friction, Restitution = m.Restitution, RollingResistance = m.RollingResistance, ChopHits = m.ChopHits, SlipWet = m.SlipWet, IgnitionHeat = m.IgnitionHeat, DryBoost = m.DryBoost
+                    Friction = m.Friction, Restitution = m.Restitution, RollingResistance = m.RollingResistance, ChopHits = m.ChopHits, BlastResistance = m.BlastResistance, SlipWet = m.SlipWet, IgnitionHeat = m.IgnitionHeat, DryBoost = m.DryBoost
                 });
             }
 
@@ -374,8 +404,26 @@ namespace BTTYEngine.Defs
                 impactDefs.Add(new ImpactDef { MaterialA = a, MaterialB = b, Element = ElementId(i.Emits), MinSpeed = i.MinSpeed, Chance = i.Chance, Reach = i.Reach });
             }
 
+            // Blasts.
+            var blastDefs = new List<BlastDef>();
+            var blastNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (b, src) in blasts)
+            {
+                if (b == null || string.IsNullOrWhiteSpace(b.Id) || !blastNames.Add(b.Id))
+                {
+                    diags.Add(new Diagnostic(Severity.Error, "DEF057", "A blast needs an id of its own.", $"{src}: blast"));
+                    continue;
+                }
+                if (!(b.Radius > 0f && b.Radius <= 32f) || !(b.Power > 0f) || !(b.Impulse >= 0f) || !(b.Upward >= 0f) || !(b.MaxSpeed > 0f) || !(b.Knock >= 0f)
+                    || !(b.FireRadius >= 0f) || !(b.IgniteChance >= 0f && b.IgniteChance <= 1f) || !(b.Heat >= 0f)
+                    || b.CraterRadius < 0 || b.CraterRadius > 8 || b.CraterDepth < 0 || b.CraterDepth > 8 || b.Debris < 0 || b.Debris > 64)
+                    diags.Add(new Diagnostic(Severity.Error, "DEF056", "A blast number is out of range (radius 0..32, craters 0..8, debris 0..64, the rest 0 or more).", $"{src}: blast '{b.Id}'"));
+                blastDefs.Add(new BlastDef { Name = b.Id, Radius = b.Radius, Power = b.Power, Impulse = b.Impulse, Upward = b.Upward, MaxSpeed = b.MaxSpeed, Knock = b.Knock,
+                    FireRadius = b.FireRadius, IgniteChance = b.IgniteChance, Heat = b.Heat, CraterRadius = b.CraterRadius, CraterDepth = b.CraterDepth, Debris = b.Debris });
+            }
+
             bool failed = diags.Any(d => d.Severity == Severity.Error);
-            var db = failed ? null : new DefinitionDb(materialDefs.ToArray(), elementDefs.ToArray(), ruleDefs.ToArray(), tags, fluidDefs.ToArray()) { Impacts = impactDefs.ToArray() };
+            var db = failed ? null : new DefinitionDb(materialDefs.ToArray(), elementDefs.ToArray(), ruleDefs.ToArray(), tags, fluidDefs.ToArray()) { Impacts = impactDefs.ToArray(), Blasts = blastDefs.ToArray() };
             return new LoadResult<DefinitionDb>(db, diags);
         }
 

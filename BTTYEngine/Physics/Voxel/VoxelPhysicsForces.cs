@@ -29,6 +29,20 @@ namespace BTTYEngine.Physics
         /// <summary>A body has hit the water. Raised on the main thread inside the step: do not create or remove bodies in the handler.</summary>
         public event Action<Splash> Splashed;
 
+        /// <summary>Fills <paramref name="into"/> with the dynamic bodies whose centre is within the radius, in a fixed order, and returns how many.</summary>
+        public int BodiesWithin(Vector3 centre, float radius, Span<PhysicsBody> into)
+        {
+            int n = 0;
+            for (int s = 0; s < _slotHighWater && n < into.Length; s++)
+            {
+                ref var slot = ref _slots[s];
+                if (!slot.InUse || slot.Kinematic) continue;
+                if (Vector3.DistanceSquared(FromNum(Simulation.Bodies.GetBodyReference(slot.Handle).Pose.Position), centre) <= radius * radius)
+                    into[n++] = new PhysicsBody(s, slot.Generation);
+            }
+            return n;
+        }
+
         const float SplashSpeed = 1f;                  // metres per second downwards before an entry counts (a bobbing body does not)
         const float WaterDragShape = 0.3f;             // drag coefficient for pushing through water, growing with the square of the speed
         const float SurfaceDamping = 0.8f;             // how much of a floater's bounce the surface takes (it goes into waves)

@@ -321,3 +321,11 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - Not covered: the hero's own buoyancy, water pushed aside by bodies (one way coupling), and splashes.
 - Water energy and splashes (owner feedback, same day): hollow balls bounced off the surface like a trampoline. Added quadratic water drag (coefficient 0.3 on the shape's average section) and damping of vertical motion while a body breaks the surface; `VoxelPhysics.Splashed` reports entries above 1 m/s. Hero World draws voxel ripple rings and drops. The hero's wading and bullets make no rings yet.
 
+### P5b blasts (built 2026-12-07)
+- `BlastCoupler` (`Physics/Voxel/`): `Detonate`, `Exposure` (share reaching a point through cover), `KnockOn` (characters), `DebrisThrown` and `Blasted` events; `VoxelPhysics.BodiesWithin`. Blast data in a `blasts` table (DEF056, DEF057); materials gain `blastResistance` (DEF058), which is both what a voxel absorbs and what destroys it (decision 8, one field).
+- Push: `min(maxSpeed x (1 - d/radius), impulse x falloff / mass) x exposure`. The distance limited cap is a change from 8.1: without it every light thing left at the same top speed.
+- Crater: below the surface only inside the bowl, so it can still be climbed out of; above it, within the crater radius. Soil layers shield each other, so the demo's power is 20.
+- Heat: a pool of four `PointHeat`s fading over one second.
+- Hero World: the grenade uses it (the demo's own crater, rim fire and pushing are gone); the chain respects cover; the tree comes down where its trunk is blown out. New in play: the hero can catch fire from a blast within 1.8, and stone mostly survives.
+- Not built: the blast back package (decision 9), severing, water attenuating a blast; the side-scroller keeps `VoxelWorld.Explode`.
+

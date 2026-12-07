@@ -71,7 +71,7 @@ namespace HeroWorldDemo
         bool _picking => _pickPhase >= PickPhase.Reach;
         float _chopTime = -1f;                          // seconds into the axe swing, negative when not swinging
         float _chopRaise, _chopDown;                    // the swing's pose weights
-        Vector3? _chopAim; VoxelCutter _cutter; ChemistryImpactCoupler _strikes;
+        Vector3? _chopAim; VoxelCutter _cutter; ChemistryImpactCoupler _strikes; BlastCoupler _blast;
         const float ChopRaiseEnd = 0.28f, ChopHitAt = 0.40f, ChopEnd = 0.65f, ChopEdgeSpeed = 7f;
         const int TreeX = 17, TreeZ = 37, TreeHeight = 10;         // a tree to chop (voxel indices): the leaves start above the hero's head
         int _trunkHeight; bool _burnTree;
@@ -355,6 +355,9 @@ namespace HeroWorldDemo
             Clock.Add(_heat);
             _phys = new VoxelPhysics(World, _defs, null, Telemetry) { GripProbe = _grip, Fluid = _fluid, Air = _air };      // the engine floats, drags and blows the bodies
             _phys.Splashed += OnSplash;
+            _blast = new BlastCoupler(World, _phys, _defs, _chem, _heat);
+            _blast.DebrisThrown += OnBlastDebris;
+            Clock.Add(_blast);
             Clock.Add(_phys);           // after water, chemistry and air: it reads what they settled this tick
             _strikes = new ChemistryImpactCoupler(_phys, _chem, _defs);
             _strikes.Struck += OnStrike;
@@ -1033,9 +1036,38 @@ namespace HeroWorldDemo
         readonly List<Debris> _debris = new List<Debris>();
         Vector3 _knock; float _flash; Vector3 _flashPos; VoxelPart _grenadePart;
         const float GrenadeRadius = 0.16f, FuseSeconds = 2.2f;
-        const int CraterRadius = 4, CraterDepth = 3;                 // voxels
 
         void DropDebris(int i) { var d = _debris[i]; if (!d.Phys.IsNone && _phys.IsAlive(d.Phys)) _phys.Remove(d.Phys); _debris.RemoveAt(i); }
+
+        // A piece the blast threw out: the engine made the body, the demo draws it and takes it away after a while.
+        void OnBlastDebris(PhysicsBody body, Voxel v)
+        {
+            if (_debris.Count >= MaxDebris) DropDebris(0);
+            float life = _rng.NextFloat(1.2f, 2.2f);
+            _debris.Add(new Debris { P = _phys.GetPosition(body), C = new Color(v.TR, v.TG, v.TB), Size = _rng.NextFloat(0.07f, 0.14f), Life = life, MaxLife = life, Gravity = true, Phys = body });
+        }
+
+        // After a blast: where trunk blocks have gone, what was above comes down and the leaves come apart.
+        void SettleTree()
+        {
+            bool IsTrunk(int y) { var v = World.GetVoxel(TreeX, y, TreeZ); return v.Active && (v.Material == MaterialId("wood") || v.Material == MaterialId("charcoal")); }
+            int trunk = 0, highest = GroundTop;
+            for (int y = GroundTop + 1; y < 31; y++) if (IsTrunk(y)) { trunk++; highest = y; }
+            if (trunk >= _trunkHeight) return;
+            int bottom = GroundTop;
+            while (bottom > 1 && !World.GetVoxel(TreeX, bottom, TreeZ).Active) bottom--;      // the crater may have taken the ground under it
+            for (int y = bottom + 1, to = bottom + 1; y <= highest; y++)
+                if (IsTrunk(y)) { for (int k = y; k > to; k--) MoveDown(TreeX, k, TreeZ); to++; }
+            _trunkHeight = trunk;
+            for (int y = GroundTop + 1; y < 31; y++)
+                for (int x = TreeX - 2; x <= TreeX + 2; x++)
+                    for (int z = TreeZ - 2; z <= TreeZ + 2; z++)
+                    {
+                        if (!IsLeaves(x, y, z)) continue;
+                        World.SetVoxelActive(x, y, z, false);
+                        if (Speckle(x, y, z) % 2 == 0) SpawnDebris(new Vector3(x, y, z) * Voxel.SIZE, new Vector3(_rng.NextFloat(-1f, 1f), _rng.NextFloat(-0.5f, 1.5f), _rng.NextFloat(-1f, 1f)), new Color(70, 140, 58), _rng.NextFloat(0.1f, 0.18f), 1.8f, true);
+                    }
+        }
 
         void ClearPhysics()
         {
@@ -1251,9 +1283,9 @@ namespace HeroWorldDemo
         // The blast: a bowl carved into the terrain around the grenade (the Wildfire dig, scaled up), debris and smoke, fire on the rim, a push on crates
         // and on the hero, and a flash of light. The bowl is a cone so every step down is at most one voxel and the hero can climb back out.
         // A blast sets off the grenades near it, a moment apart, so a pile goes off as a chain: lying ones become live, live ones lose their fuse.
-        // Walls do not shield them, and one held in the hand is left alone.
+        // Cover shields them, and one held in the hand is left alone.
         const float ChainRadius = 2.8f;
-        void SetOffGrenades(Vector3 p)
+        void SetOffGrenades(BlastDef blast, Vector3 p)
         {
             foreach (var g in _grenades)
                 if (Vector3.Distance(g.Pos, p) < ChainRadius) g.Fuse = Math.Min(g.Fuse, _rng.NextFloat(0.08f, 0.22f));
@@ -1262,7 +1294,7 @@ namespace HeroWorldDemo
                 if (!it.Grenade || it.Spent || it == _held) continue;
                 var at = !it.Rest.IsNone && _phys.IsAlive(it.Rest) ? _phys.GetPosition(it.Rest) : new Vector3(it.Source.X, it.Source.Y, it.Source.Z);
                 var away = at - p; float d = away.Length();
-                if (d >= ChainRadius) continue;
+                if (d >= ChainRadius || _blast.Exposure(blast, p + new Vector3(0f, 0.15f, 0f), at) <= 0f) continue;     // cover protects them
                 if (!it.Rest.IsNone && _phys.IsAlive(it.Rest)) _phys.Remove(it.Rest);
                 it.Rest = default;
                 for (int i = _thrown.Count - 1; i >= 0; i--)
@@ -1276,44 +1308,16 @@ namespace HeroWorldDemo
             }
         }
 
+        // The engine's blast does the work (push by mass, cover, crater, thrown pieces, fire, heat); the demo adds what is its own: the chain of grenades,
+        // the knock on the hero, the tree and the flash.
         void Explode(Vector3 p)
         {
-            SetOffGrenades(p);
+            _defs.TryBlast("frag", out var frag);
+            var knock = _blast.KnockOn(frag, p, _pos + new Vector3(0f, 1.4f, 0f), _who == 0 ? 75f : 30f);       // asked before the cover is blown away
             int cx = (int)MathF.Round(p.X / Voxel.SIZE), cz = (int)MathF.Round(p.Z / Voxel.SIZE);
-            int gTop = 0; for (int y = 31; y >= 0; y--) if (World.GetVoxel(cx, y, cz).Active && !IsLeaves(cx, y, cz)) { gTop = y; break; }
-            int removed = 0;
-            for (int x = cx - CraterRadius; x <= cx + CraterRadius; x++)
-                for (int z = cz - CraterRadius; z <= cz + CraterRadius; z++)
-                {
-                    if (x < 1 || z < 1 || x > 46 || z > 46) continue;
-                    float r = MathF.Sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
-                    if (r > CraterRadius) continue;
-                    int depth = (int)MathF.Ceiling(CraterDepth * (1f - r / CraterRadius));
-                    if (depth <= 0) continue;
-                    int floorY = Math.Max(1, gTop - depth + 1);
-                    for (int y = 31; y >= floorY; y--)
-                    {
-                        var v = World.GetVoxel(x, y, z);
-                        if (!v.Active) continue;
-                        if (removed++ % 3 == 0 && y >= gTop - 1)
-                        {
-                            var dir = new Vector3(x - cx + _rng.NextFloat(-0.5f, 0.5f), 0.6f, z - cz + _rng.NextFloat(-0.5f, 0.5f));
-                            if (dir.LengthSquared() < 0.01f) dir = Vector3.UnitY;
-                            dir.Normalize();
-                            SpawnDebris(new Vector3(x * Voxel.SIZE, y * Voxel.SIZE, z * Voxel.SIZE), dir * _rng.NextFloat(2.5f, 6.5f) + new Vector3(0, 2.5f, 0),
-                                new Color(v.TR, v.TG, v.TB), _rng.NextFloat(0.07f, 0.14f), _rng.NextFloat(1.2f, 2.2f), true);
-                        }
-                        World.SetVoxelActive(x, y, z, false);
-                    }
-                }
-            // Fire on the rim: the flammable cells just outside the bowl catch.
-            for (int x = cx - CraterRadius - 2; x <= cx + CraterRadius + 2; x++)
-                for (int z = cz - CraterRadius - 2; z <= cz + CraterRadius + 2; z++)
-                {
-                    float r = MathF.Sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
-                    if (r < CraterRadius - 0.5f || r > CraterRadius + 2.2f || x < 0 || z < 0 || x > 47 || z > 47) continue;
-                    for (int y = 31; y >= 0; y--) if (World.GetVoxel(x, y, z).Active) { _chem.Apply("fire", x, y, z); break; }
-                }
+            int removed = _blast.Detonate(frag, p);
+            SetOffGrenades(frag, p);
+            SettleTree();
             // Fireball and smoke.
             for (int i = 0; i < 26; i++)
             {
@@ -1322,27 +1326,10 @@ namespace HeroWorldDemo
             }
             for (int i = 0; i < 14; i++)
                 SpawnDebris(p + new Vector3(0, 0.3f, 0), new Vector3(_rng.NextFloat(-0.8f, 0.8f), _rng.NextFloat(0.8f, 2.2f), _rng.NextFloat(-0.8f, 0.8f)), new Color(70, 68, 66), _rng.NextFloat(0.14f, 0.24f), _rng.NextFloat(1.0f, 1.8f), false);
-            // Push the crates, light them if they are close, and knock the hero back.
-            foreach (var c in _crates)
-            {
-                var away = c.Body.Position - p; float d = away.Length();
-                if (d > 3.8f) continue;
-                away = d < 0.01f ? Vector3.UnitY : away / d;
-                if (_phys.IsAlive(c.Phys)) _phys.ApplyImpulse(c.Phys, (away * 9f + new Vector3(0, 3.5f, 0)) * ((1f - d / 3.8f) * _phys.GetMass(c.Phys)));
-                if (d < 1.8f) _chem.ApplyToBody("fire", c.Body);
-            }
-            foreach (var it in _items)
-            {
-                if (it.Rest.IsNone || !_phys.IsAlive(it.Rest)) continue;
-                var away = _phys.GetPosition(it.Rest) - p; float d = away.Length();
-                if (d > 3.8f || d < 0.01f) continue;
-                _phys.ApplyImpulse(it.Rest, (away / d * 9f + new Vector3(0, 3.5f, 0)) * ((1f - d / 3.8f) * it.Mass));
-            }
-            var toHero = new Vector3(_pos.X - p.X, 0f, _pos.Z - p.Z); float dh = toHero.Length();
-            if (dh < 3.4f && !_sitting) { toHero = dh < 0.01f ? Vector3.UnitX : toHero / dh; _knock += toHero * 7f * (1f - dh / 3.4f); }
+            if (!_sitting) _knock += knock;
             _flash = 1f; _flashPos = p + new Vector3(0, 0.4f, 0);
             Telemetry.Event("explosion", $"{cx},{cz} removed {removed} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00}");
-            if (_trace) Console.WriteLine($"explosion f{_frame} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00}");
+            if (_trace) Console.WriteLine($"explosion f{_frame} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00} removed {removed}");
         }
 
         void UpdateKnock(float dt)
