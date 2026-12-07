@@ -23,7 +23,7 @@ namespace BTTYEngine.Tests
             {""id"":""cloth"",""density"":200,""friction"":0.6,""flammability"":0.5,""burnTicks"":100,""absorbency"":1}
           ],
           ""rules"":[{""id"":""fire-cloth"",""source"":""fire"",""target"":""cloth"",""effect"":""ignite"",""chance"":1}],
-          ""blasts"":[{""id"":""frag"",""radius"":4,""power"":10,""impulse"":600,""upward"":0.4,""maxSpeed"":12,""minSpeed"":0.2,""knock"":7,
+          ""blasts"":[{""id"":""frag"",""radius"":4,""power"":10,""impulse"":600,""upward"":0.4,""maxSpeed"":12,""minSpeed"":0.2,""knock"":7,""heat"":8,""waveSpeed"":20,
                        ""fireRadius"":2,""igniteChance"":1,""craterRadius"":3,""craterDepth"":2,""debris"":4}]
         }";
 
@@ -186,10 +186,78 @@ namespace BTTYEngine.Tests
             for (int i = 0; i < 6; i++) Box(s, 4.8f + i * 0.5f, 10f);
             s.Rig.Seconds(1f);
             var def = Frag(s.Db);
+            float heard = 0f; s.Blast.Reached += h => heard += h.Strength;
             s.Blast.Detonate(def, Centre); s.Rig.Seconds(1f);
             long before = GC.GetAllocatedBytesForCurrentThread();
             s.Blast.Detonate(def, Centre);
             Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+
+        [Fact]
+        public void Everything_reached_is_told_what_reached_it_falling_off_with_distance_and_cover()
+        {
+            var s = Make();
+            var def = Frag(s.Db);
+            var near = Box(s, 5f, 20f);
+            var far = s.Rig.Physics.Create(BodySpec.Box(new Vector3(0.2f), new Vector3(4f, FloorSurface + 0.2f, 7f)) with { Mass = 20f });
+            var boulder = s.Rig.Physics.Create(BodySpec.Box(new Vector3(0.2f), new Vector3(2.5f, FloorSurface + 0.2f, 4f)) with { Mass = 5000f });
+            var outside = s.Rig.Physics.Create(BodySpec.Box(new Vector3(0.2f), new Vector3(4f, FloorSurface + 0.2f, 8.5f)) with { Mass = 20f });
+            var hits = new System.Collections.Generic.Dictionary<PhysicsBody, BlastHit>();
+            s.Blast.Reached += h => hits.Add(h.Body, h);
+            s.Rig.Seconds(1f);
+            s.Blast.Detonate(def, Centre);
+
+            Assert.Equal(3, hits.Count);
+            Assert.False(hits.ContainsKey(outside));
+            BlastHit n = hits[near], f = hits[far], b = hits[boulder];
+            Assert.True(n.Direction.X > 0.9f && f.Direction.Z > 0.9f && b.Direction.X < -0.9f);
+            Assert.InRange(n.Distance, 0.9f, 1.1f);
+            Assert.Equal(1f, n.Exposure);
+            Assert.True(n.Strength > f.Strength && n.Heat > f.Heat && f.Heat > 0f);
+            Assert.True(n.Delay < f.Delay);
+            Assert.InRange(n.Delay, n.Distance / 20f - 1e-4f, n.Distance / 20f + 1e-4f);
+            Assert.True(n.Velocity.Length() > 0.5f);
+            Assert.InRange(n.Impulse, n.Velocity.Length() * 20f * 0.99f, n.Velocity.Length() * 20f * 1.01f);
+            Assert.Equal(Vector3.Zero, b.Velocity);                       // too heavy to stir, but the blast still reached it
+            Assert.Equal(0f, b.Impulse);
+            Assert.True(b.Strength > 0f && b.Pressure > 0f);
+        }
+
+        [Fact]
+        public void Cover_weakens_the_report_and_full_cover_means_nothing_reached_it()
+        {
+            var s = Make();
+            var at = new Vector3(6f, FloorSurface + 0.3f, 4f);
+            var open = s.Blast.Reach(Frag(s.Db), Centre, at, 75f);
+            Assert.False(open.IsNone);
+            Assert.True(open.Body.IsNone);
+            Assert.Equal(s.Blast.KnockOn(Frag(s.Db), Centre, at, 75f), open.Velocity);
+            Wall(s, "wood", 1);
+            var behind = s.Blast.Reach(Frag(s.Db), Centre, at, 75f);
+            Assert.True(behind.Strength < open.Strength && behind.Heat < open.Heat && behind.Pressure < open.Pressure && behind.Exposure < 1f);
+            Wall(s, "stone", 1);
+            Assert.True(s.Blast.Reach(Frag(s.Db), Centre, at, 75f).IsNone);
+        }
+
+        [Fact]
+        public void A_report_may_set_off_another_blast()
+        {
+            var s = Make();
+            var def = Frag(s.Db);
+            Box(s, 5f, 20f); var second = Box(s, 5.6f, 20f);
+            int reports = 0; bool again = false;
+            s.Blast.Reached += h =>
+            {
+                reports++;
+                if (again) return;
+                again = true;
+                s.Rig.Physics.Remove(h.Body);                              // a barrel: it goes, and goes off
+                s.Blast.Detonate(def, h.Position);
+            };
+            s.Rig.Seconds(1f);
+            s.Blast.Detonate(def, Centre);
+            Assert.Equal(3, reports);                                      // two from the first, one (the box left) from the second
+            Assert.True(s.Rig.Physics.IsAlive(second));
         }
 
         [Theory]
@@ -197,6 +265,7 @@ namespace BTTYEngine.Tests
         [InlineData(@"""id"":""frag"",", "", "DEF057")]
         [InlineData(@"""blastResistance"":20", @"""blastResistance"":-1", "DEF058")]
         [InlineData(@"""minSpeed"":0.2", @"""minSpeed"":-1", "DEF056")]
+        [InlineData(@"""waveSpeed"":20", @"""waveSpeed"":0", "DEF056")]
         public void Bad_blast_data_is_reported(string from, string to, string code)
         {
             var result = DefinitionDb.Load(("t", new MemoryStream(Encoding.UTF8.GetBytes(Json.Replace(from, to)))));

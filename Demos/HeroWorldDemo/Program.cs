@@ -363,6 +363,8 @@ namespace HeroWorldDemo
             BuildThroneBodies();
             _blast = new BlastCoupler(World, _phys, _defs, _chem, _heat);
             _blast.DebrisThrown += OnBlastDebris;
+            // What reached each body. The demo only traces it; a game would decide damage, sound or what shatters from this.
+            _blast.Reached += h => { if (_trace) Console.WriteLine($"reached body {h.Body.Id} at {h.Distance:0.00} strength {h.Strength:0.0} speed {h.Velocity.Length():0.00} heat {h.Heat:0.0}"); };
             Clock.Add(_blast);
             Clock.Add(_phys);           // after water, chemistry and air: it reads what they settled this tick
             _strikes = new ChemistryImpactCoupler(_phys, _chem, _defs);
@@ -1345,8 +1347,7 @@ namespace HeroWorldDemo
         {
             _defs.TryBlast("frag", out var frag);
             var chest = _pos + new Vector3(0f, 1.4f, 0f);
-            var knock = _blast.KnockOn(frag, p, chest, _who == 0 ? 75f : 30f);       // both asked before the cover is blown away
-            float reached = _blast.Exposure(frag, p + new Vector3(0f, 0.15f, 0f), chest);
+            var hit = _blast.Reach(frag, p, chest, _who == 0 ? 75f : 30f);          // asked before the cover is blown away
             bool near = Vector3.Distance(p, chest) < frag.Radius;
             int cx = (int)MathF.Round(p.X / Voxel.SIZE), cz = (int)MathF.Round(p.Z / Voxel.SIZE);
             MarkGrenades(frag, p);
@@ -1361,9 +1362,9 @@ namespace HeroWorldDemo
             }
             for (int i = 0; i < 14; i++)
                 SpawnDebris(p + new Vector3(0, 0.3f, 0), new Vector3(_rng.NextFloat(-0.8f, 0.8f), _rng.NextFloat(0.8f, 2.2f), _rng.NextFloat(-0.8f, 0.8f)), new Color(70, 68, 66), _rng.NextFloat(0.14f, 0.24f), _rng.NextFloat(1.0f, 1.8f), false);
-            if (!_sitting) Stumble(knock);                      // seated on the throne, the hero stays put
-            if (near) Say($"blast: {reached * 100f:0}% reached the hero");
-            if (_trace) Console.WriteLine($"hero exposure {reached:0.00} near {near}");
+            if (!_sitting) Stumble(hit.Velocity);                      // seated on the throne, the hero stays put
+            if (near) Say($"blast: {hit.Exposure * 100f:0}% reached the hero");
+            if (_trace) Console.WriteLine($"hero exposure {hit.Exposure:0.00} near {near} strength {hit.Strength:0.0} heat {hit.Heat:0.0} delay {hit.Delay * 1000f:0}ms");
             _flash = 1f; _flashPos = p + new Vector3(0, 0.4f, 0);
             Telemetry.Event("explosion", $"{cx},{cz} removed {removed} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00}");
             if (_trace) Console.WriteLine($"explosion f{_frame} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00} removed {removed}");

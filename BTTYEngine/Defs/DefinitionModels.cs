@@ -127,6 +127,8 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("maxSpeed")] public float MaxSpeed { get; set; } = 12f;
         /// <summary>A push that would give less speed than this does not stir the body at all.</summary>
         [JsonPropertyName("minSpeed")] public float MinSpeed { get; set; } = 0.3f;
+        /// <summary>How fast the front is taken to travel, world units a second. Only reported (a hit's Delay): everything still happens at once.</summary>
+        [JsonPropertyName("waveSpeed")] public float WaveSpeed { get; set; } = 340f;
         /// <summary>Speed an adult at the centre is knocked back at.</summary>
         [JsonPropertyName("knock")] public float Knock { get; set; }
         [JsonPropertyName("fireRadius")] public float FireRadius { get; set; }

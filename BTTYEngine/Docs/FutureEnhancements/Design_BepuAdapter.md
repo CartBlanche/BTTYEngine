@@ -348,3 +348,10 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - Package `reaction.blast` grants `reaction.stumble` while the `staggered` flag is set; its `params` are the tuning. The game adds it as a source on the character and removes it when the stumble ends.
 - Hero World: control is lost for the first half of a hard stumble and halved in a stagger. Not built: being thrown off the ground, ragdoll, falling, reactions for other kinds of character.
 
+### Blast hit report (built 2026-12-07)
+- `BlastHit`: position, direction, distance, exposure, strength (compare with a toughness), pressure (kick per square metre), velocity and impulse given, heat and delay. The engine reports; each game decides what it means.
+- Bodies: the `Reached` event, once each, after the blast's work is done, so a handler may remove bodies or detonate again. A body too heavy to stir is still reported; one fully covered or out of reach is not.
+- Characters: `Reach(blast, position, centre, mass)`, asked before `Detonate`.
+- Heat is a strength in the blast's own `heat` units, not a temperature. Delay is distance over the new `waveSpeed` (default 340); nothing waits for it yet, the blast is still instant.
+- Not reported: voxels and chemistry bodies that have no physics body.
+

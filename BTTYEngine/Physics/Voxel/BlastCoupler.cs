@@ -17,10 +17,45 @@ namespace BTTYEngine.Physics
     }
 
     /// <summary>
+    /// What of a blast reached one thing, for the game to use as it likes (damage, sound, something that shatters or goes off). The engine has already done the
+    /// pushing, breaking and burning; this changes nothing. Everything falls off with distance and cover.
+    /// </summary>
+    public readonly struct BlastHit
+    {
+        /// <summary>The body reached; none for a point asked about with <see cref="BlastCoupler.Reach"/> (a character).</summary>
+        public readonly PhysicsBody Body;
+        /// <summary>Where the thing was, and the way from the blast to it (a unit vector).</summary>
+        public readonly Vector3 Position, Direction;
+        public readonly float Distance;
+        /// <summary>The share (0 to 1) that got past what was in the way.</summary>
+        public readonly float Exposure;
+        /// <summary>In the units of a material's blastResistance: compare it with how tough a thing is.</summary>
+        public readonly float Strength;
+        /// <summary>The kick per square metre on offer here (newton seconds), whether or not the thing moved.</summary>
+        public readonly float Pressure;
+        /// <summary>The velocity the blast gave it (zero if too weak to stir it; for a character, the knock the game should apply).</summary>
+        public readonly Vector3 Velocity;
+        /// <summary>That velocity as momentum, newton seconds.</summary>
+        public readonly float Impulse;
+        /// <summary>Heat in the units of the blast's <c>heat</c> (a number of burning cells). A strength to compare, not a temperature.</summary>
+        public readonly float Heat;
+        /// <summary>Seconds after the blast that the front would get here at its waveSpeed.</summary>
+        public readonly float Delay;
+        public bool IsNone => Exposure <= 0f;
+
+        public BlastHit(PhysicsBody body, Vector3 position, Vector3 direction, float distance, float exposure, float strength, float pressure, Vector3 velocity, float impulse, float heat, float delay)
+        {
+            Body = body; Position = position; Direction = direction; Distance = distance; Exposure = exposure; Strength = strength; Pressure = pressure;
+            Velocity = velocity; Impulse = impulse; Heat = heat; Delay = delay;
+        }
+    }
+
+    /// <summary>
     /// One explosion for every source (design 8.1 and decisions 8 and 9). The blast's strength falls off with distance and each solid voxel on the way soaks up its
     /// material's <c>blastResistance</c>, so cover shields by thickness and material; a voxel that more than its resistance arrives at is destroyed. Bodies are pushed
     /// by what reaches them (their mass decides how far), dry flammable things nearby catch, a crater is carved (a bowl, so it can be climbed out of), pieces are
-    /// thrown and a short burst of heat is left behind. Characters are the game's: ask <see cref="KnockOn"/>. Register it on the clock so the heat fades.
+    /// thrown and a short burst of heat is left behind. Each body reached is reported (<see cref="Reached"/>). Characters are the
+    /// game's: ask <see cref="Reach"/> (or just <see cref="KnockOn"/>) before detonating. Register it on the clock so the heat fades.
     /// Call from the main thread between steps.
     /// </summary>
     public sealed class BlastCoupler : ISimSystem
@@ -38,6 +73,8 @@ namespace BTTYEngine.Physics
         readonly (int x, int y, int z)[] _destroyed = new (int, int, int)[MaxDestroyed];
         readonly PointHeat[] _heat = new PointHeat[4];
         readonly float[] _heatPeak = new float[4];
+        readonly BlastHit[] _hits = new BlastHit[MaxTargets * 4];     // a stack, so a report may set off another blast
+        int _hitCount;
         int _nextHeat;
         SimRng _rng;                                    // a struct: not readonly, or it would repeat itself
 
@@ -56,6 +93,8 @@ namespace BTTYEngine.Physics
         /// <summary>A piece thrown out as an expendable body, with the voxel it came from. The game draws it and removes it when it likes.</summary>
         public event Action<PhysicsBody, Voxel> DebrisThrown;
         public event Action<BlastEvent> Blasted;
+        /// <summary>Raised once for each dynamic body the blast reached, after the blast has done its work, so the handler may remove bodies or detonate again.</summary>
+        public event Action<BlastHit> Reached;
 
         public void Step(in SimStep step)
         {
@@ -72,6 +111,7 @@ namespace BTTYEngine.Physics
         public int Detonate(BlastDef blast, Vector3 position)
         {
             var centre = position + new Vector3(0f, Lift, 0f);
+            int first = _hitCount;
             PushBodies(blast, centre);                  // before anything breaks: cover is what stood there when it went off
             LightBodies(blast, centre);
             int removed = Carve(blast, centre);
@@ -82,7 +122,10 @@ namespace BTTYEngine.Physics
                 h.Position = centre; h.Power = _heatPeak[_nextHeat] = blast.Heat; h.Enabled = true;
                 _nextHeat = (_nextHeat + 1) % _heat.Length;
             }
+            int last = _hitCount;
             Blasted?.Invoke(new BlastEvent(position, blast.Radius, blast.Power, removed));
+            for (int i = first; i < last; i++) Reached?.Invoke(_hits[i]);
+            _hitCount = first;
             return removed;
         }
 
@@ -105,6 +148,27 @@ namespace BTTYEngine.Physics
             float share = Exposure(blast, centre, characterCentre);
             var dir = d < 0.01f ? Vector3.UnitX : away / d;
             return dir * (blast.Knock * (1f - d / blast.Radius) * share * MathF.Sqrt(ReferenceMass / mass));
+        }
+
+        /// <summary>
+        /// What would reach a character (or any point the game cares about) of this mass: nothing (<see cref="BlastHit.IsNone"/>) beyond the radius or fully
+        /// covered. Its velocity is <see cref="KnockOn"/>. Ask before <see cref="Detonate"/>, while the cover still stands.
+        /// </summary>
+        public BlastHit Reach(BlastDef blast, Vector3 position, Vector3 characterCentre, float mass)
+        {
+            var centre = position + new Vector3(0f, Lift, 0f);
+            float share = Exposure(blast, centre, characterCentre);
+            if (share <= 0f) return default;
+            var velocity = KnockOn(blast, position, characterCentre, mass);
+            return Report(blast, centre, PhysicsBody.None, characterCentre, share, velocity, velocity.Length() * mass);
+        }
+
+        static BlastHit Report(BlastDef blast, Vector3 centre, PhysicsBody body, Vector3 at, float share, Vector3 velocity, float impulse)
+        {
+            var away = at - centre; float d = away.Length();
+            float reaching = Falloff(blast, d) * share;
+            return new BlastHit(body, at, d < 0.01f ? Vector3.UnitY : away / d, d, share, blast.Power * reaching, blast.Impulse * reaching, velocity, impulse,
+                blast.Heat * reaching, d / blast.WaveSpeed);
         }
 
         static float Falloff(BlastDef blast, float distance)
@@ -141,7 +205,6 @@ namespace BTTYEngine.Physics
 
         void PushBodies(BlastDef blast, Vector3 centre)
         {
-            if (blast.Impulse <= 0f) return;
             int n = _physics.BodiesWithin(centre, blast.Radius, _targets);
             for (int i = 0; i < n; i++)
             {
@@ -155,7 +218,9 @@ namespace BTTYEngine.Physics
                 // The blast presses on the area a body shows it and its mass resists, so paper flies where a grenade only rolls and a crate hardly shifts.
                 // The cap (falling with distance) keeps light things from leaving too fast, or through the ground; too weak a push does not stir it.
                 float speed = Math.Min(blast.MaxSpeed * (1f - d / blast.Radius), blast.Impulse * Falloff(blast, d) * _physics.BlastArea(body) / mass) * share;
-                if (speed < blast.MinSpeed) continue;
+                if (speed < blast.MinSpeed) speed = 0f;
+                if (_hitCount < _hits.Length) _hits[_hitCount++] = Report(blast, centre, body, at, share, dir * speed, speed * mass);
+                if (speed <= 0f) continue;
                 _physics.Wake(body);
                 _physics.ApplyImpulse(body, dir * (speed * mass));
             }
