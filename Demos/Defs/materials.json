@@ -6,8 +6,8 @@
   // absorbency (0..1): how much liquid it takes up. porosity (0..1): seepage, used by Fluids later. density: kg/m3, so below the fluid's means it floats.
   "materials": [
     { "id": "grass", "tags": ["organic", "flammable"], "flammability": 0.4,  "burnTicks": 60,  "burnsInto": "ash",  "color": "#4A9A3A", "absorbency": 0.8, "density": 300, "rollingResistance": 0.2, "restitution": 0.1, "friction": 0.65, "slipWet": 0.3 },
-    { "id": "wood",  "tags": ["organic", "flammable"], "flammability": 0.25, "burnTicks": 240, "burnsInto": "ash",  "color": "#8A5A2B", "absorbency": 0.5, "density": 600, "rollingResistance": 0.05, "restitution": 0.25, "friction": 0.8, "slipWet": 0.4, "chopHits": 3 },
-    { "id": "leaves", "tags": ["organic", "flammable"], "flammability": 0.6, "burnTicks": 40, "burnsInto": "ash", "color": "#3F7A35", "absorbency": 0.4, "density": 100, "friction": 0.6, "restitution": 0.05, "rollingResistance": 0.25, "chopHits": 1 },
+    { "id": "wood",  "tags": ["organic", "flammable"], "flammability": 0.25, "burnTicks": 240, "burnsInto": "charcoal", "color": "#8A5A2B", "absorbency": 0.5, "density": 600, "rollingResistance": 0.05, "restitution": 0.25, "friction": 0.8, "slipWet": 0.4, "chopHits": 3 },
+    { "id": "leaves", "tags": ["organic", "flammable"], "flammability": 0.6, "burnTicks": 40, "color": "#3F7A35", "absorbency": 0.4, "density": 100, "friction": 0.6, "restitution": 0.05, "rollingResistance": 0.25, "chopHits": 1 },
     { "id": "dry_grass", "tags": ["organic", "flammable"], "flammability": 0.85, "burnTicks": 25, "burnsInto": "ash", "color": "#A89A55", "absorbency": 0.3, "density": 250, "rollingResistance": 0.25, "restitution": 0.05 },
     { "id": "straw", "tags": ["organic", "flammable"], "flammability": 0.9,  "burnTicks": 30,                       "color": "#D8C060", "density": 150, "rollingResistance": 0.25, "restitution": 0.05 },
     { "id": "dirt",  "tags": ["earth"],                                                                              "color": "#6B4A2B", "porosity": 0.3, "density": 1500, "rollingResistance": 0.15, "restitution": 0.1, "friction": 0.7, "slipWet": 0.5 },
@@ -15,6 +15,7 @@
     // cloth: what the hero wears. ignitionHeat: seconds of full heat a dry body takes to catch fire from heat alone (0 = never); dryBoost: how many times faster heat dries it.
     { "id": "cloth", "tags": ["organic", "flammable"], "flammability": 0.5, "burnTicks": 360, "burnsInto": "ash", "color": "#B8A27A", "absorbency": 1, "density": 200, "rollingResistance": 0.2, "restitution": 0.05, "ignitionHeat": 3, "dryBoost": 8 },
     { "id": "ball",  "tags": ["toy"],                                                                                "color": "#E04040", "absorbency": 0, "density": 110, "rollingResistance": 0.05, "restitution": 0.7 },
+    { "id": "charcoal", "tags": ["burnt"], "color": "#2E2926", "absorbency": 0.3, "density": 400, "friction": 0.7, "rollingResistance": 0.1, "restitution": 0.1, "chopHits": 2 },
     { "id": "ash",   "tags": ["burnt"],                                                                              "color": "#3A3A3E", "absorbency": 0.3, "density": 600, "rollingResistance": 0.2, "restitution": 0.05 },
     { "id": "steel", "tags": ["solid", "metal"], "color": "#9AA0A8", "absorbency": 0, "density": 7800, "rollingResistance": 0.02, "friction": 0.5, "slipWet": 0.5, "restitution": 0.35 },
     { "id": "rubber", "tags": ["solid"], "color": "#303036", "absorbency": 0, "density": 1100, "rollingResistance": 0.08, "friction": 0.9, "slipWet": 0.3, "restitution": 0.8 }

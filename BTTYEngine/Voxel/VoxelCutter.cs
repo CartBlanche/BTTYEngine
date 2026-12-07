@@ -7,7 +7,7 @@ namespace BTTYEngine
 
     /// <summary>
     /// Cutting voxels with a tool. A material's <c>chopHits</c> says how many hits remove one of its voxels (0 = it cannot be cut). Damage is kept per
-    /// voxel until the voxel changes. The game decides what was hit and what happens around it (chips, anything above falling).
+    /// voxel until it is removed or becomes another material (a change of colour, such as scorching, keeps it). The game decides what was hit and what happens around it (chips, anything above falling).
     /// </summary>
     public sealed class VoxelCutter
     {
@@ -18,7 +18,7 @@ namespace BTTYEngine
         public VoxelCutter(VoxelWorld world, DefinitionDb db)
         {
             _world = world; _db = db;
-            _world.VoxelChanged += c => _hits.Remove(Key(c.X, c.Y, c.Z));
+            _world.VoxelChanged += c => { if (!c.After.Active || c.Before.Material != c.After.Material) _hits.Remove(Key(c.X, c.Y, c.Z)); };
         }
 
         static long Key(int x, int y, int z) => ((long)x << 40) | ((long)y << 20) | (uint)z;

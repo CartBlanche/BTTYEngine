@@ -310,3 +310,5 @@ Section 7.3 and ChemistryCoupling section 3 could not be built as written: a `sp
 - Hero World: an axe (package `tool.axe.basic`, capability `tool.chop`, left click or Space; right click still throws), a stone slab along the dry patch and a tree with a leafy top (material `leaves`, flammable; not treated as ground, so the hero walks under it; it settles with the trunk and falls apart at the third block).
 - Limits: the swing and its 7 m/s edge speed are demo code; no felling (the tree settles by one voxel); a thrown axe is one steel body, so a handle-first landing also sparks (per part materials are not supported).
 - Fixed on the way: the demo's `SimRng` field was `readonly`, so as a struct it returned the same number every call (debris and sparks stacked on each other).
+- Burnt trees and grenade chains (2026-12-07): leaves now burn away completely, wood burns into `charcoal` (2 chops) in the shared demo definitions, and a blast sets off grenades within 2.8 units (no shielding by walls; one in the hand is left alone). Demo flag `--burn-tree`.
+

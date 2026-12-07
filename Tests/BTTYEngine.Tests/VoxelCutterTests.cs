@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using BTTYEngine.Defs;
+using Microsoft.Xna.Framework;
 using Xunit;
 using static BTTYEngine.Tests.VoxelPhysicsTestKit;
 
@@ -36,10 +37,15 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
-        public void Damage_is_forgotten_when_the_voxel_is_replaced_or_the_cutter_reset()
+        public void Damage_is_forgotten_when_the_voxel_goes_or_the_cutter_is_reset_but_not_when_only_its_colour_changes()
         {
             var db = Db(); var w = World(db); var cutter = new VoxelCutter(w, db);
             cutter.Hit(8, FloorTopIndex + 1, 8); cutter.Hit(8, FloorTopIndex + 1, 8);
+            w.SetVoxel(8, FloorTopIndex + 1, 8, true, 0, VoxelType.Ground, Color.Black, Color.Black, Id(db, "wood"));     // scorched
+            Assert.Equal(CutResult.Removed, cutter.Hit(8, FloorTopIndex + 1, 8));
+            w.SetVoxel(8, FloorTopIndex + 1, 8, true, 0, VoxelType.Ground, C, C, Id(db, "wood"));
+            cutter.Hit(8, FloorTopIndex + 1, 8); cutter.Hit(8, FloorTopIndex + 1, 8);
+            w.SetVoxelActive(8, FloorTopIndex + 1, 8, false);
             w.SetVoxel(8, FloorTopIndex + 1, 8, true, 0, VoxelType.Ground, C, C, Id(db, "wood"));
             Assert.Equal(CutResult.Damaged, cutter.Hit(8, FloorTopIndex + 1, 8));
             cutter.Hit(8, FloorTopIndex + 1, 8); cutter.Reset();

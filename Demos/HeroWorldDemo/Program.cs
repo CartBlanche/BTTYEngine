@@ -74,7 +74,7 @@ namespace HeroWorldDemo
         Vector3? _chopAim; VoxelCutter _cutter; ChemistryImpactCoupler _strikes;
         const float ChopRaiseEnd = 0.28f, ChopHitAt = 0.40f, ChopEnd = 0.65f, ChopEdgeSpeed = 7f;
         const int TreeX = 17, TreeZ = 37, TreeHeight = 10;         // a tree to chop (voxel indices): the leaves start above the hero's head
-        int _trunkHeight;
+        int _trunkHeight; bool _burnTree;
         float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
         bool _footLock; float _curSpeed; Vector3 _rootVel; readonly TerrainGrade _grade = new TerrainGrade(); float _leanW = 1f;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
         IGroundProbe _probe; readonly IContactSource _standing = new BothFeetPlanted();
@@ -199,6 +199,7 @@ namespace HeroWorldDemo
             if (arg == "--no-foot-lock") { _footLock = false; return true; }       // the default: the old sink-only feet
             if (arg == "--hold") { _startHold = next(); return true; }             // pistol1, rifle1 or stick1, picked up at the start
             if (arg == "--cam") { var c = next().Split(','); _camArgs = Array.ConvertAll(c, v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)); return true; }   // yaw,pitch,distance,x,z[,y]
+            if (arg == "--burn-tree") { _burnTree = true; return true; }           // set the tree alight at the start
             if (arg == "--fire") { _autoFire = true; return true; }                // keep firing (for screenshots)
             if (arg == "--stop-x") { _stopX = float.Parse(next(), System.Globalization.CultureInfo.InvariantCulture); return true; }     // with --auto: stop walking once x passes this (world units)
             if (arg == "--auto") { _auto = true; return true; }                    // walk east towards the stairs and up them (for screenshots)
@@ -481,14 +482,6 @@ namespace HeroWorldDemo
                     }
         }
 
-        void ClearCanopy()
-        {
-            for (int y = 31; y > GroundTop; y--)
-                for (int x = TreeX - 2; x <= TreeX + 2; x++)
-                    for (int z = TreeZ - 2; z <= TreeZ + 2; z++)
-                        if (IsLeaves(x, y, z)) World.SetVoxelActive(x, y, z, false);
-        }
-
         // The blade lands. Something solid at waist height ahead is struck from the side (the trunk, a wall); otherwise the floor at the aimed spot.
         void ChopHit()
         {
@@ -522,19 +515,39 @@ namespace HeroWorldDemo
                     new Color(186, 146, 96), _rng.NextFloat(0.06f, 0.1f), 1.1f, true);
             if (cut != CutResult.Removed) return;
             Say("chopped through");
-            // The rest of the tree settles by one voxel (there is no felling yet); after the third block the leaves come apart and fall.
-            if (x != TreeX || z != TreeZ || v.Material != MaterialId("wood")) return;
-            ClearCanopy();
+            // The rest of the tree settles by one voxel (there is no felling yet); after the third block the leaves come apart and fall. What is left of a
+            // burnt tree settles the same way, so charred wood stays charred and burnt-off leaves stay gone.
+            if (x != TreeX || z != TreeZ || (v.Material != MaterialId("wood") && v.Material != MaterialId("charcoal"))) return;
             int highest = y;
-            while (highest + 1 < 31 && World.GetVoxel(x, highest + 1, z).Active) highest++;
-            if (highest > y) { PutTrunk(y); World.SetVoxelActive(x, highest, z, false); }
+            while (highest + 1 < 31 && World.GetVoxel(x, highest + 1, z).Active && !IsLeaves(x, highest + 1, z)) highest++;
+            for (int yy = y; yy < highest; yy++) MoveDown(x, yy + 1, z);
             _trunkHeight--;
             int cutSoFar = TreeHeight - _trunkHeight;
-            if (cutSoFar < 3) PutCanopy();
-            else if (cutSoFar == 3)
+            bool burst = cutSoFar == 3, hadLeaves = false;
+            for (int ly = GroundTop + 1; ly < 31; ly++)
+                for (int lx = TreeX - 2; lx <= TreeX + 2; lx++)
+                    for (int lz = TreeZ - 2; lz <= TreeZ + 2; lz++)
+                    {
+                        if (!IsLeaves(lx, ly, lz)) continue;
+                        hadLeaves = true;
+                        if (burst) World.SetVoxelActive(lx, ly, lz, false);
+                        else if (!World.GetVoxel(lx, ly - 1, lz).Active) MoveDown(lx, ly, lz);
+                    }
+            if (burst && hadLeaves)
                 for (int i = 0; i < 60; i++)
                     SpawnDebris(new Vector3(TreeX * Voxel.SIZE + _rng.NextFloat(-1.2f, 1.2f), (GroundTop + _trunkHeight) * Voxel.SIZE + _rng.NextFloat(-0.8f, 0.8f), TreeZ * Voxel.SIZE + _rng.NextFloat(-1.2f, 1.2f)),
                         new Vector3(_rng.NextFloat(-1f, 1f), _rng.NextFloat(-0.5f, 1.5f), _rng.NextFloat(-1f, 1f)), new Color(70, 140, 58), _rng.NextFloat(0.1f, 0.18f), 1.8f, true);
+        }
+
+        // Moves one voxel of the tree down a cell, keeping its colour, material and whether it is burning.
+        void MoveDown(int x, int y, int z)
+        {
+            var v = World.GetVoxel(x, y, z);
+            bool burning = _chem.IsBurning(x, y, z);
+            World.SetVoxelActive(x, y, z, false);
+            World.SetVoxel(x, y - 1, z, true, v.Destructable, v.Type, new Color(v.TR, v.TG, v.TB), new Color(v.SR, v.SG, v.SB), v.Material);
+            World.QueueRebuild(x, y - 1, z);
+            if (burning) _chem.Apply("fire", x, y - 1, z);
         }
 
         void Put(int x, int y, int z, Color top, Color? side = null, string material = null)
@@ -941,6 +954,18 @@ namespace HeroWorldDemo
                 _pos.Y += (ground - _pos.Y) * Math.Min(1f, 14f * dt);       // the body eases up or down steps
             }
             _time += dt; _dt = dt;
+            if (_burnTree && _frame == 2) _chem.Apply("fire", TreeX, GroundTop + 1, TreeZ);
+            if (_trace && _burnTree && _frame % 300 == 0)
+            {
+                int leaves = 0, wood = 0, charred = 0;
+                for (int x = TreeX - 2; x <= TreeX + 2; x++) for (int z = TreeZ - 2; z <= TreeZ + 2; z++) for (int y = GroundTop + 1; y < 31; y++)
+                {
+                    var tv = World.GetVoxel(x, y, z);
+                    if (!tv.Active) continue;
+                    if (tv.Material == MaterialId("leaves")) leaves++; else if (tv.Material == MaterialId("wood")) wood++; else if (tv.Material == MaterialId("charcoal")) charred++;
+                }
+                Console.WriteLine($"tree f{_frame} leaves {leaves} wood {wood} charcoal {charred}");
+            }
             bool trigger = k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire;
             UpdateChop(trigger, dt);
             bool using_ = trigger && _held != null && _held.UseCells.HasValue && Granted("tool.ignite") && !_sitting && !_picking && !_placing;
@@ -1203,8 +1228,35 @@ namespace HeroWorldDemo
 
         // The blast: a bowl carved into the terrain around the grenade (the Wildfire dig, scaled up), debris and smoke, fire on the rim, a push on crates
         // and on the hero, and a flash of light. The bowl is a cone so every step down is at most one voxel and the hero can climb back out.
+        // A blast sets off the grenades near it, a moment apart, so a pile goes off as a chain: lying ones become live, live ones lose their fuse.
+        // Walls do not shield them, and one held in the hand is left alone.
+        const float ChainRadius = 2.8f;
+        void SetOffGrenades(Vector3 p)
+        {
+            foreach (var g in _grenades)
+                if (Vector3.Distance(g.Pos, p) < ChainRadius) g.Fuse = Math.Min(g.Fuse, _rng.NextFloat(0.08f, 0.22f));
+            foreach (var it in _items)
+            {
+                if (!it.Grenade || it.Spent || it == _held) continue;
+                var at = !it.Rest.IsNone && _phys.IsAlive(it.Rest) ? _phys.GetPosition(it.Rest) : new Vector3(it.Source.X, it.Source.Y, it.Source.Z);
+                var away = at - p; float d = away.Length();
+                if (d >= ChainRadius) continue;
+                if (!it.Rest.IsNone && _phys.IsAlive(it.Rest)) _phys.Remove(it.Rest);
+                it.Rest = default;
+                for (int i = _thrown.Count - 1; i >= 0; i--)
+                    if (_thrown[i].It == it) { if (_phys.IsAlive(_thrown[i].Phys)) _phys.Remove(_thrown[i].Phys); _thrown.RemoveAt(i); }
+                if (_picking && _pickItem == it) { _pickPhase = PickPhase.None; _reachW = 0f; }
+                var vel = ((d < 0.01f ? Vector3.UnitY : away / d) * 3f + new Vector3(0f, 2.5f, 0f)) * (1f - d / ChainRadius);
+                var from = at + new Vector3(0f, 0.05f, 0f);
+                _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = _rng.NextFloat(0.1f, 0.3f), Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, Material = MaterialId("steel"), Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
+                _grenadePart = it.Part;
+                it.Spent = true; it.Flying = false; it.Source.X = -999f;
+            }
+        }
+
         void Explode(Vector3 p)
         {
+            SetOffGrenades(p);
             int cx = (int)MathF.Round(p.X / Voxel.SIZE), cz = (int)MathF.Round(p.Z / Voxel.SIZE);
             int gTop = 0; for (int y = 31; y >= 0; y--) if (World.GetVoxel(cx, y, cz).Active && !IsLeaves(cx, y, cz)) { gTop = y; break; }
             int removed = 0;
@@ -1268,6 +1320,7 @@ namespace HeroWorldDemo
             if (dh < 3.4f && !_sitting) { toHero = dh < 0.01f ? Vector3.UnitX : toHero / dh; _knock += toHero * 7f * (1f - dh / 3.4f); }
             _flash = 1f; _flashPos = p + new Vector3(0, 0.4f, 0);
             Telemetry.Event("explosion", $"{cx},{cz} removed {removed} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00}");
+            if (_trace) Console.WriteLine($"explosion f{_frame} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00}");
         }
 
         void UpdateKnock(float dt)
