@@ -665,3 +665,7 @@ Radiant heat and catching fire are built (design 4C in `Design_ChemistryCoupling
 - Create a voxel SFX agent whose job is to build the BTTYEngine equivalent of https://github.com/patch-gg/pixelfx ("244 pixel art effects, every one a small piece of code. Plus a Claude Code skill to make your own", MIT, JavaScript): a "voxelfx" library of voxel effects, each a small piece of code or data, plus a way to author new ones.
 - Why: later, when an IDE is built around BTTYEngine, game creators should be able to drag and drop premade voxel effects into their game.
 - To settle when scheduled: the effect format (data first, so the IDE can list, preview and tune it), zero allocation while playing, behaviour on the shared SimClock (seeded and replayable), and which effects react to physics and chemistry. If any pixelfx effect is ported or adapted, keep its MIT notice.
+
+## Visual direction: voxels now, smooth surfaces later (owner, 2026-12-07)
+- For now keep everything drawn as voxels. A mix with other geometry may come later.
+- TODO (future, not scheduled): smooth-surface rendering (metaballs / signed distance fields) so things look less cubed, in the direction of games such as Enshrouded and Blockscape (the owner's references; their actual techniques are not researched yet). When scheduled, research them first, and decide whether only the drawing changes or collision follows too (the physics terrain is merged boxes behind `ITerrainColliderBuilder`).
