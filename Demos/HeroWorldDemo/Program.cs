@@ -51,7 +51,7 @@ namespace HeroWorldDemo
         {
             public string Id; public VoxelPart Part; public SourceInstance Source; public float HomeX, HomeZ; public bool Spent, Grenade, Flying; public float Pitch; public float Muzzle; public bool Gun; public float Mass = 1f;      // kilograms: the rigid body it becomes when thrown
             public Vector3? UseCells; public float UsePitch; public bool TwoHanded; public bool Throwable = true; public float BallRadius = 0.14f; public int Ammo, MagSize; public float HomeHeading = 0.6f, Heading = 0.6f, RestLift = 0.07f; public Vector3? HoldCells;     // HoldCells: where it is carried, in the wearer's cells from the spine joint
-            public PhysicsBody Rest; public Vector3 BoxCentre, BoxHalf;   // grenades and the chest are rigid bodies while they lie in the world
+            public PhysicsBody Rest; public Vector3 BoxCentre, BoxHalf;   // an item is a rigid body while it lies in the world
             public Dictionary<string, Vector3> Sockets;               // in cells, relative to the item's origin (the right hand's grip)
         }
 
@@ -1038,8 +1038,6 @@ namespace HeroWorldDemo
 
         byte MaterialId(string name) => _defs.TryMaterial(name, out var m) ? m.Id : (byte)0;
 
-        static bool LiesAsBody(Item it) => it.Grenade || it.Id == "chest1";
-
         // The item's box in mesh units, from its vertices: the body is the box, and the drawing puts the box's centre on the body.
         static void MeshBox(VoxelPart part, out Vector3 centre, out Vector3 half)
         {
@@ -1048,13 +1046,12 @@ namespace HeroWorldDemo
             centre = (min + max) * 0.5f; half = (max - min) * (0.5f * Scale);
         }
 
-        // Gives a lying grenade or chest its body and takes it away while the item is held, thrown, spent or being walked up to (so the hero does not shove away
+        // Gives every lying item its body and takes it away while the item is held, thrown, spent or being walked up to (so the hero does not shove away
         // the thing he is about to pick up). The item's source follows the body, so picking up and the capability rules see where it really is.
         void SyncRestingItems()
         {
             foreach (var it in _items)
             {
-                if (!LiesAsBody(it)) continue;
                 bool wants = !it.Spent && !it.Flying && it != _held && !(_pickPhase != PickPhase.None && _pickItem == it);
                 bool has = !it.Rest.IsNone && _phys.IsAlive(it.Rest);
                 if (!wants) { if (has) _phys.Remove(it.Rest); it.Rest = default; continue; }
@@ -1063,7 +1060,7 @@ namespace HeroWorldDemo
                 if (!has)
                 {
                     var at = new Vector3(it.Source.X, HeightAt(it.Source.X, it.Source.Z) + half.Y + 0.002f, it.Source.Z);
-                    it.Rest = _phys.Create(BodySpec.Box(half, at) with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, it.Heading), Mass = it.Mass, Material = MaterialId("steel"), Owner = it });
+                    it.Rest = _phys.Create(BodySpec.Box(half, at) with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, it.Heading), Mass = it.Mass, Material = MaterialId(it.Id == "stick1" ? "wood" : "steel"), Owner = it });
                     continue;
                 }
                 var pos = _phys.GetPosition(it.Rest);
