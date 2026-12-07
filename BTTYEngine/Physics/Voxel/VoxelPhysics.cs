@@ -178,7 +178,7 @@ namespace BTTYEngine.Physics
             {
                 ref var rec = ref _impactScratch[i];
                 ref var a = ref _slots[rec.SlotA];
-                if (rec.SlotB < 0 && a.Restitution > 0f) Bounce(ref a, in rec);
+                if (!_shared.SpringBounce && rec.SlotB < 0 && a.Restitution > 0f) ReflectVelocity(ref a, in rec);
                 ulong key = ((ulong)Pack(rec.SlotA, a.Generation) << 32) | Pack(rec.SlotB, rec.SlotB >= 0 ? _slots[rec.SlotB].Generation : 0);
                 if (!ClaimCooldown(key, cooldownSteps)) continue;
                 var b = rec.SlotB >= 0 ? new PhysicsBody(rec.SlotB, _slots[rec.SlotB].Generation) : PhysicsBody.None;
@@ -187,8 +187,35 @@ namespace BTTYEngine.Physics
             }
         }
 
+        /// <summary>How bounce is made: <see cref="BounceMode.Impulse"/> reflects the velocity after a hard terrain hit; <see cref="BounceMode.Spring"/> softens the contact spring of bouncy bodies (BEPU's BouncinessDemo recipe).</summary>
+        public BounceMode Bounce
+        {
+            get => _shared.SpringBounce ? BounceMode.Spring : BounceMode.Impulse;
+            set
+            {
+                bool spring = value == BounceMode.Spring;
+                _shared.SpringBounce = spring;
+                // A spring contact is only lively when the solver runs fast compared with the contact (BEPU's demo uses 8 substeps of 1 iteration), so spring mode
+                // trades the configured substeps for those (the same total iterations as the defaults).
+                Simulation.Solver.SubstepCount = spring ? SpringSubsteps : _cfg.Substeps;
+                Simulation.Solver.VelocityIterationCount = spring ? 1 : _cfg.VelocityIterations;
+            }
+        }
+        const int SpringSubsteps = 8;
+        /// <summary>Contact spring frequency (Hz) used in spring mode. Higher is stiffer and more faithful to the ideal bounce only with more substeps.</summary>
+        public float SpringBounceFrequency { get => _shared.BounceFrequency; set => _shared.BounceFrequency = Math.Max(1f, value); }
+
+        // A spring contact returns exp(-pi z / sqrt(1 - z^2)) of the approach speed (z = damping ratio); this inverts it for a wanted restitution.
+        static float DampingForRestitution(float e)
+        {
+            if (e <= 0f) return -1f;
+            if (e >= 1f) return 0f;
+            float l = MathF.Log(e);
+            return -l / MathF.Sqrt(MathF.PI * MathF.PI + l * l);
+        }
+
         // BEPU 2.4 has no restitution: a hard terrain hit gets its normal velocity set to e x the approach speed (before the cooldown, so every real bounce counts).
-        void Bounce(ref Slot a, in PhysicsShared.ImpactRecord rec)
+        void ReflectVelocity(ref Slot a, in PhysicsShared.ImpactRecord rec)
         {
             var body = Simulation.Bodies.GetBodyReference(a.Handle);
             var n = rec.Normal; float vn = System.Numerics.Vector3.Dot(body.Velocity.Linear, n), target = a.Restitution * rec.Speed;
@@ -389,7 +416,7 @@ namespace BTTYEngine.Physics
 
             int hv = slot.Handle.Value;
             _shared.EnsureHandleCapacity(hv);
-            _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic;
+            _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic; _shared.BounceDamping[hv] = DampingForRestitution(spec.Restitution);
             if (spec.Kinematic) _kinematicCount++; else _dynamicCount++;
             OnBodyCreated(id, spec);
             return new PhysicsBody(id, generation);
