@@ -927,7 +927,7 @@ namespace HeroWorldDemo
                 var to = new Vector3(_aimTarget.Value.X - from.X, 0f, _aimTarget.Value.Z - from.Z); float d = Math.Min(to.Length(), 14f);
                 if (d > 0.1f) { float v = MathF.Sqrt(d * 9.8f), c = MathF.Sqrt(0.5f); vel = Vector3.Normalize(to) * v * c + new Vector3(0f, v * c, 0f); }
             }
-            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds, Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Density = 1500f, Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
+            _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = FuseSeconds, Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Density = 1500f, Restitution = 0.35f, Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
             _grenadePart = it.Part;
             it.Spent = true; it.Source.X = -999f; _held = null; _flags.Add("handsFree");
             Say("grenade away");
@@ -1025,7 +1025,7 @@ namespace HeroWorldDemo
 
         void AddThrown(Item it, Vector3 pos, Vector3 vel, float heading, bool noSpin)
         {
-            var body = _phys.Create(BodySpec.Sphere(it.BallRadius, pos) with { Velocity = vel, Density = 500f, Continuous = true, Expendable = true, AngularDamping = 0.4f, Owner = it });
+            var body = _phys.Create(BodySpec.Sphere(it.BallRadius, pos) with { Velocity = vel, Density = 500f, Restitution = 0.3f, Continuous = true, Expendable = true, AngularDamping = 0.4f, Owner = it });
             _thrown.Add(new Thrown { It = it, Pos = pos, Vel = vel, Heading = heading, NoSpin = noSpin, Phys = body });
         }
 

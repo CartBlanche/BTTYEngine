@@ -25,7 +25,7 @@ namespace BTTYEngine.Physics
             public BodyHandle Handle;
             public TypedIndex Shape;
             public bool Kinematic, Expendable;
-            public float Radius, Mass, GravityScale, LinearDamping, AngularDamping;
+            public float Restitution, Radius, Mass, GravityScale, LinearDamping, AngularDamping;
             public byte Material;
             public float BottomOffset, SlipWet, BaseFriction;
             public BodyShape ShapeKind; public Vector3 ShapeSize; public bool FrictionFixed;
@@ -178,12 +178,21 @@ namespace BTTYEngine.Physics
             {
                 ref var rec = ref _impactScratch[i];
                 ref var a = ref _slots[rec.SlotA];
+                if (rec.SlotB < 0 && a.Restitution > 0f) Bounce(ref a, in rec);
                 ulong key = ((ulong)Pack(rec.SlotA, a.Generation) << 32) | Pack(rec.SlotB, rec.SlotB >= 0 ? _slots[rec.SlotB].Generation : 0);
                 if (!ClaimCooldown(key, cooldownSteps)) continue;
                 var b = rec.SlotB >= 0 ? new PhysicsBody(rec.SlotB, _slots[rec.SlotB].Generation) : PhysicsBody.None;
                 _impactOut[_impactOutCount++] = new ImpactEvent(new PhysicsBody(rec.SlotA, a.Generation), b, FromNum(rec.Point), FromNum(rec.Normal), rec.Speed, rec.MaterialA, rec.MaterialB);
                 ImpactsReported++;
             }
+        }
+
+        // BEPU 2.4 has no restitution: a hard terrain hit gets its normal velocity set to e x the approach speed (before the cooldown, so every real bounce counts).
+        void Bounce(ref Slot a, in PhysicsShared.ImpactRecord rec)
+        {
+            var body = Simulation.Bodies.GetBodyReference(a.Handle);
+            var n = rec.Normal; float vn = System.Numerics.Vector3.Dot(body.Velocity.Linear, n), target = a.Restitution * rec.Speed;
+            if (vn < target) { body.Velocity.Linear += n * (target - vn); body.Awake = true; }
         }
 
         static bool ImpactBefore(in PhysicsShared.ImpactRecord x, in PhysicsShared.ImpactRecord y)
@@ -376,7 +385,7 @@ namespace BTTYEngine.Physics
             slot.ShapeKind = spec.Shape; slot.ShapeSize = spec.Size; slot.FrictionFixed = spec.Friction > 0f;
             slot.BottomOffset = spec.Shape == BodyShape.Box ? spec.Size.Y : spec.Shape == BodyShape.Sphere ? spec.Size.X : spec.Size.X + spec.Size.Y;
             slot.SlipWet = def != null ? def.SlipWet : 0f; slot.BaseFriction = friction;
-            slot.Material = spec.Material; slot.CreatedOrder = ++_createCounter; slot.Chemistry = spec.Chemistry; slot.Owner = spec.Owner;
+            slot.Material = spec.Material; slot.CreatedOrder = ++_createCounter; slot.Chemistry = spec.Chemistry; slot.Owner = spec.Owner; slot.Restitution = spec.Restitution;
 
             int hv = slot.Handle.Value;
             _shared.EnsureHandleCapacity(hv);

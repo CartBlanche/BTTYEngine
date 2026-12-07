@@ -91,7 +91,6 @@ namespace BTTYEngine.Tests
             float expected = MathF.Sqrt(2f * 9.81f * 1.5f);
             Assert.InRange(hit.ApproachSpeed, expected * 0.9f, expected * 1.05f);
             Assert.True(MathF.Abs(hit.Normal.Y) > 0.95f);
-            Assert.Equal(new[] { Id(db, "wood"), Id(db, "metal") }.Length, 2);
             Assert.Contains(Id(db, "metal"), new[] { hit.MaterialA, hit.MaterialB });
             Assert.Contains(Id(db, "wood"), new[] { hit.MaterialA, hit.MaterialB });
         }
@@ -171,6 +170,24 @@ namespace BTTYEngine.Tests
             Assert.True(count > seen, "the test must see impacts to mean anything");
             Assert.Equal(builds, s.Physics.TerrainBuilds);
             Assert.True(bytes < 512, $"allocated {bytes} bytes over 300 steps with impacts");
+        }
+
+        [Fact]
+        public void A_body_with_restitution_bounces_back_up_by_the_fraction_and_one_without_stays_down()
+        {
+            var r = Make(Floor());
+            var ball = r.Physics.Create(BodySpec.Sphere(0.2f, new Vector3(4f, FloorSurface + 0.2f + 2f, 4f)) with { Restitution = 0.5f });
+            var dead = r.Physics.Create(BodySpec.Sphere(0.2f, new Vector3(6f, FloorSurface + 0.2f + 2f, 4f)));
+            float bestUp = 0f, deadUp = 0f; bool landed = false;
+            for (int i = 0; i < 90; i++)
+            {
+                r.Steps(1);
+                var v = r.Physics.GetVelocity(ball).Y; if (landed) bestUp = Math.Max(bestUp, v); else landed = r.Physics.Impacts.Length > 0;
+                deadUp = Math.Max(deadUp, r.Physics.GetVelocity(dead).Y);
+            }
+            float approach = MathF.Sqrt(2f * 9.81f * 2f);
+            Assert.InRange(bestUp, 0.45f * approach, 0.55f * approach);
+            Assert.True(deadUp < 0.5f, $"dead ball rose at {deadUp}");
         }
     }
 }
