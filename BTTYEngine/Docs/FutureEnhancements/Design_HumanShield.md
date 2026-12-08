@@ -145,3 +145,28 @@ No reaction to a hit yet (S4: a knock through a `strikes` entry, and the captive
 Not yet: the archer is always in view on the slab (S5 decides how they appear and are heard); no sound; the bow's string does not bend.
 
 Owner feedback on S4 (2026-12-08): draw and death good, but the dead captive's legs stayed bent as posed. Now `Characters/DraggedFeet` (new): each foot stays where it lies until the leg is stretched, then is pulled along; the death pose no longer sets hip or knee angles. `ShieldHold.ApplyCaptiveFeet` uses it. Not handled: a dragged foot can end up inside a low wall, and the legs can cross the holder's.
+
+## 15. Build log: S5, the whole beat scripted (2026-12-08)
+
+Owner decisions: the archer steps into view; a generated placeholder sound; the original ends with a duck into a store on the left, so the plaza gets one; the hero carries a bow on their back for later scenes (unused).
+
+- `Scene.cs` now runs the beat to the end (1060 steps): capture, struggle, a snap from the slab, the archer steps out from behind a broken pillar, the script turns the pair (`Scene.Face`, through `ShieldHold.Steer`), a shot of the archer drawing, the arrow, the death, the shove, the run into the store.
+- `ScriptedIntent.PressDrop` is new (the shove).
+- `Plaza.OpenStore`: one doorway opened into a dark room; the lintel is overhead cover so it can be walked under.
+- `Sounds.cs`: snap, bow string and strike made from noise and tones, played in 3D through `Audio3DManager`. Not part of the simulation; off in `--scene` runs. Each play allocates a `SoundEffectInstance`.
+- The arrow aim moved to 0.4 below the chest point: higher, it caught the captive's own crossed elbow and did not kill. The outcome is still simulated, so a change to the hold can change what is hit; `--scene --stats` prints it.
+- The repeat check now runs the whole beat and also hashes the archer, the arrows and the death.
+
+Not done: the bow on the hero's back and the arrows cannot be used; the store has no contents; the sounds are placeholders.
+
+Owner feedback on S5 (2026-12-08), built:
+- The snap is followed by a first arrow into the ground at the captive's feet (`Scene.Warning`); the second kills. The scene is now 1260 steps.
+- The camera follows behind the hero, as in play, and goes into the store after them. The room is deeper and wider, with a ceiling, a counter and shelves.
+- The bow is a larger recurve; its string is a separate part (`DemoProps.BowString`) drawn thinner than a voxel. The string still does not bend when drawn.
+
+Second round of owner feedback on S5 (2026-12-08), built:
+- The first arrow now comes from out of sight, before anyone is seen, into the ground at the captive's feet. Only then the camera swivels to the archer stepping out with the bow already drawn; the second arrow kills. `BowAction.Hold` (new) keeps a bow drawn until cleared. The scene is 1170 steps.
+- The follow camera is over the shoulder, as in Uncharted or The Last of Us: new `Camera/ShoulderCamera` (eye and look-at only). By a wall it comes in behind the head first, then closer. The old `ThirdPersonCamera` is a side-scrolling chase camera and was left alone. `DemoCamera.MinDistance` (new): the demo camera had been holding every shot at 5 units or more.
+- The store's way in is wider and taller.
+
+Not done: free play still uses the orbit camera; the shoulder camera has no player control of its own (look up, down, round).

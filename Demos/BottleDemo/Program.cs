@@ -60,7 +60,7 @@ namespace BottleDemo
         // The hero's pistol, in the left hand; the right takes and throws. And the enemy taken as a shield.
         VoxelPart _pistolPart;
         // The archer on the far slab, their bow (a package) and the arrows.
-        VoxelPart _arrowPart, _bowPart;
+        VoxelPart _arrowPart, _bowPart, _stringPart;
         CharacterFigure _archer;
         CharacterController _archerBody;
         readonly BowAction _bow = new BowAction();
@@ -74,7 +74,9 @@ namespace BottleDemo
         ArrowPool _arrows;
         int _heroTarget, _enemyTarget, _arrowAt = -1;
         bool _shoot, _shootKey;
-        static readonly Vector3 Perch = new Vector3(18f, 0f, 47f);      // on the slab, to the right looking up the plaza
+        // The hero's own bow, on their back and not yet used. And the beat's sounds (none in scripted headless runs).
+        Matrix _backBowWorld;
+        Sounds _sounds;
         Matrix _pistolWorld;
         readonly ShieldHold _shield = new ShieldHold();
         readonly DirectionalGait _gait = new DirectionalGait();        // legs for walking one way while facing another
@@ -189,13 +191,15 @@ namespace BottleDemo
             _pistolPart = DemoProps.Pistol();
             _arrowPart = DemoProps.Arrow();
             _bowPart = DemoProps.Bow();
+            _stringPart = DemoProps.BowString();
             _arrows = new ArrowPool(World);
             _heroTarget = _arrows.AddTarget(_figure.Rig, _figure.Joints, _figure.Parts);
             _enemyTarget = _arrows.AddTarget(_dummy.Rig, _dummy.Joints, _dummy.Parts);
             _archer = new CharacterFigure(rig, clips.Value, binds.Value, Scale);
             _archerTarget = _arrows.AddTarget(_archer.Rig, _archer.Joints, _archer.Parts);
             _archerBody = new CharacterController(_terrain);
-            _archerBody.Place(Perch.X, Perch.Z, MathF.PI);
+            _archerBody.Place(Scene.ArcherSpot.X, Scene.ArcherSpot.Z, MathF.PI);
+            if (!_sceneFlag && _arrowAt < 0) _sounds = new Sounds(Content);
             for (int i = 0; i < Plaza.BottleSpots.Length; i++)
             {
                 var (x, z) = Plaza.BottleSpots[i];
@@ -233,7 +237,7 @@ namespace BottleDemo
                 RestartScene();
                 if (_sceneFlag) { _mode = Mode.Playing; HudVisible = false; }
                 else { _mode = Mode.Waiting; Paused = true; }        // the clock stands still, so it always starts from the same state
-                if (_cam == null) _scene.Aim(Camera, _body.Position, _enemy.Position);
+                if (_cam == null) _scene.Aim(Camera, _body.Position, _body.Yaw, _enemy.Position, _archerBody.Position, World);
             }
             _loadMs = watch.ElapsedMilliseconds;
         }
@@ -264,6 +268,8 @@ namespace BottleDemo
                 if (_mode != Mode.Free && (keys.IsKeyDown(Keys.C) || now.Pad.IsButtonDown(Buttons.Start)))
                 {
                     _mode = Mode.Free; Paused = false; HudVisible = true; _intent = read = default;
+                    // Played by hand the archer is out where they can be seen.
+                    _archerBody.Place(Scene.ArcherSpot.X, Scene.ArcherSpot.Z, MathF.PI);
                     Camera.Pitch = 0.22f; Camera.Distance = 8f;
                 }
                 if (_mode == Mode.Free && keys.IsKeyDown(Keys.Back)) { ResetBottles(); _shards.Clear(); _doll?.Remove(); _doll = null; _lastHit = ""; StandEnemyUp(); }
@@ -287,7 +293,8 @@ namespace BottleDemo
             else if (read.Aim == AimKind.Pointer && GraphicsDevice.Viewport.Bounds.Contains(now.Mouse.Position)
                      && Aiming.PickGround(World, GraphicsDevice.Viewport, Camera, now.Mouse, _terrain.OverheadMaterial, out var hit)) _pointed = hit;
 
-            if (_cam == null && _mode != Mode.Free) _scene.Aim(Camera, _body.Position, _enemy.Position);
+            _sounds?.Update(Camera.Position, Camera.Target);
+            if (_cam == null && _mode != Mode.Free) _scene.Aim(Camera, _body.Position, _body.Yaw, _enemy.Position, _archerBody.Position, World);
             else if (_cam == null)
                 Camera.Target += (_body.Position + new Vector3(0f, 2f, 0f) - Camera.Target) * Math.Min(1f, 6f * (float)gameTime.ElapsedGameTime.TotalSeconds);
         }
@@ -331,7 +338,7 @@ namespace BottleDemo
 
             bool stooping = _grab.State == MovingPickupState.Closing && _grab.Crouch > 0.25f;
             // With a shield the walk is the hold's: slow, and facing the mouse or stick if there is one (only a player's, never the script's).
-            if (_shield.Busy) _body.Walk(_shield.Steer(_body, move, _mode == Mode.Free ? _pointed : null, dt), dt);
+            if (_shield.Busy) _body.Walk(_shield.Steer(_body, move, _mode == Mode.Free ? _pointed : _scene.Face, dt), dt);
             else _body.Walk(new CharacterMove
             {
                 Direction = move, Run = intent.Run && !_reach.Picking && !stooping,
@@ -363,7 +370,7 @@ namespace BottleDemo
             _scene.Restart(); _step = 0; _throwTarget = null; _intent = default; _autoTarget = true;
             _body.Place(Scene.HeroStart.X, Scene.HeroStart.Z, 0f);
             _react.Reset(); _shield.Release(); _gait.Reset(); _arrows.Clear(); _shoot = false; _enemyDead = false; _bow.Reset();
-            _archerBody.Place(Perch.X, Perch.Z, MathF.PI);
+            _archerBody.Place(Scene.ArcherHidden.X, Scene.ArcherHidden.Z, MathF.PI);
             _enemy.Place(Scene.EnemyStart.X, Scene.EnemyStart.Z, MathF.PI);
             SolidDummy(true);
             PoseHero(0f); StandDummy(0f); HoldPose();
@@ -374,33 +381,70 @@ namespace BottleDemo
         {
             ulong h = _physics.StateHash();
             void Mix(float v) => h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
-            foreach (var joints in new[] { _figure.Joints, _dummy.Joints })
+            foreach (var joints in new[] { _figure.Joints, _dummy.Joints, _archer.Joints })
                 foreach (var m in joints) { Mix(m.M11); Mix(m.M12); Mix(m.M13); Mix(m.M21); Mix(m.M22); Mix(m.M23); Mix(m.M41); Mix(m.M42); Mix(m.M43); }
+            for (int i = 0; i < _arrows.Capacity; i++)
+                if (_arrows.State(i) != ArrowState.None) { var at = _arrows.Frame(i).Translation; Mix(at.X); Mix(at.Y); Mix(at.Z); }
+            Mix(_enemyDead ? 1f : 0f);
             foreach (var b in _bottles) { Mix(b.Position.X); Mix(b.Position.Y); Mix(b.Position.Z); Mix(b.Broken ? 1f : 0f); }
             return h;
         }
 
         // At the captive's chest, just under the arm that holds them; otherwise at the middle of the enemy.
-        Vector3 ArcherMark() => _shield.Busy ? _shield.ChestPoint(_body, _dummy, _dummy.Joints) - new Vector3(0f, 0.22f, 0f)
+        Vector3 ArcherMark() => _shield.Busy ? _shield.ChestPoint(_body, _dummy, _dummy.Joints) - new Vector3(0f, 0.4f, 0f)
             : _dummy.Joints[_dummy.Spine].Translation + new Vector3(0f, 0.3f, 0f);
+
+        // The ground a step in front of the captive, towards where the archer will be.
+        Vector3 WarningMark()
+        {
+            var feet = _enemy.Position;
+            var at = feet + Vector3.Normalize((Scene.ArcherSpot - feet) * new Vector3(1f, 0f, 1f)) * 0.8f;
+            at.Y = _heightAt(at.X, at.Z);
+            return at;
+        }
 
         void UpdateArcher(float dt, in SimStep step)
         {
             _archerOsmosis.Step(step);
-            if (_shoot || _step == _arrowAt)
+            var asked = _mode == Mode.Playing ? _scene.Archer.Read(_archerBody.Position) : default;
+            if (_scene.Sound != null) { _sounds?.Play(_scene.Sound, _archerBody.Position + new Vector3(0f, 2f, 0f)); _scene.Sound = null; }
+            if (!_bow.Busy && !_archerBody.Moving && asked.Move == Vector2.Zero) _archerBody.TurnTowards(MathF.PI, 4f, dt);
+            // Only what their bow's package grants, and tuned by it.
+            bool armed = _archerOsmosis.Resolved.Has("weapon.fire");
+            if (armed) _bow.Configure(_bowSource.Package.Params);
+            if (_shoot || _step == _arrowAt) { _shoot = false; if (armed) _bow.Start(); }
+            if (_scene.Draw) { _scene.Draw = false; if (armed && _bow.Start()) _bow.Hold = true; }
+            if (_scene.Loose) { _scene.Loose = false; _bow.Hold = false; }
+            // The first arrow of the scene comes from where nobody can be seen yet.
+            if (_scene.Ambush)
             {
-                _shoot = false;
-                // Only what their bow's package grants, and tuned by it.
-                if (_archerOsmosis.Resolved.Has("weapon.fire")) { _bow.Configure(_bowSource.Package.Params); _bow.Start(); }
+                _scene.Ambush = false;
+                var hidden = Scene.ArcherSpot + new Vector3(0f, _heightAt(Scene.ArcherSpot.X, Scene.ArcherSpot.Z) + 2.4f, 0f);
+                if (armed) Loosed(hidden, WarningMark(), dt);
             }
+            // With the bow drawn they step out holding the aim.
+            var move = new CharacterMove { Direction = asked.Move };
+            if (_bow.Busy)
+            {
+                float stand = _bow.StandYaw(_archerBody.Position, ArcherMark());
+                move.AimAt = _archerBody.Position + new Vector3(MathF.Sin(stand), 0f, MathF.Cos(stand)) * 1000f;
+            }
+            _archerBody.Walk(move, dt);
+            _bowSource.X = _archerBody.Position.X; _bowSource.Y = _archerBody.Position.Y; _bowSource.Z = _archerBody.Position.Z;
+            _archerOsmosis.CharacterPosition = _archerBody.Position;
             bool loosed = _bow.Update(dt);
             var mark = ArcherMark();
             if (_bow.Busy) _archerBody.TurnTowards(_bow.StandYaw(_archerBody.Position, mark), 5f, dt);
             _archerBody.Settle(false, dt);
             PoseArcher(dt, mark);
             if (!loosed) return;
-            var from = _bowWorld.Translation;
+            Loosed(_bowWorld.Translation, mark, dt);
+        }
+
+        void Loosed(Vector3 from, Vector3 mark, float dt)
+        {
             _arrows.Shoot(from, _arrows.Aim(from, mark, _bow.ArrowSpeed, dt), _archerTarget);
+            _sounds?.Play("twang", from);
             if (_stats) Console.WriteLine($"arrow shot step {_step} at {mark.X:0.00},{mark.Y:0.00},{mark.Z:0.00}");
         }
 
@@ -408,7 +452,8 @@ namespace BottleDemo
         {
             var f = _archer;
             var root = f.Root(_archerBody.Position, _archerBody.Yaw);
-            f.Idle.Enabled = true; f.Walk.Enabled = false;
+            bool walking = _archerBody.Moving;
+            f.Idle.Enabled = !walking; f.Walk.Enabled = walking;
             f.Anim.Update(dt);
             f.Anim.Evaluate(f.Pose);
             _bow.ApplyBody(f);
@@ -423,6 +468,14 @@ namespace BottleDemo
             _nockedWorld = Matrix.CreateWorld(nock + aim * 1.05f, -aim, Vector3.Up);
         }
 
+        // The stave, and its string behind it; the place is the grip's.
+        void DrawBow(in Matrix grip)
+        {
+            DrawPart(_bowPart, Matrix.CreateTranslation(-_bowPart.PivotInMesh) * grip);
+            DrawPart(_stringPart, Matrix.CreateTranslation(-_stringPart.PivotInMesh) * Matrix.CreateScale(0.25f, 1f, 0.25f)
+                * Matrix.CreateTranslation(0f, 0f, -DemoProps.BowBrace) * grip);
+        }
+
         void UpdateArrows(float dt)
         {
             _arrows.Update(dt);
@@ -433,6 +486,7 @@ namespace BottleDemo
                 string joint = hit.Where == ArrowState.InBody ? (hit.Target == _heroTarget ? _figure : _dummy).Rig.Joints[hit.Joint].Name : "";
                 _lastHit = $"Arrow in {what} {joint}";
                 if (_stats) Console.WriteLine($"arrow hit step {_step} {what} {joint} at {hit.Point.X:0.00},{hit.Point.Y:0.00},{hit.Point.Z:0.00} speed {hit.Velocity.Length():0.0}");
+                _sounds?.Play("thud", hit.Point);
                 if (hit.Where == ArrowState.InBody && hit.Target == _enemyTarget) ArrowStrikes(hit);
             }
         }
@@ -500,6 +554,8 @@ namespace BottleDemo
                 _shield.ApplyHolderArms(f, root, _body, _dummy, _dummy.Joints);
                 f.Rig.Evaluate(f.Pose, root, f.Joints, f.Parts);
             }
+            _backBowWorld = Matrix.CreateScale(0.8f) * Matrix.CreateRotationY(MathF.PI / 2f) * Matrix.CreateRotationZ(0.6f)
+                * Matrix.CreateTranslation(0.5f, 3.4f, -1.9f) * f.Joints[f.Spine];
             // The hand joint is the tip of the arm: the grip sits just back from it, inside the fist.
             var tip = f.Joints[f.Rig.IndexOf("handL")];
             var hand = tip.Translation - Vector3.Normalize(tip.Down) * 0.1f;
@@ -821,9 +877,10 @@ namespace BottleDemo
             VoxelFx.SetTint(new Vector3(0.75f, 0.65f, 0.95f));
             for (int p = 0; p < _archer.Rig.Parts.Count; p++) DrawPart(_archer.Rig.Parts[p], _archer.Parts[p]);
             VoxelFx.SetTint(Vector3.One);
-            DrawPart(_bowPart, Matrix.CreateTranslation(-_bowPart.PivotInMesh) * Matrix.CreateScale(0.16f) * _bowWorld);
+            DrawBow(Matrix.CreateScale(0.16f) * _bowWorld);
             if (_bow.State == BowState.Drawing || _bow.State == BowState.Aimed)
                 DrawPart(_arrowPart, Matrix.CreateTranslation(-_arrowPart.PivotInMesh) * Matrix.CreateScale(0.14f) * _nockedWorld);
+            DrawBow(_backBowWorld);
             DrawPart(_pistolPart, Matrix.CreateTranslation(-_pistolPart.PivotInMesh) * _pistolWorld);
             var fromTip = Matrix.CreateTranslation(-_arrowPart.PivotInMesh) * Matrix.CreateScale(0.14f);
             for (int i = 0; i < _arrows.Capacity; i++)
@@ -844,6 +901,7 @@ namespace BottleDemo
                 Console.WriteLine($"stats load {_loadMs} ms (scene and definitions, before meshing), world quads {quads}, frame {(_frames > 30 ? _frameTotal / (_frames - 30) : 0):0.00} ms over {Math.Max(0, _frames - 30)} frames");
             }
             _physics?.Dispose();
+            _sounds?.Dispose();
             base.UnloadContent();
         }
 

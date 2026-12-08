@@ -11,6 +11,8 @@ namespace BTTYDemoHost
         /// <summary>Keys that zoom in and out. A demo that needs W and S for something else (walking) can change them.</summary>
         public Keys ZoomInKey = Keys.W, ZoomOutKey = Keys.S;
         public float Yaw = 0.6f, Pitch = 0.45f, Distance = 40f;
+        /// <summary>The closest the camera may come to what it looks at.</summary>
+        public float MinDistance = 5f;
 
         public Matrix WorldMatrix { get; private set; } = Matrix.Identity;
         public Matrix ViewMatrix { get; private set; }
@@ -31,7 +33,7 @@ namespace BTTYDemoHost
         void Rebuild()
         {
             Pitch = MathHelper.Clamp(Pitch, -1.4f, 1.4f);
-            Distance = MathHelper.Clamp(Distance, 5f, 200f);
+            Distance = MathHelper.Clamp(Distance, MinDistance, 200f);
             var dir = new Vector3(
                 (float)(System.Math.Cos(Pitch) * System.Math.Sin(Yaw)),
                 (float)System.Math.Sin(Pitch),

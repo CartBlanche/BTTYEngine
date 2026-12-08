@@ -715,3 +715,5 @@ Today: packages, capability ids, flags and numeric params are data, and several 
 ## TODO: pick up and shoot arrows (owner, 2026-12-08; needed for the final scene)
 
 An item package for arrows and the bow in the hero's hands, using `ArrowPool` and `BowAction`. Build when the scene needs it.
+
+- TODO (owner question 2026-12-08): make the engine's cameras collision aware, switchable and tuned per game. `ShoulderCamera` has its own collision; it should become a shared piece that any camera can use, and free play in BottleDemo should then use the shoulder camera. Design before building.

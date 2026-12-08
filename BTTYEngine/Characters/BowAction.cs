@@ -20,6 +20,8 @@ namespace BTTYEngine.Characters
         public float Stance { get; set; } = 0.9f;
         const float AfterSeconds = 0.5f;
 
+        /// <summary>While set, a drawn bow is kept drawn; clearing it lets the string go.</summary>
+        public bool Hold { get; set; }
         public BowState State { get; private set; }
         public bool Busy => State != BowState.Idle;
         float _time;
@@ -43,7 +45,7 @@ namespace BTTYEngine.Characters
             return true;
         }
 
-        public void Reset() { State = BowState.Idle; _time = 0f; }
+        public void Reset() { State = BowState.Idle; _time = 0f; Hold = false; }
 
         /// <summary>One step; true on the step the string is let go.</summary>
         public bool Update(float dt)
@@ -51,7 +53,7 @@ namespace BTTYEngine.Characters
             if (!Busy) return false;
             _time += dt;
             if (State == BowState.Drawing && _time >= DrawSeconds) { State = BowState.Aimed; _time = 0f; }
-            else if (State == BowState.Aimed && _time >= HoldSeconds) { State = BowState.Loosed; _time = 0f; return true; }
+            else if (State == BowState.Aimed && !Hold && _time >= HoldSeconds) { State = BowState.Loosed; _time = 0f; return true; }
             else if (State == BowState.Loosed && _time >= AfterSeconds) { State = BowState.Idle; _time = 0f; }
             return false;
         }

@@ -67,6 +67,17 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
+        public void A_held_bow_stays_drawn_until_it_is_let_go()
+        {
+            var bow = new BowAction();
+            bow.Start(); bow.Hold = true;
+            for (int i = 0; i < 600; i++) Assert.False(bow.Update(Dt));
+            Assert.Equal(BowState.Aimed, bow.State);
+            bow.Hold = false;
+            Assert.True(bow.Update(Dt));
+        }
+
+        [Fact]
         public void A_dead_captives_feet_stay_put_until_the_leg_is_stretched_then_drag()
         {
             var holder = ThrowActionTests.Body(); var captive = ThrowActionTests.Body();

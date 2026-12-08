@@ -31,6 +31,7 @@ namespace BottleDemo
                 }
             Shopfront(18, 20, 100, +1);
             Shopfront(76, 20, 100, -1);
+            OpenStore(76, 49, 53);
             // Pergola: square posts and a grid of beams overhead.
             var rust = new Color(112, 78, 62);
             foreach (int x in new[] { 28, 38 })
@@ -52,6 +53,9 @@ namespace BottleDemo
             var body = new Color(92, 70, 60);
             Box(46, GroundTop + 4, 95, 55, GroundTop + 5, 99, body);
             Box(48, GroundTop + 6, 95, 52, GroundTop + 7, 99, new Color(60, 64, 72));
+            // A broken pillar on the slab, for the archer to step out from.
+            Box(30, GroundTop + 4, 94, 34, GroundTop + 11, 95, new Color(104, 100, 94));
+            Box(30, GroundTop + 12, 94, 31, GroundTop + 13, 95, new Color(104, 100, 94));
             // Backdrop: tall dim buildings, never walked on.
             for (int i = 0; i < 8; i++)
             {
@@ -75,6 +79,29 @@ namespace BottleDemo
                     if (!open) Box(x, GroundTop + y, z, x, GroundTop + y, z, y >= 8 && y <= 9 ? band : wall);
                 }
             }
+        }
+
+        // One doorway of the right-hand wall of shops (x = 'wall') opened into a room that can be run into, with a counter and shelves. The ceiling and what
+        // is over the way in are overhead cover, so the ground under them can be walked on.
+        static void OpenStore(int wall, int z0, int z1)
+        {
+            var inner = new Color(54, 52, 56); var wood = new Color(96, 72, 54); var shade = new Color(22, 24, 30);
+            // The way in, wider than a shop door so that a camera over the shoulder can follow through it.
+            for (int z = z0; z <= z1; z++)
+                for (int y = 1; y <= 7; y++) _world.SetVoxel(wall, GroundTop + y, z, false, 1, VoxelType.Ground, shade, shade, _solid);
+            for (int z = z0; z <= z1; z++)
+                for (int y = 8; y <= 14; y++) Box(wall, GroundTop + y, z, wall + 1, GroundTop + y, z, y >= 8 && y <= 9 ? new Color(86, 96, 98) : new Color(128, 122, 114), _overhead);
+            // Clear the dark backing behind the whole width of the room, then close the room in.
+            int left = z0 - 4, right = z1 + 4, back = wall + 15;
+            for (int z = left; z <= right; z++)
+                for (int y = 1; y <= 7; y++) _world.SetVoxel(wall + 1, GroundTop + y, z, false, 1, VoxelType.Ground, shade, shade, _solid);
+            Box(wall + 2, GroundTop + 1, left - 1, back, GroundTop + 7, left - 1, inner);
+            Box(wall + 2, GroundTop + 1, right + 1, back, GroundTop + 7, right + 1, inner);
+            Box(back, GroundTop + 1, left, back, GroundTop + 7, right, inner);
+            Box(wall + 1, GroundTop + 8, left, back, GroundTop + 8, right, shade, _overhead);
+            // A counter to one side and shelves across the back, with the way in left clear.
+            Box(wall + 6, GroundTop + 1, left + 1, wall + 10, GroundTop + 2, left + 2, wood);
+            foreach (int y in new[] { 2, 4, 6 }) Box(back - 1, GroundTop + y, left + 1, back - 1, GroundTop + y, right - 1, wood);
         }
 
         static void Planter(int x0, int z0, int x1, int z1)

@@ -10,7 +10,7 @@ namespace BTTYEngine.Characters
     public sealed class ScriptedIntent
     {
         Vector2? _goal;
-        bool _run, _interact, _throw;
+        bool _run, _interact, _throw, _drop;
 
         /// <summary>How close counts as there.</summary>
         public float Arrive { get; set; } = 0.25f;
@@ -20,7 +20,8 @@ namespace BTTYEngine.Characters
         public void Stop() { _goal = null; _run = false; }
         public void PressInteract() => _interact = true;
         public void PressThrow() => _throw = true;
-        public void Reset() { Stop(); _interact = _throw = false; }
+        public void PressDrop() => _drop = true;
+        public void Reset() { Stop(); _interact = _throw = _drop = false; }
 
         /// <summary>This step's intent for a character standing at <paramref name="position"/>. A press is reported once.</summary>
         public CharacterIntent Read(Vector3 position)
@@ -34,7 +35,8 @@ namespace BTTYEngine.Characters
             }
             intent.InteractPressed = _interact;
             intent.ThrowPressed = _throw;
-            _interact = _throw = false;
+            intent.DropPressed = _drop;
+            _interact = _throw = _drop = false;
             return intent;
         }
     }

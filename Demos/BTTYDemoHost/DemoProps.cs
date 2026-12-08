@@ -31,17 +31,33 @@ namespace BTTYDemoHost
         }
 
         /// <summary>A bow gripped at the pivot: upright limbs curving back from +Z, and the string.</summary>
+        /// <summary>How far behind the grip the string runs, in the bow's mesh units.</summary>
+        public static float BowBrace => 5f * Voxel.SIZE;
+
+        /// <summary>The bow's string, a part of its own so that it can be drawn much thinner than a voxel.</summary>
+        public static VoxelPart BowString()
+        {
+            var voxels = new List<(int, int, int, Color)>();
+            for (int y = 0; y < 23; y++) voxels.Add((0, y, 0, new Color(196, 190, 172)));
+            return VoxelPart.FromVoxels("bowString", 1, 23, 1, voxels, new Vector3(0, 11, 0));
+        }
+
+        /// <summary>A recurve: the grip stands well forward of the string, the limbs sweep back to it and the tips flick forward again. +Z is the way it shoots.</summary>
         public static VoxelPart Bow()
         {
-            var wood = new Color(132, 92, 58); var grip = new Color(60, 44, 36); var cord = new Color(220, 216, 200);
+            var wood = new Color(132, 92, 58); var grip = new Color(60, 44, 36);
+            // How far forward the stave is, from the middle out to a tip.
+            int[] stave = { 5, 5, 5, 5, 4, 4, 3, 3, 2, 1, 0, 0, 1 };
+            const int Middle = 12;
             var voxels = new List<(int, int, int, Color)>();
-            for (int y = 0; y < 15; y++)
+            for (int y = 0; y <= Middle * 2; y++)
             {
-                int off = Math.Abs(y - 7);
-                voxels.Add((0, y, off <= 2 ? 2 : off <= 5 ? 1 : 0, off <= 1 ? grip : wood));
-                if (off < 6) voxels.Add((0, y, 0, cord));
+                int off = Math.Abs(y - Middle);
+                // Filled back to where the next one out sits, so the curve has no gaps.
+                int near = off < Middle ? Math.Min(stave[off], stave[off + 1]) : stave[off];
+                for (int z = near; z <= stave[off]; z++) voxels.Add((0, y, z, off <= 2 ? grip : wood));
             }
-            return VoxelPart.FromVoxels("bow", 1, 15, 3, voxels, new Vector3(0, 7, 2));
+            return VoxelPart.FromVoxels("bow", 1, Middle * 2 + 1, 6, voxels, new Vector3(0, Middle, 5));
         }
 
         /// <summary>A sliver of broken glass, two cells long, centred.</summary>
