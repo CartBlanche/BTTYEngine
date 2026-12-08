@@ -19,6 +19,16 @@ namespace BTTYDemoHost
             return VoxelPart.FromVoxels("pistol", 1, 3, 5, voxels, new Vector3(0, 1, 0));
         }
 
+        /// <summary>An arrow along +Z, its pivot at the point: pale head, wooden shaft, red flights.</summary>
+        public static VoxelPart Arrow()
+        {
+            var wood = new Color(168, 126, 80); var head = new Color(206, 212, 222); var flight = new Color(190, 60, 50);
+            var voxels = new List<(int, int, int, Color)>();
+            for (int z = 0; z < 16; z++) voxels.Add((1, 1, z, z >= 14 ? head : wood));
+            for (int z = 0; z < 4; z++) { voxels.Add((0, 1, z, flight)); voxels.Add((2, 1, z, flight)); voxels.Add((1, 0, z, flight)); voxels.Add((1, 2, z, flight)); }
+            return VoxelPart.FromVoxels("arrow", 3, 3, 16, voxels, new Vector3(1, 1, 15));
+        }
+
         /// <summary>A sliver of broken glass, two cells long, centred.</summary>
         public static VoxelPart Shard() => VoxelPart.FromVoxels("shard", 2, 1, 1,
             new List<(int, int, int, Color)> { (0, 0, 0, new Color(150, 214, 170)), (1, 0, 0, new Color(58, 128, 84)) }, new Vector3(0.5f, 0, 0));

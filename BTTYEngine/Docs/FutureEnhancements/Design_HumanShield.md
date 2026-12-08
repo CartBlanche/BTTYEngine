@@ -127,3 +127,9 @@ Owner answers (2026-12-08): the package work comes before S2; no shooting yet, o
 Limits: a pure side step leaves about 15 degrees of foot slide (hips turn at most 75 degrees); the pair's legs can pass through each other a little; no foot placement refinements (pacing, toe first) while holding; stairs with a captive are untested.
 
 TODO (owner, 2026-12-08, fine for this stage): the blending while moving and turning with the captive can look a little odd at times.
+
+## 13. S3: the arrow (built 2026-12-08)
+
+`Voxel/VoxelRaycast` (cell by cell, nothing thin skipped), `Animation/PoseRaycast` (each part's box in its own frame) and `Projectiles/ArrowPool` (new namespace, not under `Physics`): fixed pool, own flight with gravity and a little drag, `Aim` that allows for both, hits reported with target, joint, part, point and velocity; stuck arrows follow their joint, or drop when their voxel goes. `DemoProps.Arrow()`. In `BottleDemo`, B or pad RB shoots from the slab (on the right looking up the plaza) at the captive's chest under the holding arm, or at the enemy's middle. Tests: `ArrowTests`.
+
+No reaction to a hit yet (S4: a knock through a `strikes` entry, and the captive dies). From the scene's over-the-shoulder camera the arrow is hidden behind the hero, so S5 needs its own close shot. Targets are tested in the pose at the end of the step, not swept.
