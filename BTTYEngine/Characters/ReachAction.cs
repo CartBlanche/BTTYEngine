@@ -69,7 +69,7 @@ namespace BTTYEngine.Characters
         public void StartPick(CharacterController body, Vector3 item)
         {
             StartPick();
-            float rightward = (item.X - body.Position.X) * MathF.Cos(body.Yaw) - (item.Z - body.Position.Z) * MathF.Sin(body.Yaw);
+            float rightward = Vector3.Dot(item - body.Position, body.Right);
             Side = Hands.Choose(body.Handedness, rightward);
         }
 
@@ -170,8 +170,7 @@ namespace BTTYEngine.Characters
         public void ApplyArms(Skeleton rig, Pose pose, in Matrix root, Matrix[] joints, CharacterController body, TwoBoneIk armR, TwoBoneIk armL, in ReachTarget target, Vector3 gripR, Vector3 gripL)
         {
             if (!Picking || Weight <= 0.001f) return;
-            var right = new Vector3(MathF.Cos(body.Yaw), 0f, -MathF.Sin(body.Yaw));
-            float lateral = Vector3.Dot(new Vector3(target.Position.X - body.Position.X, 0f, target.Position.Z - body.Position.Z), right);
+            float lateral = Vector3.Dot(new Vector3(target.Position.X - body.Position.X, 0f, target.Position.Z - body.Position.Z), body.Right);
             if (target.TwoHanded)
             {
                 ReachPose.ApplyArm(rig, pose, root, joints, body, armR, gripR, 1f, Weight);

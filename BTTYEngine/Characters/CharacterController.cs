@@ -88,6 +88,8 @@ namespace BTTYEngine.Characters
         public float GroundEase { get; set; } = 14f;
 
         public Vector3 Forward => new Vector3(MathF.Sin(Yaw), 0f, MathF.Cos(Yaw));
+        /// <summary>The character's own right (what a player sees as right from behind). Facing +Z that is -X.</summary>
+        public Vector3 Right => new Vector3(-MathF.Cos(Yaw), 0f, MathF.Sin(Yaw));
 
         /// <summary>Stands the character on the ground at x, z.</summary>
         public void Place(float x, float z, float yaw)

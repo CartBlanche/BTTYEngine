@@ -985,7 +985,7 @@ namespace BTTYEngine.Tests
         {
             var rig = Rig(); var lim = rig.Joints[rig.IndexOf("shoulderR")].Limits;
             // Start on the boundary of the allowed range, a twisted raised arm like the wave, then push it a few degrees further.
-            var onEdge = Euler.XyzToQuaternion(lim.Max.X, 1.2f, 1.9f);
+            var onEdge = Euler.XyzToQuaternion(lim.Max.X, -1.2f, -1.9f);
             var pushed = Quaternion.Concatenate(onEdge, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathHelper.ToRadians(6f)));
             var clamped = lim.Clamp(pushed);
             Assert.True(lim.Contains(clamped, 0.01f));

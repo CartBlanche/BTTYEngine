@@ -126,7 +126,7 @@ namespace BTTYEngine.Characters
             var arm = _side > 0f ? f.ArmR : f.ArmL;
             f.Rig.EvaluateJoints(f.Pose, root, f.Scratch);
             var neck = f.Scratch[f.Rig.IndexOf("neck")];
-            var right = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, root)) * _side;
+            var right = Vector3.Normalize(Vector3.TransformNormal(-Vector3.UnitX, root)) * _side;         // the character's right is -X
             var forward = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, root));
             var temple = neck.Translation + Vector3.Normalize(neck.Up) * 0.3f + right * 0.3f + forward * 0.12f;
             var pole = f.Scratch[arm.Root].Translation + right * 1.2f + forward * 0.4f - Vector3.Up * 0.6f;

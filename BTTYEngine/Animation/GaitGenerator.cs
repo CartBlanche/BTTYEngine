@@ -120,7 +120,7 @@ namespace BTTYEngine.Animation
                     T("shoulder" + side).Add(new RotationKey { T = t, Euler = new[] { R(Lim("shoulder" + side, 0, arm)), 0f, 0f } });
                     T("elbow" + side).Add(new RotationKey { T = t, Euler = new[] { R(Lim("elbow" + side, 0, elbow)), 0f, 0f } });
                 }
-                T("spine").Add(new RotationKey { T = t, Euler = new[] { 3f, R(4f * MathF.Sin(MathF.PI * 2f * u)), 0f } });
+                T("spine").Add(new RotationKey { T = t, Euler = new[] { 3f, R(-4f * MathF.Sin(MathF.PI * 2f * u)), 0f } });
                 T("neck").Add(new RotationKey { T = t, Euler = new[] { -3f, R(-4f * MathF.Sin(MathF.PI * 2f * u)), 0f } });
             }
             return new ClipEntry

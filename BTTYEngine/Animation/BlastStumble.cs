@@ -192,7 +192,7 @@ namespace BTTYEngine.Animation
         public void ApplyArms(Skeleton rig, Pose pose, in Matrix root, Matrix[] joints, TwoBoneIk armL, TwoBoneIk armR, bool leftFree = true, bool rightFree = true)
         {
             float a = Amount; if (a <= 0.001f) return;
-            var right = Vector3.TransformNormal(Vector3.UnitX, root); right.Y = 0f;
+            var right = Vector3.TransformNormal(-Vector3.UnitX, root); right.Y = 0f;       // the character's right is -X
             if (right.LengthSquared() < 1e-8f) return;
             right.Normalize();
             var dir = Vector3.Normalize(_knock);

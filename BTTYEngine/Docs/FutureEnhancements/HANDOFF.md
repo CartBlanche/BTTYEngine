@@ -42,7 +42,7 @@ Fixed step clock, definitions, telemetry; chemistry (fire, water, wind, heat, sp
 ## Build, test, run
 
 ```
-dotnet test Tests/BTTYEngine.Tests                      # 743 passing at this handoff
+dotnet test Tests/BTTYEngine.Tests                      # 744 passing at this handoff
 dotnet build Demos/HeroWorldDemo
 cd Demos/HeroWorldDemo && dotnet run                    # interactive
 ```
@@ -53,6 +53,7 @@ cd Demos/HeroWorldDemo && dotnet run                    # interactive
 
 ## Things that have bitten
 
+- Left and right: a character's own right is `CharacterController.Right` (facing +Z that is -X). Until 2026-12-08 the rig and code had them swapped; rigs, clips and modifiers were mirrored in x and the side maths flipped. Names (`handR`, `grip_r`, `Side` +1) now mean what a player sees from behind.
 - `SimRng` is a struct: a `readonly` field repeats the same number.
 - Chain the commit behind the test run (`if dotnet test ...; then git commit ...; fi`); a failing test once got committed.
 - `--aim` holds for the whole run (the script overrides the mouse and the pad).

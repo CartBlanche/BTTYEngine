@@ -160,7 +160,7 @@ namespace BTTYEngine.Characters
             if (!Busy) return rest;
             float y = yaw + Twist;
             var forward = new Vector3(MathF.Sin(y), 0f, MathF.Cos(y));
-            var right = new Vector3(MathF.Cos(y), 0f, -MathF.Sin(y));
+            var right = new Vector3(-MathF.Cos(y), 0f, MathF.Sin(y));            // as CharacterController.Right, with the twist
             Vector3 At(Vector3 p) => shoulder + right * (p.X * Side) + Vector3.Up * p.Y + forward * p.Z;
             if (Phase == ThrowPhase.WindUp)
             {

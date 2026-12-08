@@ -38,9 +38,9 @@
       },
       "bias": {
         "spine":     [16, 0, 0],
-        "neck":      [-14, 6, 7],
-        "shoulderL": [-80, 0, -6],
-        "shoulderR": [-80, 0, 6],
+        "neck":      [-14, -6, -7],
+        "shoulderL": [-80, 0, 6],
+        "shoulderR": [-80, 0, -6],
         "elbowL":    [-12, 0, 0],
         "elbowR":    [-8, 0, 0]
       }

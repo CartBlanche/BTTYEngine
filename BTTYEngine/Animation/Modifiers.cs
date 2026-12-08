@@ -31,10 +31,10 @@ namespace BTTYEngine.Animation
         {
             pose.Reset();
             float w = MathF.PI * 2f * Hertz * time;
-            Rotate(pose, "spine", Amplitude * 0.6f * MathF.Sin(w), 0f, Amplitude * 0.8f * MathF.Sin(w * 1.31f + 0.7f));
-            Rotate(pose, "neck", Amplitude * 0.5f * MathF.Sin(w * 0.87f + 2.1f), Amplitude * 0.9f * MathF.Sin(w * 1.17f + 1.3f));
-            Rotate(pose, "shoulderL", 0f, 0f, Amplitude * 1.2f * MathF.Sin(w * 1.07f + 0.4f));
-            Rotate(pose, "shoulderR", 0f, 0f, -Amplitude * 1.2f * MathF.Sin(w * 0.93f + 2.9f));
+            Rotate(pose, "spine", Amplitude * 0.6f * MathF.Sin(w), 0f, -Amplitude * 0.8f * MathF.Sin(w * 1.31f + 0.7f));
+            Rotate(pose, "neck", Amplitude * 0.5f * MathF.Sin(w * 0.87f + 2.1f), -Amplitude * 0.9f * MathF.Sin(w * 1.17f + 1.3f));
+            Rotate(pose, "shoulderL", 0f, 0f, -Amplitude * 1.2f * MathF.Sin(w * 1.07f + 0.4f));
+            Rotate(pose, "shoulderR", 0f, 0f, Amplitude * 1.2f * MathF.Sin(w * 0.93f + 2.9f));
             Rotate(pose, "elbowL", Amplitude * 0.8f * MathF.Sin(w * 1.23f + 1.9f));
             Rotate(pose, "elbowR", Amplitude * 0.8f * MathF.Sin(w * 0.79f + 0.2f));
             pose.RootTranslation = new Vector3(0f, Amplitude * 0.15f * MathF.Sin(w * 1.5f), 0f);
@@ -51,8 +51,8 @@ namespace BTTYEngine.Animation
             pose.Reset();
             float b = 0.5f - 0.5f * MathF.Cos(MathF.PI * 2f * BreathsPerSecond * time);   // 0 to 1 and back
             Rotate(pose, "spine", -0.035f * b);
-            Rotate(pose, "shoulderL", 0f, 0f, 0.05f * b);
-            Rotate(pose, "shoulderR", 0f, 0f, -0.05f * b);
+            Rotate(pose, "shoulderL", 0f, 0f, -0.05f * b);
+            Rotate(pose, "shoulderR", 0f, 0f, 0.05f * b);
             Rotate(pose, "neck", 0.02f * b);
             pose.RootTranslation = new Vector3(0f, 0.01f * b, 0f);
         }
@@ -81,8 +81,8 @@ namespace BTTYEngine.Animation
             Rotate(pose, Left ? "hipL" : "hipR", side * Severity * 0.7f * ReferenceSwing * s);
             Rotate(pose, Left ? "kneeL" : "kneeR", -0.12f * Severity * MathF.Max(0f, s));
             float load = MathF.Max(0f, -side * s);                 // the injured side carries the weight while the other leg swings through
-            Rotate(pose, "hips", 0f, 0f, side * 0.10f * Severity * load);
-            Rotate(pose, "spine", 0f, 0f, -side * 0.06f * Severity * load);
+            Rotate(pose, "hips", 0f, 0f, -side * 0.10f * Severity * load);
+            Rotate(pose, "spine", 0f, 0f, side * 0.06f * Severity * load);
             pose.RootTranslation = new Vector3(0f, -0.10f * Severity * load, 0f);
         }
     }

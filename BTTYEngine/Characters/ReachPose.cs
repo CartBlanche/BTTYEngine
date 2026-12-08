@@ -40,10 +40,9 @@ namespace BTTYEngine.Characters
         /// <summary>Puts a hand on <paramref name="grip"/>. <paramref name="side"/> is +1 for the right arm, -1 for the left.</summary>
         public static void ApplyArm(Skeleton rig, Pose pose, in Matrix root, Matrix[] joints, CharacterController body, TwoBoneIk arm, Vector3 grip, float side, float weight)
         {
-            var right = new Vector3(MathF.Cos(body.Yaw), 0f, -MathF.Sin(body.Yaw));
             rig.EvaluateJoints(pose, root, joints);
             var shoulder = joints[arm.Root].Translation;
-            arm.Solve(pose, root, grip, shoulder + right * side * 0.45f + new Vector3(0f, -0.3f, 0f) - body.Forward * 0.15f, weight, joints);
+            arm.Solve(pose, root, grip, shoulder + body.Right * side * 0.45f + new Vector3(0f, -0.3f, 0f) - body.Forward * 0.15f, weight, joints);
         }
     }
 }

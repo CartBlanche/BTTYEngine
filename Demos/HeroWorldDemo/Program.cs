@@ -379,7 +379,7 @@ namespace HeroWorldDemo
             AddItem("stick1", "tool.torch.stick", 8f, 12.5f, -0.95f, 0f, false, VoxelPart.Box("stick", 1, 1, 10, new Color(120, 82, 48), new Vector3(0, 0, 2),
                 new[] { (0, 0, 9, new Color(45, 38, 34)), (0, 0, 8, new Color(70, 52, 38)) }),
                 ("grip_r", new Vector3(0, 0, 0)));
-            { var stick = _items[_items.Count - 1]; stick.HoldCells = new Vector3(3.5f, 2.5f, 6.5f); stick.Pitch = -0.38f; stick.UseCells = new Vector3(3f, -2.5f, 9f); stick.UsePitch = 1.2f; }     // carried forward at the waist, tip up a little; used, it dips to touch the ground ahead
+            { var stick = _items[_items.Count - 1]; stick.HoldCells = new Vector3(-3.5f, 2.5f, 6.5f); stick.Pitch = -0.38f; stick.UseCells = new Vector3(-3f, -2.5f, 9f); stick.UsePitch = 1.2f; }     // carried forward at the waist, tip up a little; used, it dips to touch the ground ahead
             // The axe: a wooden handle along z, the steel head at the far end with its edge downwards, which leads when it is swung.
             var haft = new Color(132, 90, 50); var head = new Color(150, 156, 168); var edge = new Color(214, 220, 230);
             var axeVoxels = new List<(int, int, int, Color)>();
@@ -387,7 +387,7 @@ namespace HeroWorldDemo
             for (int z = 8; z < 11; z++) for (int y = 0; y < 3; y++) axeVoxels.Add((0, y, z, y == 0 ? edge : head));
             AddItem("axe1", "tool.axe.basic", 10.4f, 15.6f, -0.5f, 0f, false, VoxelPart.FromVoxels("axe", 1, 4, 11, axeVoxels, new Vector3(0, 3, 2)),
                 ("grip_r", new Vector3(0, 0, 0)));
-            { var axe = _items[_items.Count - 1]; axe.Chops = true; axe.HoldCells = new Vector3(3.5f, 2.5f, 5.5f); axe.BallRadius = 0.2f; }
+            { var axe = _items[_items.Count - 1]; axe.Chops = true; axe.HoldCells = new Vector3(-3.5f, 2.5f, 5.5f); axe.BallRadius = 0.2f; }
             var grenadePart = VoxelPart.Box("grenade", 3, 4, 3, new Color(70, 92, 58), new Vector3(1, 1, 1), new[] { (1, 3, 1, new Color(190, 190, 195)) });
             for (int g = 0; g < 3; g++)
             {
@@ -404,7 +404,7 @@ namespace HeroWorldDemo
             // A treasure chest: an iron-bound strongbox with a domed lid, gold corner studs and a lock. Metal, so it does not burn, and it sinks. It is
             // carried in both hands against the belly, slows the hero, arches the back, and cannot be thrown. Its front (the lock) faces away from the carrier.
             AddItem("chest1", "carry.chest.large", 10.2f, 19.4f, 0f, 0f, false, BuildChestPart(),
-                ("grip_r", new Vector3(6.8f, -0.5f, -2f)), ("grip_l", new Vector3(-6.8f, -0.5f, -2f)));      // on the sides, towards the body, so the elbows bend
+                ("grip_r", new Vector3(-6.8f, -0.5f, -2f)), ("grip_l", new Vector3(6.8f, -0.5f, -2f)));      // on the sides, towards the body, so the elbows bend
             { var chest = _items[_items.Count - 1]; chest.Throwable = false; chest.HomeHeading = chest.Heading = 0.6f + MathF.PI; chest.TwoHanded = true; chest.RestLift = 5.5f * PropCell + 0.02f; chest.HoldCells = new Vector3(0f, 1.5f, 8f); chest.Pitch = 0.30f; chest.BallRadius = 0.55f; }     // pitched forward to cancel the arched back
             // Bottles: one on the waist-high ledge, one on the ground beside it.
             var bottlePart = DemoProps.Bottle();

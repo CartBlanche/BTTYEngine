@@ -397,9 +397,8 @@ namespace BottleDemo
         void Strike(Bottle bottle, Vector3 point, float speed)
         {
             var region = HitResponse.Region(_dummy.Rig, _dummy.Joints, point);
-            var right = new Vector3(MathF.Cos(_enemy.Yaw), 0f, -MathF.Sin(_enemy.Yaw));
             bool felt = HitResponse.Resolve(_strike, region, BottleMass * speed, bottle.Velocity, EnemyMass, out var knock, out float stun);
-            if (felt) _react.Hit(knock, stun, Vector3.Dot(point - _enemy.Position, right));
+            if (felt) _react.Hit(knock, stun, Vector3.Dot(point - _enemy.Position, _enemy.Right));
             _lastHit = region == BodyRegion.Head ? "HIT: the head" : region == BodyRegion.Torso ? "HIT: the body" : region == BodyRegion.Arm ? "HIT: an arm" : "HIT: a leg";
             if (_stats) Console.WriteLine($"hit step {_step} {bottle.Id} {region} speed {speed:0.0} knock {knock.Length():0.00} stun {stun:0.0}");
         }

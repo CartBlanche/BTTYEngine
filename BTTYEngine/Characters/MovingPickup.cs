@@ -68,8 +68,8 @@ namespace BTTYEngine.Characters
         {
             var to = new Vector2(item.X - body.Position.X, item.Z - body.Position.Z);
             ahead = Vector2.Dot(to, heading);
-            // Facing +Z (yaw 0) the right hand side is +X.
-            rightward = to.X * heading.Y - to.Y * heading.X;
+            // Heading +Z the right hand side is -X.
+            rightward = to.Y * heading.X - to.X * heading.Y;
         }
 
         bool Travelling(CharacterController body, out Vector2 heading, out float speed)

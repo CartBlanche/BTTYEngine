@@ -29,8 +29,9 @@ namespace BTTYEngine.Tests
             return body;
         }
 
+        // aside: to the character's right (they walk +Z, so right is -X).
         static ReachTarget Item(CharacterController body, float ahead, float aside = 0.3f, float height = 0.1f) =>
-            new ReachTarget { Position = body.Position + new Vector3(aside, 0f, ahead), Height = height, ShoulderHeight = 2.2f, ArmLength = 1.1f };
+            new ReachTarget { Position = body.Position + new Vector3(-aside, 0f, ahead), Height = height, ShoulderHeight = 2.2f, ArmLength = 1.1f };
 
         // Runs the pick-up with the body driven by it until something happens or it goes idle.
         static MovingPickupEvent Drive(MovingPickup pick, CharacterController body, ReachTarget target, bool run, out float grabAhead, out float slowest, int steps = 240)

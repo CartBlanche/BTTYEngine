@@ -62,7 +62,7 @@ namespace BTTYEngine.Animation
             if (ankleL < 0 || hipL < 0 || hipR < 0 || shoulderL < 0 || shoulderR < 0) return;
             float footY = joints[ankleL].Translation.Y, shoulderY = (joints[shoulderL].Translation.Y + joints[shoulderR].Translation.Y) * 0.5f;
             float span = Math.Max(1e-3f, shoulderY - footY);
-            var right = Vector3.TransformNormal(Vector3.UnitX, root); right.Y = 0f; if (right.LengthSquared() < 1e-8f) return; right.Normalize();
+            var right = Vector3.TransformNormal(-Vector3.UnitX, root); right.Y = 0f; if (right.LengthSquared() < 1e-8f) return; right.Normalize();
             var fwd = Vector3.TransformNormal(Vector3.UnitZ, root); fwd.Y = 0f; if (fwd.LengthSquared() < 1e-8f) return; fwd.Normalize();
             float w = Eased;
             for (int side = 0; side < 2; side++)

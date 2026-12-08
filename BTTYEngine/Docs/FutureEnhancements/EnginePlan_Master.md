@@ -700,3 +700,10 @@ Existing code not yet following rule 2: `ChemistrySim` passes one `ref SimRng` t
 About 1 full test run in 14 fails one of the zero allocation tests, a different one each time (animation sampling and evaluation, air field, controls, character walking). Seen with tiered compilation off too. The failing counts seen were under 8 KB, and a probe of 36 million animation samples in steady state allocated nothing.
 
 Untested hypothesis: `GC.GetAllocatedBytesForCurrentThread` jumps when a collection started by another test thread retires this thread's part used allocation block. To check with a small standalone program; if true, the fix is in how the tests measure (a shared helper, or running them without parallel tests), not in the engine.
+
+## TODO: foot placement on a knife edge going down stairs at an angle (found 2026-12-08)
+
+At about 45 degrees going down, a foot can land on a nosing: moving the stairs 0.002 units or turning 0.1 degrees swings the worst penetration between 0.1 and 7 cm. The solver had this before left and right were corrected (4.5 cm at 44 degrees); the mirrored walk moved one exact test case over the edge, so `StairsAtAnyAngle...` now allows 7.5 cm (was 5). Give the landing choice some hysteresis or margin, then restore 5.
+
+Also: going down at +30 degrees, a stop at 2.6 s ends with the feet on two steps (the old rig did the same at -30). `StoppingOnStairs...` uses -30 only; restore both when fixed.
+
