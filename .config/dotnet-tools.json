@@ -14,12 +14,6 @@
         "mgcb-editor"
       ]
     },
-    "dotnet-mgcb-editor-linux": {
-      "version": "3.8.6.21-CartBlanche",
-      "commands": [
-        "mgcb-editor-linux"
-      ]
-    },
     "dotnet-mgcb-editor-windows": {
       "version": "3.8.6.21-CartBlanche",
       "commands": [
