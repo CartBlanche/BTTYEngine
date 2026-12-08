@@ -6,13 +6,14 @@
     "interact.sit", "interact.stand", "interact.push",
     "tool.light", "tool.ignite", "tool.chop", "weapon.throw", "item.throw",
     "carry.heavy", "movement.burdened",
-    "reaction.stumble"
+    "reaction.stumble",
+    "interact.shield"
   ],
-  // Character state flags the packages may ask for. The game sets and clears them; Osmosis only reads them. A condition names a flag that must be
+  // Character state flags the packages may ask for ("target.name" asks the same of the thing offering the package). The game sets and clears them; Osmosis only reads them. A condition names a flag that must be
   // set ("grounded") or, with a leading "!", one that must not be set ("!seated"). Items name only what actually blocks them, so a held gun works
   // standing, walking or sitting.
   // Weapons set requiresContact: they grant their capabilities only while the character is holding them (picking up and dropping are baseline abilities).
-  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet", "burdened", "staggered" ],
+  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet", "burdened", "staggered", "offHandFree", "stunned", "held" ],
 
   "packages": [
     {
@@ -162,6 +163,20 @@
                   "stepTrigger": 0.25, "stepSeconds": 0.15, "stepLift": 0.18 },
       "capabilities": [
         { "capabilityId": "reaction.stumble", "conditions": ["staggered"] }
+      ]
+    },
+    {
+      // Carried by an enemy: what can be done to this kind of them. The numbers are the hold's tuning (see ShieldHold).
+      "id": "character.zombie",
+      "displayName": "Zombie",
+      "sourceKind": "character",
+      "priority": 30,
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 2.4, "exitRadius": 2.6 },
+      "evictionRules": { "lingerSeconds": 0.0 },
+      "params": { "hold.reach": 2.4, "hold.closeSeconds": 0.45, "hold.ahead": 0.52, "hold.aside": 0.16, "hold.struggle": 1.0 },
+      "capabilities": [
+        { "capabilityId": "interact.shield", "inputHints": ["interact"], "conditions": ["target.stunned", "!target.held", "offHandFree"] }
       ]
     }
   ]

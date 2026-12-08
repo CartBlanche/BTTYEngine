@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BTTYEngine.Animation;
 using Microsoft.Xna.Framework;
 
@@ -9,7 +10,7 @@ namespace BTTYEngine.Characters
     /// <summary>
     /// One character taking a stunned one as a shield (Design_HumanShield.md). The holder steps in, the captive is turned to face away, and from then on the
     /// captive follows the holder: the holder's free arm locks across their chest, the gun hand goes beside their head, and the captive hangs on to the arm and
-    /// struggles. The game decides who may be taken and what a release does; this places and poses the pair. No allocation after construction.
+    /// struggles. Who may be taken is the captive's package (capability "interact.shield"), and what a release does is the game's; this places and poses the pair. No allocation after construction.
     /// </summary>
     public sealed class ShieldHold
     {
@@ -34,12 +35,22 @@ namespace BTTYEngine.Characters
         float _fromYaw;
         Vector3 _fromPosition;
 
-        public bool CanStart(CharacterController holder, CharacterController captive, bool stunned) =>
-            !Busy && stunned && Vector2.Distance(new Vector2(holder.Position.X, holder.Position.Z), new Vector2(captive.Position.X, captive.Position.Z)) <= Reach;
-
-        public bool Start(CharacterController holder, CharacterController captive, bool stunned, float gunSide = -1f)
+        /// <summary>Takes the tuning from the captive's package ("hold.reach" and the rest); anything not given keeps its value.</summary>
+        public void Configure(IReadOnlyDictionary<string, float> tuning)
         {
-            if (!CanStart(holder, captive, stunned)) return false;
+            if (tuning.TryGetValue("hold.reach", out float v)) Reach = v;
+            if (tuning.TryGetValue("hold.closeSeconds", out v)) CloseSeconds = v;
+            if (tuning.TryGetValue("hold.ahead", out v)) Ahead = v;
+            if (tuning.TryGetValue("hold.aside", out v)) Aside = v;
+            if (tuning.TryGetValue("hold.struggle", out v)) Struggle = v;
+        }
+
+        public bool CanStart(CharacterController holder, CharacterController captive) =>
+            !Busy && Vector2.Distance(new Vector2(holder.Position.X, holder.Position.Z), new Vector2(captive.Position.X, captive.Position.Z)) <= Reach;
+
+        public bool Start(CharacterController holder, CharacterController captive, float gunSide = -1f)
+        {
+            if (!CanStart(holder, captive)) return false;
             State = ShieldState.Closing; Weight = 0f; Time = 0f; GunSide = gunSide < 0f ? -1f : 1f;
             _fromYaw = captive.Yaw; _fromPosition = captive.Position;
             return true;

@@ -105,7 +105,8 @@ namespace BTTYEngine.Osmosis
             {
                 case "item": kind = SourceKind.Item; break;
                 case "environment": kind = SourceKind.Environment; break;
-                default: diags.Add(new Diagnostic(Severity.Error, "OSM005", $"sourceKind '{p.SourceKind}' must be item or environment.", where)); break;
+                case "character": kind = SourceKind.Character; break;
+                default: diags.Add(new Diagnostic(Severity.Error, "OSM005", $"sourceKind '{p.SourceKind}' must be item, environment or character.", where)); break;
             }
 
             StackMode mode = StackMode.Exclusive;
@@ -150,7 +151,7 @@ namespace BTTYEngine.Osmosis
                     if (!string.IsNullOrEmpty(c.ConflictGroup) && !IsValidId(c.ConflictGroup)) diags.Add(new Diagnostic(Severity.Error, "OSM030", $"conflictGroup '{c.ConflictGroup}' must be dotted lowercase.", cw));
                     foreach (var f in c.Conditions ?? new List<string>())
                     {
-                        string flag = f != null && f.Length > 1 && f[0] == '!' ? f.Substring(1) : f;     // "!seated" means the flag must not be set
+                        string flag = ParsedCondition.From(f).Flag;     // "!seated" must not be set; "target.stunned" is the source's flag "stunned"
                         if (string.IsNullOrWhiteSpace(flag) || flag == "!") diags.Add(new Diagnostic(Severity.Error, "OSM024", $"condition '{f}' names no flag.", cw));
                         else if (flagReg.Count > 0 && !flagReg.Contains(flag)) diags.Add(new Diagnostic(Severity.Error, "OSM024", $"condition '{f}' is not in the flag registry.", cw));
                     }

@@ -84,6 +84,9 @@ namespace BottleDemo
         readonly ThrowAction _throw = new ThrowAction();
         VoxelPhysics _physics;
         OsmosisRuntime _osmosis;
+        // The enemy carries its type's package, which says what can be done to it.
+        SourceInstance _enemySource;
+        readonly HashSet<string> _heroFlags = new HashSet<string>(StringComparer.Ordinal);
         VoxelPart _bottlePart;
         readonly List<Bottle> _bottles = new List<Bottle>();
         Bottle _held, _pickItem, _grabItem;
@@ -160,7 +163,7 @@ namespace BottleDemo
 
             var packages = OsmosisDb.LoadFromFiles(Path.Combine(defs, "osmosis", "packages.json"));
             if (!packages.Ok) throw new InvalidDataException("Osmosis packages are invalid:\n" + string.Join("\n", packages.Diagnostics));
-            _osmosis = new OsmosisRuntime(packages.Value, Telemetry) { Contact = s => _held != null && s == _held.Source };
+            _osmosis = new OsmosisRuntime(packages.Value, Telemetry) { Contact = s => _held != null && s == _held.Source, Flags = _heroFlags };
             if (packages.Value.TryPackage("reaction.blast", out var reaction)) _react.Stumble.Apply(reaction.Params);      // the blast's stumble tuning
             _bottlePart = DemoProps.Bottle();
             _shardPart = DemoProps.Shard();
@@ -176,6 +179,7 @@ namespace BottleDemo
             if (_aimAt.HasValue) _aimAt = new Vector3(_aimAt.Value.X, _terrain.HeightAt(_aimAt.Value.X, _aimAt.Value.Z), _aimAt.Value.Z);
 
             _physics = new VoxelPhysics(World, definitions.Value, null, Telemetry);
+            _enemySource = _osmosis.AddSource("enemy1", "character.zombie", DummyFeet.X, DummyFeet.Y, DummyFeet.Z);
             Clock.Add(_osmosis);
             Clock.Add(this);            // the hero decides, then the physics moves what was thrown
             Clock.Add(_physics);
@@ -277,7 +281,7 @@ namespace BottleDemo
             if (_step == _throwAt) intent.ThrowPressed = true;
             _step++;
 
-            if (intent.InteractPressed && !_grab.Busy && !_throw.Busy && !_shield.Busy && _reach.Pick == PickPhase.None) { BeginPickUp(); TryShield(); }
+            if (intent.InteractPressed && !_grab.Busy && !_throw.Busy && !_shield.Busy && _reach.Pick == PickPhase.None) { if (!TryShield()) BeginPickUp(); }       // a person on offer comes first
             if (intent.DropPressed && _shield.Busy) Shove();
             var move = intent.Move;
             UpdateGrab(dt, move);
@@ -302,6 +306,7 @@ namespace BottleDemo
 
             if (_held != null) { _held.Source.X = _body.Position.X; _held.Source.Y = _body.Position.Y; _held.Source.Z = _body.Position.Z; }
             _osmosis.CharacterPosition = _body.Position;
+            TellOsmosis();
             PoseHero(dt);
             UpdateFlying(dt);
             if (_knock || _step == _knockAt) { _knock = false; Knock(); }
@@ -336,14 +341,29 @@ namespace BottleDemo
             return h;
         }
 
-        // The shield: only a dazed enemy within reach, and only with the throwing hand free.
-        void TryShield()
+        // Where the enemy is and what state both are in, for the next resolve.
+        void TellOsmosis()
         {
-            if (_grab.Busy || _reach.Pick != PickPhase.None || _held != null || _doll != null) return;
-            if (!_shield.Start(_body, _enemy, _react.Stunned)) return;
+            _enemySource.X = _enemy.Position.X; _enemySource.Y = _enemy.Position.Y; _enemySource.Z = _enemy.Position.Z;
+            _enemySource.SetFlag("stunned", _doll == null && _react.Stunned);
+            _enemySource.SetFlag("held", _shield.Busy);
+            if (_held == null && !_grab.Busy && _reach.Pick == PickPhase.None) _heroFlags.Add("offHandFree"); else _heroFlags.Remove("offHandFree");
+        }
+
+        // The shield, if the enemy's package offers it just now.
+        bool TryShield()
+        {
+            bool offered = false;
+            foreach (var grant in _osmosis.Resolved.Grants)
+                if (grant.CapabilityId == "interact.shield" && grant.SourceId == _enemySource.SourceId) offered = true;
+            // Checked again here: the grants are a few steps old.
+            if (!offered || _doll != null || _held != null) return false;
+            _shield.Configure(_enemySource.Package.Params);
+            if (!_shield.Start(_body, _enemy)) return false;
             _react.Reset(); _scene.Enemy.Stop();
             _lastHit = "Taken as a shield (G lets go)";
             if (_stats) Console.WriteLine($"shield step {_step}");
+            return true;
         }
 
         // Letting go: a shove, and they stumble away.

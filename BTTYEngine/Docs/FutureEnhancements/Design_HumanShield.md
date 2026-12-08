@@ -94,3 +94,28 @@ S1 judged good (elbow, arm swing, hold; G and K work). Done since: the enemy is 
 - **The archer** appears in the distance on the right and is heard before the fatal arrow; the player turns with the captive to face the sound. `BTTYEngine/Audio` has positional audio (`Audio3DManager`) to build on.
 
 Owner answers (2026-12-08): the package work comes before S2; no shooting yet, only leave room for it; when the archer is heard, **the script** turns the hero and captive (not the player).
+
+## 11. Enemy interactions as packages (S1b, before S2): built 2026-12-08
+
+**Goal:** what can be done to a character is data carried by that character. A new enemy type is a new package, with no game code.
+
+**What already works:** a `SourceInstance` has a mutable position, so a character can carry its package around; packages have float `params`; the resolver already picks the nearest of rivals; bottles are already sources, so one F press can be decided between them and a person.
+
+**The gap:** capability `conditions` are read against the holder's flags only. "Only while dazed" is about the target. `SourceInstance.Enabled` could fake it, but would switch off everything else the character offers.
+
+**Engine change:** `SourceInstance.Flags` (the state of the thing offering), and a condition written `target.stunned` (or `!target.dead`) is read against it. Other conditions are unchanged. Names go in the existing flag registry, so a typo is rejected.
+
+**Data** (sketch):
+
+| Package | Capability | Conditions | Params |
+|---|---|---|---|
+| `character.zombie` (`sourceKind` character) | `interact.shield` | `target.stunned`, `!target.held`, `offHandFree` | `hold.reach` 2.4, `hold.closeSeconds` 0.45, `hold.ahead` 0.52, `hold.aside` 0.16, `hold.struggle` 1 |
+| (later, not now) | `interact.shoot` | `target.held` | |
+
+**Flow:** the game keeps the source at the character's feet and sets its flags (`stunned`, `held`, later `dead`). On F it reads the resolved grants: `interact.shield` starts `ShieldHold`, configured from that package's params; otherwise the item pick up as now. The two share a conflict group, so priority decides when both are in reach (the person first). The grant gates only the start; a hold under way does not end because the daze does.
+
+**Boundaries:** `ShieldHold` stays the mechanism and learns `Configure(params)`; which characters allow it moves out of `BottleDemo`. No generic action registry yet: with one action it would be guesswork. A second action (shooting) is when to add it.
+
+**Tests:** target conditions (met, unmet, negated, unknown name rejected); the holder's conditions unchanged; the nearer of two dazed enemies wins; a type without `interact.shield` cannot be taken; the scripted scene's hash repeats.
+
+**As built:** as above, with two differences. Bottles grant no pick up ability, so there is no shared conflict group: F takes the enemy if one is offered, and otherwise picks up. `ShieldHold.Start` and `CanStart` lost their `stunned` argument (the package decides). `SourceKind.Character` and `SourceInstance.Flags` / `SetFlag` are new. Tests: `EnemyPackageTests`.

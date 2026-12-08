@@ -19,16 +19,15 @@ namespace BTTYEngine.Tests
         }
 
         [Fact]
-        public void Only_a_stunned_character_close_by_can_be_taken()
+        public void Only_a_character_close_by_can_be_taken_and_only_once()
         {
             var (holder, captive) = Pair(1.5f);
             var hold = new ShieldHold();
-            Assert.False(hold.Start(holder, captive, false));
             captive.Position = holder.Position + holder.Forward * 4f;
-            Assert.False(hold.Start(holder, captive, true));
+            Assert.False(hold.Start(holder, captive));
             captive.Position = holder.Position + holder.Forward * 1.5f;
-            Assert.True(hold.Start(holder, captive, true));
-            Assert.False(hold.Start(holder, captive, true));
+            Assert.True(hold.Start(holder, captive));
+            Assert.False(hold.Start(holder, captive));
         }
 
         [Fact]
@@ -36,7 +35,7 @@ namespace BTTYEngine.Tests
         {
             var (holder, captive) = Pair(1.8f);
             var hold = new ShieldHold();
-            hold.Start(holder, captive, true);
+            hold.Start(holder, captive);
             for (int i = 0; i < 60; i++) hold.Update(Dt, holder, captive);
             Assert.Equal(ShieldState.Held, hold.State);
             Assert.InRange(MathF.Abs(MathHelper.WrapAngle(captive.Yaw - holder.Yaw)), 0f, 0.001f);
@@ -56,7 +55,7 @@ namespace BTTYEngine.Tests
         {
             var (holder, captive) = Pair(1.6f);
             var hold = new ShieldHold { Struggle = 0f };
-            hold.Start(holder, captive, true, gunSide);
+            hold.Start(holder, captive, gunSide);
             for (int i = 0; i < 60; i++) hold.Update(Dt, holder, captive);
             var hero = CharacterFigureTests.Figure(); var other = CharacterFigureTests.Figure();
             var captiveRoot = other.Root(captive.Position, captive.Yaw);
@@ -78,7 +77,7 @@ namespace BTTYEngine.Tests
             var (holder, captive) = Pair(1.6f);
             var hold = new ShieldHold();
             var hero = CharacterFigureTests.Figure(); var other = CharacterFigureTests.Figure();
-            hold.Start(holder, captive, true);
+            hold.Start(holder, captive);
             void Step()
             {
                 hold.Update(Dt, holder, captive);

@@ -109,10 +109,10 @@ namespace BTTYEngine.Osmosis
                 {
                     string group = cap.ConflictGroup ?? pkg.ConflictGroup ?? cap.CapabilityId;
                     bool ok = true;
-                    foreach (var need in cap.Conditions) if (!ConditionMet(need, flags)) { ok = false; break; }
+                    foreach (var need in cap.Parsed) if (!need.Met(flags, cand.Source.Flags)) { ok = false; break; }
                     if (!ok)
                     {
-                        result.Trace.Add(new TraceEntry(group, cap.CapabilityId, cand.Source.SourceId, pkg.Id, Outcome.ConditionFailed, null, "needs " + string.Join(", ", cap.Conditions)));
+                        result.Trace.Add(new TraceEntry(group, cap.CapabilityId, cand.Source.SourceId, pkg.Id, Outcome.ConditionFailed, null, cap.NeedsText));
                         continue;
                     }
                     var e = Rent(); e.Cand = cand; e.Cap = cap; e.Group = group;
