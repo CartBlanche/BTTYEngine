@@ -5,9 +5,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>VoxelShooter</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.btty.VoxelShooter</string>
+	<string>com.softsavage.voxelshooter</string>
 	<key>MinimumOSVersion</key>
-	<string>12.2</string>
+	<string>15.0</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
@@ -26,5 +26,7 @@
 		<integer>1</integer>
 		<integer>2</integer>
 	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict/>
 </dict>
 </plist>

@@ -1,0 +1,14 @@
+[[actions]]
+name = "play"
+path = "VoxelShooter.exe"
+platform = "windows"
+
+[[actions]]
+name = "play"
+path = "VoxelShooter.app"
+platform = "osx"
+
+[[actions]]
+name = "play"
+path = "VoxelShooter"
+platform = "linux"

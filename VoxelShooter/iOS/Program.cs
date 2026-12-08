@@ -3,28 +3,44 @@ using UIKit;
 
 namespace VoxelShooter.iOS
 {
+    /// <summary>
+    /// Both the application delegate and the window scene delegate (the scene lifecycle is required from iOS 27).
+    /// </summary>
     [Register("AppDelegate")]
-    internal class Program : UIApplicationDelegate
+    internal class Program : UIResponder, IUIApplicationDelegate, IUIWindowSceneDelegate
     {
+        // Static because iOS makes a new delegate for each scene, and the game must outlive them.
         private static VoxelShooterGame game;
 
-        internal static void RunGame()
-        {
-            game = new VoxelShooterGame();
-            game.Run();
-        }
-
-        /// <summary>
-        /// The main entry point for the application.
-        /// </summary>
         static void Main(string[] args)
         {
             UIApplication.Main(args, null, typeof(Program));
         }
 
-        public override void FinishedLaunching(UIApplication app)
+        public UISceneConfiguration GetConfiguration(UIApplication application, UISceneSession connectingSceneSession, UISceneConnectionOptions options)
         {
-            RunGame();
+            var configuration = new UISceneConfiguration("Default Configuration", connectingSceneSession.Role);
+            configuration.DelegateType = typeof(Program);
+            return configuration;
+        }
+
+        /// <summary>
+        /// Starts the game once the window scene connects.
+        /// </summary>
+        public void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
+        {
+            if (scene is not UIWindowScene windowScene)
+                return;
+
+            bool firstRun = game == null;
+            if (firstRun)
+                game = new VoxelShooterGame();
+
+            // MonoGame creates its window without a scene, and a window without one is never shown.
+            game.Services.GetService<UIWindow>().WindowScene = windowScene;
+
+            if (firstRun)
+                game.Run();
         }
     }
 }
