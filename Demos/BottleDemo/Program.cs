@@ -122,7 +122,7 @@ namespace BottleDemo
         int _step;
 
         // Scripted runs (screenshots and numbers).
-        Vector2 _walk; bool _run, _stats; float[] _cam; int _pressFAt = -1, _throwAt = -1; Vector3? _aimAt; Vector3 _start = new Vector3(23.15f, 0f, 20f);
+        Vector2 _walk; bool _run, _stats, _cold; float[] _cam; int _pressFAt = -1, _throwAt = -1; Vector3? _aimAt; Vector3 _start = new Vector3(23.15f, 0f, 20f);
         readonly Stopwatch _frameWatch = new Stopwatch(); double _frameTotal; int _frames; long _loadMs;
 
         public BottleDemoGame(string[] args) : base(args) { }
@@ -143,6 +143,7 @@ namespace BottleDemo
                 case "--press-f-at": _pressFAt = int.Parse(next()); return true;
                 case "--throw-at": _throwAt = int.Parse(next()); return true;
                 case "--stats": _stats = true; return true;
+                case "--no-warmup": _cold = true; return true;
                 case "--scene": _sceneFlag = true; return true;              // play the scripted scene
                 case "--knock-at": _knockAt = int.Parse(next()); return true;
                 case "--arrow-at": _arrowAt = int.Parse(next()); return true;      // shoot at this step
@@ -210,6 +211,13 @@ namespace BottleDemo
             }
             if (_aimAt.HasValue) _aimAt = new Vector3(_aimAt.Value.X, _terrain.HeightAt(_aimAt.Value.X, _aimAt.Value.Z), _aimAt.Value.Z);
 
+            // First time compiling is done now, not at the first bottle or the first fall.
+            if (!_cold)
+            {
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                PhysicsWarmup.Run(definitions.Value, _dummy.Rig, DummyScale);
+                if (_stats) Console.WriteLine($"warm up {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:0} ms");
+            }
             _physics = new VoxelPhysics(World, definitions.Value, null, Telemetry);
             _enemySource = _osmosis.AddSource("enemy1", "character.zombie", DummyFeet.X, DummyFeet.Y, DummyFeet.Z);
             // The archer's own knowledge: what they hold says what they can do.
