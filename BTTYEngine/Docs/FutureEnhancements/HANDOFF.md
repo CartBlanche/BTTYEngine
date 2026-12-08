@@ -6,10 +6,10 @@ Read this first in a new session. **Keep it current: update it at the end of eve
 
 - Branch `feature/engine-enhancements-plan`. **Do not merge into `main`** until the trailer is finished (owner decision).
 - Goal now: the voxel trailer, [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md). Scripted decisions, simulated consequences.
-- Current work: [Design_BottleSlice.md](./Design_BottleSlice.md). **B1 is built, not committed, waiting for the owner to try it** (keys and a game pad). Next: **B2** (`MovingPickup`).
-- Open questions to the owner (section 11 of that design). Question 3 was taken as proposed when B1 was built. On 2026-12-08 the owner also decided: waist-high items are grabbed at a run without crouching; a bottle hit stuns briefly and the enemy stays up; ragdolls are still wanted (Design_BottleSlice section 1a). Questions 2 and 4 remain:
+- Current work: [Design_BottleSlice.md](./Design_BottleSlice.md). **B1 to B4 and P1 (`Demos/BottleDemo`, plaza design section 10) are committed, not pushed.** On 2026-12-08 the owner tried `BottleDemo` and said everything works well. Next: **B5** (enemy reaction, brief stun, stagger impact package on a head hit, shattering bottle; the hit itself is already detected). The owner decided to stay with current voxel sizes and refine later.
+- Open questions to the owner (section 11 of that design). Question 3 was taken as proposed when B1 was built. On 2026-12-08 the owner also decided: waist-high items are grabbed at a run without crouching; a bottle hit stuns briefly and the enemy stays up; ragdolls are still wanted (Design_BottleSlice section 1a). Question 2 was answered the same day: the bottle shatters. Question 4 remains:
   1. Knocked out enemy stays down for this slice? (recommended yes)
-  2. Bottle shatters on impact? (recommended yes)
+  2. Bottle shatters on impact? **Yes.**
   3. Game pad: X pick up, right trigger throw, right stick aim?
   4. New `BottleDemo`, with moving pick-up and throw also in Hero World?
 
@@ -17,11 +17,11 @@ Read this first in a new session. **Keep it current: update it at the end of eve
 
 | Step | State |
 |---|---|
-| B1 controller and input | Built 2026-12-08, owner has not tried it |
-| B2 pick up on the move | Not started |
-| B3 throw on the move | Not started |
-| B4 joints and ragdoll | Not started |
-| B5 bottle, hit, response | Not started |
+| B1 controller and input | Committed 2026-12-08 (74b156e) |
+| B2 pick up on the move | Committed; owner happy in BottleDemo |
+| B3 throw on the move | Committed; owner happy with arc, step and either hand in BottleDemo |
+| B4 joints and ragdoll | Committed; owner tried the knock-down, it works |
+| B5 bottle, hit, response | Started: auto target and hit detection only |
 | B6 timeline and scripted scene | Not started |
 
 ## Built so far (details in the design docs' build logs)
@@ -42,7 +42,7 @@ Fixed step clock, definitions, telemetry; chemistry (fire, water, wind, heat, sp
 ## Build, test, run
 
 ```
-dotnet test Tests/BTTYEngine.Tests                      # 678 passing at this handoff
+dotnet test Tests/BTTYEngine.Tests                      # 731 passing at this handoff
 dotnet build Demos/HeroWorldDemo
 cd Demos/HeroWorldDemo && dotnet run                    # interactive
 ```
@@ -58,13 +58,13 @@ cd Demos/HeroWorldDemo && dotnet run                    # interactive
 - `--aim` holds for the whole run (the script overrides the mouse and the pad).
 - Hero World's logic runs on the frame time when played, and on a fixed 1/60 s only in scripted runs.
 - In zsh, `status` is read only.
-- `AnimationClipTests.SamplingAllocatesNothing` failed once on 2026-12-08, then passed 12 times in a row. Cause not found.
+- The zero allocation tests fail intermittently (about 1 full run in 14, a different one each time). Rerun once; TODO at the end of EnginePlan_Master. Do not loop the suite to chase it.
 - Blast data: `impulse` is per square metre of the body; things drawn much bigger than their weight need a realistic `DragArea`.
 
 ## Known gaps
 
-Pick-up stops the hero (being fixed by this slice). F never swaps: the held item follows the hero, so it is always the nearest and nothing else can be picked up while holding it (older than B1; fix in B2). Hero World logic still runs on the frame time when played (the design wants the fixed clock for the slice). The drawn body (clip layers, foot planting, pose bends other than the reach) is still private to Hero World; `BottleDemo` will need it (B4). `--reset-at` resets on every update from that frame on. No joints or ragdoll. Rain exists only in demo code. The throne's spikes are not solid. Items snap upright when approached. An untraced allocation of about 38 KB in a 200 body pile. BEPU 2.5 experiment parked on `experiment/bepu-2.5-beta`; do not merge it unasked. Two handed carrying, backpack and slot bar are TODOs with unanswered design questions.
+The torch stick lands short of its aim (air drag on its collision sphere). Two handed items still stop the hero to be picked up. Hero World carries and throws right handed only (its item packages are written for the right hand). Hero World logic still runs on the frame time when played (the design wants the fixed clock for the slice). Sit, chop, burden and reload posing are still private to Hero World. `--reset-at` resets on every update from that frame on. Ragdolls cannot get up; ball joint limits are untested. Rain exists only in demo code. The throne's spikes are not solid. Items snap upright when approached. An untraced allocation of about 38 KB in a 200 body pile. BEPU 2.5 experiment parked on `experiment/bepu-2.5-beta`; do not merge it unasked. Two handed carrying, backpack and slot bar are TODOs with unanswered design questions.
 
 ## Trailer look
 
-Night or dusk. Reference screenshots for all 13 beats were received on 2026-12-08 and their corrections are at the top of section 2 of the goal doc. The first set design, [Design_TrailerPlaza.md](./Design_TrailerPlaza.md) (shop plaza), is written and waits for the owner. No code for it yet. The owner can supply screenshots of the scenes on request. They are reference only and from copyrighted material: do not commit them.
+Night or dusk. Reference screenshots for all 13 beats were received on 2026-12-08 and their corrections are at the top of section 2 of the goal doc. The first set design, [Design_TrailerPlaza.md](./Design_TrailerPlaza.md) (shop plaza), is written; the owner moved on to B2 and later with it in mind. No code for it yet. The owner can supply screenshots of the scenes on request. They are reference only and from copyrighted material: do not commit them.

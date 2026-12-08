@@ -1,0 +1,522 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using BTTYDemoHost;
+using BTTYEngine;
+using BTTYEngine.Animation;
+using BTTYEngine.Characters;
+using BTTYEngine.Defs;
+using BTTYEngine.Osmosis;
+using BTTYEngine.Physics;
+using BTTYEngine.Sim;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
+
+namespace BottleDemo
+{
+    static class Program
+    {
+        static int Main(string[] args)
+        {
+            try { using var game = new BottleDemoGame(args); game.Run(); return 0; }
+            catch (InvalidDataException ex) { Console.Error.WriteLine(ex.Message); return 1; }
+        }
+    }
+
+    /// <summary>
+    /// The bottle slice's own demo: a grey-box shop plaza, the hero walking and running in it, taking a bottle off a planter on the move and throwing it.
+    /// The hero is simulated on the fixed clock (the later scripted scene must play the same every time). Ragdolls, shattering, the enemy and the scripted
+    /// sequence come with later steps (Design_BottleSlice.md).
+    /// </summary>
+    sealed class BottleDemoGame : DemoGame, ISimSystem
+    {
+        const float Scale = 0.22f;                  // rig units to world, as Hero World
+        const float Cell = Voxel.SIZE * Scale;      // a prop voxel
+        const float BottleLift = 2.5f * Cell, BottleRadius = 0.12f, BottleMass = 0.7f, PickupReach = 1.7f;
+        // Auto target (for now): a throw goes to the figure's head when it is this near and roughly where the hero faces or the player points.
+        const float AutoRange = 60f, AutoCone = 1.3f;      // the range covers the whole plaza
+        // The standing figure's body, so thrown things strike it.
+        const float DummyRadius = 0.36f, DummyHalf = 1.08f;
+
+        sealed class Bottle
+        {
+            public string Id; public Vector3 Home, Position; public float Spin, Heading, Age, Still;
+            public bool Held, Flying; public float Side = 1f /* which hand has it */; public PhysicsBody Body; public SourceInstance Source;
+        }
+
+        CharacterFigure _figure;
+        // A figure to knock down (K), until the enemy of B5. Standing it is posed; slack it is eleven physics bodies read back into the same rig.
+        static readonly Vector3 DummyFeet = new Vector3(24.5f, 0f, 33f);
+        CharacterFigure _dummy;
+        Ragdoll _doll;
+        Matrix _dummyRoot;
+        Matrix[] _dummyBefore;
+        bool _knock, _knockKey;
+        PhysicsBody _dummyBody;
+        string _lastHit = "";
+        bool _autoTarget = true, _autoKey;
+        int _knockAt = -1, _stopAt = int.MaxValue;
+        VoxelCharacterTerrain _terrain;
+        CharacterController _body;
+        readonly ReachAction _reach = new ReachAction();
+        readonly MovingPickup _grab = new MovingPickup();
+        readonly ThrowAction _throw = new ThrowAction();
+        VoxelPhysics _physics;
+        OsmosisRuntime _osmosis;
+        VoxelPart _bottlePart;
+        readonly List<Bottle> _bottles = new List<Bottle>();
+        Bottle _held, _pickItem, _grabItem;
+        Matrix _grabLocal, _heldWorld;
+        Vector3? _throwTarget;
+        Func<float, float, float> _heightAt;
+        Func<string, Vector3?> _socket;
+
+        // Input is read once a frame and used by the next fixed step; a press is remembered until a step has seen it.
+        DeviceState _before;
+        CharacterIntent _intent;
+        Vector3? _pointed;
+        int _step;
+
+        // Scripted runs (screenshots and numbers).
+        Vector2 _walk; bool _run, _stats; float[] _cam; int _pressFAt = -1, _throwAt = -1; Vector3? _aimAt; Vector3 _start = new Vector3(23.15f, 0f, 20f);
+        readonly Stopwatch _frameWatch = new Stopwatch(); double _frameTotal; int _frames; long _loadMs;
+
+        public BottleDemoGame(string[] args) : base(args) { }
+
+        protected override string Title => "BTTYEngine Bottle Demo";
+        protected override Color ClearColor => new Color(66, 82, 112);          // dusk
+        protected override VoxelWorld CreateWorld() => new VoxelWorld(6, 3, 4);
+
+        protected override bool HandleArg(string arg, Func<string> next)
+        {
+            float F(string s) => float.Parse(s, CultureInfo.InvariantCulture);
+            switch (arg)
+            {
+                case "--walk": { var p = next().Split(','); _walk = new Vector2(F(p[0]), F(p[1])); return true; }
+                case "--run": _run = true; return true;
+                case "--at": { var p = next().Split(','); _start = new Vector3(F(p[0]), 0f, F(p[1])); return true; }
+                case "--aim": { var p = next().Split(','); _aimAt = new Vector3(F(p[0]), 0f, F(p[1])); return true; }
+                case "--press-f-at": _pressFAt = int.Parse(next()); return true;
+                case "--throw-at": _throwAt = int.Parse(next()); return true;
+                case "--stats": _stats = true; return true;
+                case "--knock-at": _knockAt = int.Parse(next()); return true;
+                case "--stop-at": _stopAt = int.Parse(next()); return true;      // stop walking at this step
+                case "--cam": { var p = next().Split(','); _cam = Array.ConvertAll(p, F); return true; }     // yaw,pitch,distance,x,z,y
+                default: return false;
+            }
+        }
+
+        protected override void InitializeDemo()
+        {
+            var watch = Stopwatch.StartNew();
+            string defs = Path.Combine(AppContext.BaseDirectory, "Defs");
+            var definitions = DefinitionDb.LoadFromFiles(Directory.GetFiles(defs, "*.json").OrderBy(f => f, StringComparer.Ordinal).ToArray());
+            if (definitions.Value == null) throw new InvalidDataException("Definitions are invalid:\n" + string.Join("\n", definitions.Diagnostics));
+            byte Material(string name) => definitions.Value.TryMaterial(name, out var m) ? m.Id : (byte)0;
+
+            var rigs = RigDb.LoadFromFiles(Path.Combine(defs, "rigs", "humanoid.json"));
+            if (!rigs.Ok) throw new InvalidDataException("Rigs are invalid:\n" + string.Join("\n", rigs.Diagnostics));
+            rigs.Value.TryRig("humanoid", out var rig);
+            var clips = ClipDb.LoadFromFiles(rig, Path.Combine(defs, "clips", "humanoid.clips.json"));
+            if (!clips.Ok) throw new InvalidDataException("Clips are invalid:\n" + string.Join("\n", clips.Diagnostics));
+            var binds = BindingDb.LoadFromFiles(rig, clips.Value, Path.Combine(defs, "clips", "humanoid.bindings.json"));
+            if (!binds.Ok) throw new InvalidDataException("Bindings are invalid:\n" + string.Join("\n", binds.Diagnostics));
+            _figure = new CharacterFigure(rig, clips.Value, binds.Value, Scale);
+            _dummy = new CharacterFigure(rig, clips.Value, binds.Value, Scale);
+            _dummyBefore = new Matrix[rig.JointCount];
+
+            World.AmbientColor = new Color(146, 158, 192); World.SunColor = new Color(140, 146, 168);
+            Plaza.Build(World, Material("stone"), Material("leaves"));
+            _terrain = new VoxelCharacterTerrain(World) { OverheadMaterial = Material("leaves") };
+            _body = new CharacterController(_terrain);
+            _body.Place(_start.X, _start.Z, 0f);                                // facing north, up the plaza
+            _heightAt = _terrain.HeightAt;
+            _socket = name => _held != null && _held.Side > 0f && name == "grip_r" ? _heldWorld.Translation : null;
+
+            var packages = OsmosisDb.LoadFromFiles(Path.Combine(defs, "osmosis", "packages.json"));
+            if (!packages.Ok) throw new InvalidDataException("Osmosis packages are invalid:\n" + string.Join("\n", packages.Diagnostics));
+            _osmosis = new OsmosisRuntime(packages.Value, Telemetry) { Contact = s => _held != null && s == _held.Source };
+            _bottlePart = DemoProps.Bottle();
+            for (int i = 0; i < Plaza.BottleSpots.Length; i++)
+            {
+                var (x, z) = Plaza.BottleSpots[i];
+                var home = new Vector3(x * Voxel.SIZE, _terrain.HeightAt(x * Voxel.SIZE, z * Voxel.SIZE) + BottleLift, z * Voxel.SIZE);
+                var bottle = new Bottle { Id = "bottle" + (i + 1), Home = home, Position = home };
+                bottle.Source = _osmosis.AddSource(bottle.Id, "item.bottle.glass", home.X, home.Y, home.Z);
+                _bottles.Add(bottle);
+            }
+            if (_aimAt.HasValue) _aimAt = new Vector3(_aimAt.Value.X, _terrain.HeightAt(_aimAt.Value.X, _aimAt.Value.Z), _aimAt.Value.Z);
+
+            _physics = new VoxelPhysics(World, definitions.Value, null, Telemetry);
+            Clock.Add(_osmosis);
+            Clock.Add(this);            // the hero decides, then the physics moves what was thrown
+            Clock.Add(_physics);
+
+            SolidDummy(true);
+            Camera.ZoomInKey = Keys.Z; Camera.ZoomOutKey = Keys.X;      // W and S walk
+            if (_cam != null) { Camera.Yaw = _cam[0]; Camera.Pitch = _cam[1]; Camera.Distance = _cam[2]; Camera.Target = new Vector3(_cam[3], _cam[5], _cam[4]); }
+            else { Camera.Yaw = MathF.PI; Camera.Pitch = 0.22f; Camera.Distance = 8f; Camera.Target = _body.Position + new Vector3(0f, 2f, 0f); }
+            _before = DeviceState.Capture();
+            PoseHero(0f);
+            StandDummy(0f);
+            _loadMs = watch.ElapsedMilliseconds;
+        }
+
+        // ---------------------------------------------------------------- input (once a frame)
+
+        protected override void UpdateDemo(GameTime gameTime)
+        {
+            var now = DeviceState.Capture();
+            var read = HeroControls.Read(now, _before, Camera.Yaw);
+            _before = now;
+            if (IsScripted)
+            {
+                read = default;
+                read.Move = _walk; read.Steering = false; read.Run = _run;
+                if (_aimAt.HasValue) { read.Aim = AimKind.Point; read.AimPoint = _aimAt.Value; }
+            }
+            else
+            {
+                var keys = Keyboard.GetState();
+                if (keys.IsKeyDown(Keys.Back)) { ResetBottles(); _doll?.Remove(); _doll = null; _lastHit = ""; SolidDummy(true); }
+                if ((keys.IsKeyDown(Keys.K) && !_knockKey) || (now.Pad.Buttons.Y == ButtonState.Pressed && !_knockKey)) _knock = true;
+                _knockKey = keys.IsKeyDown(Keys.K) || now.Pad.Buttons.Y == ButtonState.Pressed;
+                if (keys.IsKeyDown(Keys.V) && !_autoKey) _autoTarget = !_autoTarget;
+                _autoKey = keys.IsKeyDown(Keys.V);
+            }
+            // Keep presses that no step has seen yet.
+            read.InteractPressed |= _intent.InteractPressed;
+            read.ThrowPressed |= _intent.ThrowPressed;
+            _intent = read;
+
+            _pointed = null;
+            if (read.Aim == AimKind.Point) _pointed = read.AimPoint;
+            else if (read.Aim == AimKind.Stick) _pointed = Aiming.Stick(_body.Position, read.AimStick, _terrain);
+            else if (read.Aim == AimKind.Pointer && GraphicsDevice.Viewport.Bounds.Contains(now.Mouse.Position)
+                     && Aiming.PickGround(World, GraphicsDevice.Viewport, Camera, now.Mouse, _terrain.OverheadMaterial, out var hit)) _pointed = hit;
+
+            if (_cam == null)
+                Camera.Target += (_body.Position + new Vector3(0f, 2f, 0f) - Camera.Target) * Math.Min(1f, 6f * (float)gameTime.ElapsedGameTime.TotalSeconds);
+        }
+
+        // ---------------------------------------------------------------- the hero (fixed step)
+
+        string ISimSystem.Name => "demo.hero";
+        int ISimSystem.Divisor => 2;            // 60 Hz, with the physics
+
+        void ISimSystem.Step(in SimStep step)
+        {
+            const float dt = 1f / 60f;
+            ReadHits();            // from the physics step before this one
+            var intent = _intent;
+            _intent.InteractPressed = _intent.ThrowPressed = false;
+            if (_step >= _stopAt) intent.Move = Vector2.Zero;
+            if (_step == _pressFAt) intent.InteractPressed = true;
+            if (_step == _throwAt) intent.ThrowPressed = true;
+            _step++;
+
+            if (intent.InteractPressed && !_grab.Busy && !_throw.Busy && _reach.Pick == PickPhase.None) BeginPickUp();
+            var move = intent.Move;
+            UpdateGrab(dt, move);
+            if (_reach.Pick != PickPhase.None)
+            {
+                var happened = _reach.UpdatePick(dt, _body, ReachFor(_pickItem), intent.Steering || _pickItem.Flying, ref move);
+                if (happened == ReachEvent.Take) { LetGo(); Take(_pickItem, _reach.Side != 0f ? _reach.Side : 1f); }
+                if (_reach.Picking) move = Vector2.Zero;
+            }
+            UpdateThrow(dt, intent, out var face);
+
+            bool stooping = _grab.State == MovingPickupState.Closing && _grab.Crouch > 0.25f;
+            _body.Walk(new CharacterMove
+            {
+                Direction = move, Run = intent.Run && !_reach.Picking && !stooping,
+                SlowWeight = _grab.Slow, SlowTo = _body.WalkSpeed * _grab.CrouchSpeedShare, AimAt = face,
+            }, dt);
+            _body.Settle(false, dt);
+
+            if (_held != null) { _held.Source.X = _body.Position.X; _held.Source.Y = _body.Position.Y; _held.Source.Z = _body.Position.Z; }
+            _osmosis.CharacterPosition = _body.Position;
+            PoseHero(dt);
+            UpdateFlying(dt);
+            if (_knock || _step == _knockAt) { _knock = false; Knock(); }
+            if (_doll == null) StandDummy(dt);
+            else { _doll.ReadPose(_dummy.Pose, ref _dummyRoot); _dummy.Rig.Evaluate(_dummy.Pose, _dummyRoot, _dummy.Joints, _dummy.Parts); }
+        }
+
+        // ---------------------------------------------------------------- the figure to knock down
+
+        // Idling where it stands, facing the south end of the plaza. Keeps last step's joints, for the speeds a ragdoll starts with.
+        void StandDummy(float dt)
+        {
+            var f = _dummy;
+            var feet = new Vector3(DummyFeet.X, _terrain.HeightAt(DummyFeet.X, DummyFeet.Z), DummyFeet.Z);
+            Array.Copy(f.Joints, _dummyBefore, f.Joints.Length);
+            _dummyRoot = f.Root(feet, MathF.PI);
+            f.Idle.Enabled = true; f.Walk.Enabled = false;
+            f.Anim.Update(dt);
+            f.Anim.Evaluate(f.Pose);
+            f.PlantFeet(_dummyRoot, _heightAt);
+            f.Rig.Evaluate(f.Pose, _dummyRoot, f.Joints, f.Parts);
+        }
+
+        // Standing, the figure is one kinematic capsule: thrown things bounce off it. Slack, the ragdoll's own bodies take its place.
+        void SolidDummy(bool solid)
+        {
+            if (_physics.IsAlive(_dummyBody)) _physics.Remove(_dummyBody);
+            _dummyBody = PhysicsBody.None;
+            if (!solid) return;
+            var middle = new Vector3(DummyFeet.X, _terrain.HeightAt(DummyFeet.X, DummyFeet.Z) + DummyRadius + DummyHalf, DummyFeet.Z);
+            _dummyBody = _physics.Create(BodySpec.Capsule(DummyRadius, DummyHalf, middle) with { Kinematic = true });
+        }
+
+        // A bottle striking the standing figure. What it does to them (stun, stagger, the glass breaking) is B5; for now it is only reported.
+        void ReadHits()
+        {
+            if (!_physics.IsAlive(_dummyBody)) return;
+            foreach (var impact in _physics.Impacts)
+            {
+                var other = impact.A == _dummyBody ? impact.B : impact.B == _dummyBody ? impact.A : PhysicsBody.None;
+                if (other.IsNone || !_physics.IsAlive(other) || _physics.GetOwner(other) is not Bottle bottle) continue;
+                bool head = impact.Point.Y > _dummy.Joints[_dummy.Rig.IndexOf("neck")].Translation.Y;
+                _lastHit = head ? "HIT: the head" : "HIT: the body";
+                if (_stats) Console.WriteLine($"hit step {_step} {bottle.Id} {(head ? "head" : "body")} speed {impact.ApproachSpeed:0.0}");
+            }
+        }
+
+        // The first press: it goes slack with a shove in the chest from the hero's side. Pressed again, it is kicked where it lies.
+        void Knock()
+        {
+            var from = new Vector3(DummyFeet.X - _body.Position.X, 0f, DummyFeet.Z - _body.Position.Z);
+            var away = from.LengthSquared() > 0.01f ? Vector3.Normalize(from) : Vector3.UnitZ;
+            if (_doll == null) SolidDummy(false);
+            if (_doll == null) _doll = Ragdoll.Create(_physics, _dummy.Rig, _dummy.Joints, _dummyBefore, 1f / 60f, Scale);
+            if (_doll == null) SolidDummy(true);       // refused: it stays standing
+            _doll?.Push(RagdollPart.Torso, away * 130f + new Vector3(0f, 25f, 0f));
+            if (_stats) Console.WriteLine($"knock step {_step}");
+        }
+
+        ReachTarget ReachFor(Bottle b) => new ReachTarget
+        {
+            Position = b.Position, Height = b.Position.Y - _body.Position.Y, ShoulderHeight = _figure.ShoulderHeight, ArmLength = _figure.ArmLength,
+        };
+
+        float Distance(Bottle b) => new Vector2(b.Position.X - _body.Position.X, b.Position.Z - _body.Position.Z).Length();
+
+        // Moving: the first bottle ahead is taken without stopping. Otherwise the nearest one close by, standing.
+        void BeginPickUp()
+        {
+            Bottle ahead = null, near = null; float best = float.MaxValue;
+            foreach (var b in _bottles)
+            {
+                if (b.Held || b.Flying) continue;
+                if (_grab.CanStart(_body, ReachFor(b), out float a) && a < best) { best = a; ahead = b; }
+                if (near == null || Distance(b) < Distance(near)) near = b;
+            }
+            if (ahead != null && _grab.Start(_body, ReachFor(ahead))) _grabItem = ahead;
+            else if (near != null && Distance(near) <= PickupReach) { _pickItem = near; _reach.StartPick(_body, near.Position); }
+        }
+
+        void UpdateGrab(float dt, Vector2 move)
+        {
+            if (_grab.State == MovingPickupState.Idle) return;
+            var b = _grabItem; var target = ReachFor(b);
+            bool gone = _grab.State == MovingPickupState.Closing && (b.Flying || b.Held);
+            var happened = _grab.Update(dt, _body, target, move != Vector2.Zero, gone);
+            if (happened == MovingPickupEvent.Grab)
+            {
+                var lay = Lying(b);
+                LetGo(); Take(b, _grab.Side); _grabLocal = lay * Matrix.Invert(_figure.Root(_body.Position, _body.Yaw));
+            }
+            else if (happened == MovingPickupEvent.Stopped)
+            {
+                float weight = _grab.Weight;
+                if (Distance(b) <= PickupReach) { _grab.Reset(); _pickItem = b; _reach.ResumeReach(target, weight, _grab.Side); }
+                else _grab.Abort();
+            }
+        }
+
+        void UpdateThrow(float dt, in CharacterIntent intent, out Vector3? face)
+        {
+            face = null;
+            if (intent.ThrowPressed && _held != null && !_reach.Picking && _grab.State != MovingPickupState.Closing && _throw.Start(_held.Side))
+            {
+                _throwTarget = Target();
+                if (_body.Moving) _throw.TimeToStride(_figure.WalkContacts, _figure.Walk.Time, _figure.Walk.TimeScale);
+            }
+            else if (_throw.Phase == ThrowPhase.WindUp && intent.Throw && _pointed.HasValue) _throwTarget = Target();
+            if (_throw.Update(dt, _body, _throwTarget) == ThrowEvent.Release && _held != null)
+            {
+                var from = _heldWorld.Translation;
+                Launch(from, _throw.LaunchVelocity(from, _throwTarget, _body, BottleMass));
+                if (_grab.State != MovingPickupState.Idle) _grab.Abort();
+            }
+            if (_throwTarget.HasValue && _throw.TryFaceAt(_body, _throwTarget.Value, out var towards)) face = towards;
+        }
+
+        // Where a throw goes: the figure's head under auto target, else where the player points.
+        Vector3? Target()
+        {
+            if (!_autoTarget || _doll != null) return _pointed;
+            var head = _dummy.Joints[_dummy.Rig.IndexOf("neck")].Translation + new Vector3(0f, 0.2f, 0f);
+            var to = new Vector2(head.X - _body.Position.X, head.Z - _body.Position.Z);
+            if (to.Length() > AutoRange) return _pointed;
+            float bearing = MathF.Atan2(to.X, to.Y);
+            bool faced = MathF.Abs(MathHelper.WrapAngle(bearing - _body.Yaw)) <= AutoCone;
+            bool pointedAt = _pointed.HasValue && MathF.Abs(MathHelper.WrapAngle(bearing - MathF.Atan2(_pointed.Value.X - _body.Position.X, _pointed.Value.Z - _body.Position.Z))) <= AutoCone * 0.5f;
+            return faced || pointedAt ? head : _pointed;
+        }
+
+        void Take(Bottle b, float side) { _held = b; b.Held = true; b.Side = side; _heldWorld = Lying(b); }
+
+        void Launch(Vector3 from, Vector3 velocity)
+        {
+            var b = _held; _held = null; b.Held = false; b.Flying = true; b.Age = 0f; b.Still = 0f; b.Spin = 0f; b.Position = from; b.Heading = MathF.Atan2(velocity.X, velocity.Z);
+            b.Body = _physics.Create(BodySpec.Sphere(BottleRadius, from) with { Velocity = velocity, Mass = BottleMass, Continuous = true, AngularDamping = 0.4f, Owner = b });
+            if (_stats) Console.WriteLine($"throw step {_step} {b.Id} {(b.Side > 0f ? "right" : "left")} hand, moving {_body.Moving}, from {from.X:0.00},{from.Y:0.00},{from.Z:0.00}");
+        }
+
+        // A bottle already in the hand is dropped before another is taken.
+        void LetGo()
+        {
+            if (_held == null) return;
+            var forward = _body.Forward;
+            Launch(_body.Position + forward * 0.8f + new Vector3(0f, 1.4f, 0f), forward * 0.3f);
+        }
+
+        void UpdateFlying(float dt)
+        {
+            foreach (var b in _bottles)
+            {
+                if (!b.Flying) continue;
+                b.Age += dt;
+                bool alive = _physics.IsAlive(b.Body);
+                var velocity = Vector3.Zero;
+                if (alive) { b.Position = _physics.GetPosition(b.Body); velocity = _physics.GetVelocity(b.Body); }
+                // Slow for a while, not just for a moment: the top of a bounce is slow too.
+                b.Still = velocity.LengthSquared() < 0.36f ? b.Still + dt : 0f;
+                bool resting = alive && b.Age > 0.4f && b.Still >= 0.25f;
+                if (b.Still <= 0f) b.Spin += 9f * dt;
+                if (!resting && alive && b.Age <= 8f) continue;
+                if (alive) _physics.Remove(b.Body);
+                b.Flying = false; b.Spin = 0f;
+                b.Position.Y += BottleLift - BottleRadius;      // stand it on what it came to rest on
+                b.Source.X = b.Position.X; b.Source.Y = b.Position.Y; b.Source.Z = b.Position.Z;
+                if (_stats) Console.WriteLine($"rest step {_step} {b.Id} at {b.Position.X:0.00},{b.Position.Y:0.00},{b.Position.Z:0.00}");
+            }
+        }
+
+        void ResetBottles()
+        {
+            _held = null; _reach.Cancel(); _grab.Reset(); _throw.Cancel();
+            foreach (var b in _bottles)
+            {
+                if (b.Flying && _physics.IsAlive(b.Body)) _physics.Remove(b.Body);
+                b.Held = b.Flying = false; b.Position = b.Home; b.Spin = 0f;
+                b.Source.X = b.Home.X; b.Source.Y = b.Home.Y; b.Source.Z = b.Home.Z;
+            }
+        }
+
+        // ---------------------------------------------------------------- the pose
+
+        Matrix Lying(Bottle b) => Matrix.CreateScale(Scale) * Matrix.CreateRotationX(b.Spin) * Matrix.CreateRotationY(b.Heading) * Matrix.CreateTranslation(b.Position);
+
+        // The walk or idle, then what the actions add to the body, the feet on the ground, and the arms last.
+        void PoseHero(float dt)
+        {
+            var f = _figure;
+            var root = f.Root(_body.Position, _body.Yaw);
+            f.Idle.Enabled = !_body.Moving; f.Walk.Enabled = _body.Moving;
+            if (dt > 0f && _body.Moving && !_reach.Picking && f.WalkContacts.NaturalSpeed > 0.01f)
+                f.Pacer.Update(dt, _terrain, f.Predictor, f.WalkContacts, root, f.Walk.Time, Math.Max(0.1f, f.Walk.TimeScale), _body.Velocity, Scale, true);
+            else f.Pacer.Reset();
+            f.Walk.TimeScale = f.Pacer.RateScale * _body.Run.Scale * _body.SlowFactor * _throw.StrideRate;
+            f.Bridge.Update(_held == null || _held.Side > 0f ? _osmosis.Resolved : null, dt);      // the item package poses the right arm
+            f.Anim.Update(dt);
+            f.Anim.Evaluate(f.Pose);
+            _reach.ApplyBody(f.Rig, f.Pose);
+            _grab.ApplyBody(f.Rig, f.Pose);
+            _throw.ApplyBody(f.Rig, f.Pose);
+            _body.Run.Apply(f.Pose, f.Spine, f.Rig.IndexOf("elbowL"), f.Rig.IndexOf("elbowR"), _held == null);
+            f.PlantFeet(root, _heightAt);
+            if (_body.Moving) f.ToesFirstLanding(root, _heightAt, _body.Velocity);
+            else _throw.ApplyStep(f, root, _body, _heightAt);
+            if (_reach.Picking)
+            {
+                var grip = Lying(_pickItem).Translation;
+                _reach.ApplyArms(f.Rig, f.Pose, root, f.Scratch, _body, f.ArmR, f.ArmL, ReachFor(_pickItem), grip, grip);
+            }
+            Matrix carried = default;
+            if (_held != null)
+            {
+                carried = f.HeldFrame(root, f.ReadyCells(null, _held.Side), 0f);
+                carried = _throw.Carry(carried, Vector3.Zero, f.Scratch[(_held.Side > 0f ? f.ArmR : f.ArmL).Root].Translation, _body.Yaw);
+                _heldWorld = _grab.State == MovingPickupState.CarryingOut && _held == _grabItem
+                    ? MovingPickup.Between(_grabLocal * root, carried, 1f - _grab.Weight) : carried;
+            }
+            if (_grab.State != MovingPickupState.Idle && !_grabItem.Flying)
+                _grab.ApplyArm(f.Rig, f.Pose, root, f.Scratch, _body, f.ArmR, f.ArmL, _held == _grabItem ? _heldWorld.Translation : Lying(_grabItem).Translation);
+            f.Bridge.SolveIk(f.Pose, root, _socket, f.Scratch);
+            if (_held != null && _held.Side < 0f && !_grab.Busy) ReachPose.ApplyArm(f.Rig, f.Pose, root, f.Scratch, _body, f.ArmL, _heldWorld.Translation, -1f, 1f);
+            _throw.ApplyFollowArm(f.Rig, f.Pose, root, f.Scratch, _body, _throw.Side > 0f ? f.ArmR : f.ArmL);
+            f.Rig.Evaluate(f.Pose, root, f.Joints, f.Parts);
+        }
+
+        // ---------------------------------------------------------------- drawing
+
+        void DrawPart(VoxelPart part, in Matrix world)
+        {
+            VoxelFx.Apply(world, Camera.ViewMatrix, Camera.ProjectionMatrix);
+            GraphicsDevice.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, part.Vertices, 0, part.VertexCount, part.Indices, 0, part.Indices.Length / 3);
+        }
+
+        protected override void DrawDemo(GameTime gameTime)
+        {
+            if (_stats)
+            {
+                if (_frameWatch.IsRunning && ++_frames > 30) _frameTotal += _frameWatch.Elapsed.TotalMilliseconds;       // after warm up
+                _frameWatch.Restart();
+            }
+            for (int p = 0; p < _figure.Rig.Parts.Count; p++) DrawPart(_figure.Rig.Parts[p], _figure.Parts[p]);
+            VoxelFx.SetTint(new Vector3(0.55f, 0.75f, 0.6f));      // the same figure in other colours
+            for (int p = 0; p < _dummy.Rig.Parts.Count; p++) DrawPart(_dummy.Rig.Parts[p], _dummy.Parts[p]);
+            VoxelFx.SetTint(Vector3.One);
+            var offset = Matrix.CreateTranslation(-_bottlePart.PivotInMesh);
+            foreach (var b in _bottles) DrawPart(_bottlePart, offset * (b.Held ? _heldWorld : Lying(b)));
+        }
+
+        protected override void UnloadContent()
+        {
+            if (_stats)
+            {
+                int quads = 0;
+                foreach (var chunk in World.Chunks) if (chunk != null) quads += chunk.QuadCount;
+                Console.WriteLine($"stats load {_loadMs} ms (scene and definitions, before meshing), world quads {quads}, frame {(_frames > 30 ? _frameTotal / (_frames - 30) : 0):0.00} ms over {Math.Max(0, _frames - 30)} frames");
+            }
+            _physics?.Dispose();
+            base.UnloadContent();
+        }
+
+        protected override IEnumerable<string> ControlLines()
+        {
+            yield return "W A S D = Move (SHIFT runs)";
+            yield return "F = Pick up (also on the move)";
+            yield return "T / RIGHT-CLICK = Throw at the mouse";
+            yield return "K (PAD Y) = Knock the figure down";
+            yield return "V = Auto target on / off";
+            yield return "BACKSPACE = Bottles back, figure up";
+            yield return "PAD: sticks move / aim, LB run, X pick up, RT throw";
+        }
+
+        protected override IEnumerable<string> OverlayLines()
+        {
+            yield return "BOTTLE DEMO: SHOP PLAZA (GREY BOX)";
+            yield return _held != null ? "Holding a bottle" : "A bottle stands on three of the planters";
+            yield return _autoTarget ? "Auto target: on" : "Auto target: off (aim with the mouse)";
+            if (_lastHit.Length > 0) yield return _lastHit;
+        }
+    }
+}

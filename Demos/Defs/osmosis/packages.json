@@ -4,7 +4,7 @@
     "weapon.fire", "weapon.reload", "weapon.aim",
     "movement.stairs.up", "movement.stairs.down",
     "interact.sit", "interact.stand", "interact.push",
-    "tool.light", "tool.ignite", "tool.chop", "weapon.throw",
+    "tool.light", "tool.ignite", "tool.chop", "weapon.throw", "item.throw",
     "carry.heavy", "movement.burdened",
     "reaction.stumble"
   ],
@@ -86,6 +86,20 @@
       "evictionRules": { "lingerSeconds": 0.3, "hardEvictDistance": 4.0 },
       "capabilities": [
         { "capabilityId": "tool.chop", "inputHints": ["fire"], "animationTags": ["carry_torch"], "ikHints": { "rightHand": "grip_r" }, "cooldownSeconds": 0.8 }
+      ]
+    },
+    // A glass bottle: held in one hand and thrown. Shattering comes with its material and the hit it makes (the bottle slice, B5).
+    {
+      "id": "item.bottle.glass",
+      "displayName": "Bottle",
+      "sourceKind": "item",
+      "priority": 8,
+      "conflictGroup": "weapon.primary",
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
+      "evictionRules": { "lingerSeconds": 0.3, "hardEvictDistance": 4.0 },
+      "capabilities": [
+        { "capabilityId": "item.throw", "animationTags": ["hold_grenade"], "ikHints": { "rightHand": "grip_r" } }
       ]
     },
     {

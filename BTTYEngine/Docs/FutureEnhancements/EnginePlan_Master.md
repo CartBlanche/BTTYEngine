@@ -694,3 +694,9 @@ Existing code not yet following rule 2: `ChemistrySim` passes one `ref SimRng` t
 - A small inventory slot bar across the top of the screen showing what is in the backpack; pressing 1 (2, 3, ...) equips that item.
 - Design to start from: "Carrying more than one item" above (carry states held / holstered / stowed / dropped, hands as a resource, containers, weight feeding `movement.burdened`). One point to settle against it: that note grants nothing for a stowed item, while this request wants backpack items to be reachable, so a stowed item would offer a draw capability only.
 - Also needed: which input uses which hand, two-handed items (rifle, chest), what a reload does with the other hand full, draw and stow animations (including the child's reach), and no physics body while an item is carried or stowed.
+
+## TODO: intermittent failures in the allocation tests (owner, 2026-12-08, later)
+
+About 1 full test run in 14 fails one of the zero allocation tests, a different one each time (animation sampling and evaluation, air field, controls, character walking). Seen with tiered compilation off too. The failing counts seen were under 8 KB, and a probe of 36 million animation samples in steady state allocated nothing.
+
+Untested hypothesis: `GC.GetAllocatedBytesForCurrentThread` jumps when a collection started by another test thread retires this thread's part used allocation block. To check with a small standalone program; if true, the fix is in how the tests measure (a shared helper, or running them without parallel tests), not in the engine.

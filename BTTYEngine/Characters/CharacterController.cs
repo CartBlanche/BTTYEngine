@@ -28,8 +28,11 @@ namespace BTTYEngine.Characters
         /// <summary>Something heavy is being pushed: the way to it (x, z) and the share of speed left in that direction (1 is no resistance).</summary>
         public Vector2 PushDirection;
         public float PushScale;
+        /// <summary>Ease the speed down towards <see cref="SlowTo"/> by this much, 0 to 1 (stooping on the move). It never speeds anything up.</summary>
+        public float SlowWeight;
+        public float SlowTo;
 
-        public CharacterMove() { Direction = default; Run = false; Anchored = false; AimAt = null; Pace = 1f; Burden = 1f; SlowOnGrade = false; Control = 1f; PushDirection = default; PushScale = 1f; }
+        public CharacterMove() { SlowWeight = 0f; SlowTo = 0f; Direction = default; Run = false; Anchored = false; AimAt = null; Pace = 1f; Burden = 1f; SlowOnGrade = false; Control = 1f; PushDirection = default; PushScale = 1f; }
     }
 
     /// <summary>
@@ -58,6 +61,11 @@ namespace BTTYEngine.Characters
         /// <summary>The level velocity the character walked at in the last <see cref="Walk"/>.</summary>
         public Vector3 Velocity;
         public bool Moving;
+        /// <summary>The share of the speed left by <see cref="CharacterMove.SlowWeight"/> in the last <see cref="Walk"/> (for the walk's playing rate); 1 when nothing slowed it.</summary>
+        public float SlowFactor { get; private set; } = 1f;
+
+        /// <summary>Which hand this character takes and throws with.</summary>
+        public Handedness Handedness { get; set; } = Handedness.Either;
 
         public RunPosture Run { get; } = new RunPosture();
         public TerrainGrade Grade { get; } = new TerrainGrade();
@@ -99,7 +107,7 @@ namespace BTTYEngine.Characters
         {
             var direction = move.Direction;
             Run.Update(dt, move.Run && direction != Vector2.Zero && !move.Anchored && WaterDepth < NoRunDepth);
-            Moving = false; var before = Position;
+            Moving = false; SlowFactor = 1f; var before = Position;
             Grade.Update(_terrain, Position, Forward, dt);
             bool aiming = move.AimAt.HasValue;
             if (!move.Anchored && direction != Vector2.Zero)
@@ -113,6 +121,11 @@ namespace BTTYEngine.Characters
                     float surface = _terrain.WaterSurfaceAt(Position.X, Position.Z);
                     WaterDepth = surface < 0 ? 0f : Math.Max(0f, surface - Ground);
                     Speed = WalkSpeed * move.Pace * Run.Scale * (1f - WadeSlow * Math.Min(1f, WaterDepth / WadeFullDepth)) * move.Burden * (move.SlowOnGrade ? Grade.SpeedFactor : 1f) * move.Control;
+                    if (move.SlowWeight > 0f && Speed > move.SlowTo)
+                    {
+                        float slowed = MathHelper.Lerp(Speed, move.SlowTo, Math.Min(1f, move.SlowWeight));
+                        SlowFactor = slowed / Speed; Speed = slowed;
+                    }
                     var step = direction * Speed * dt;
                     // Only the part of the step that goes into the thing being pushed is slowed, so the character can always step back or past it.
                     float into = Vector2.Dot(step, move.PushDirection);

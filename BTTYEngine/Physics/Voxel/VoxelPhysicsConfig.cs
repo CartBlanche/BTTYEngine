@@ -13,6 +13,8 @@ namespace BTTYEngine.Physics
         public int Divisor = 2;
         /// <summary>Most dynamic bodies. At the cap the oldest expendable body is recycled before a request fails.</summary>
         public int MaxBodies = 256;
+        /// <summary>Most joints between bodies.</summary>
+        public int MaxJoints = 128;
         /// <summary>Most kinematic bodies (heroes).</summary>
         public int MaxKinematic = 16;
         /// <summary>A terrain chunk with no body near for this long loses its collider.</summary>

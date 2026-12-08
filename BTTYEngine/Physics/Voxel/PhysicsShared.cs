@@ -23,6 +23,10 @@ namespace BTTYEngine.Physics
         /// <summary>Set by the narrow phase when a ball rests on terrain this step: 1 + the ground's material (0 = not touching). Cleared by the main thread.</summary>
         public int[] Ground = new int[16];
         public bool[] Rolls = new bool[16];
+        /// <summary>Jointed groups: bodies of the same group above 0 skip each other where either's mask has the other's bit.</summary>
+        public int[] Group = new int[16];
+        public int[] GroupIndex = new int[16];
+        public uint[] GroupIgnore = new uint[16];
 
         // Per material id.
         public readonly float[] MaterialFriction = new float[256];
@@ -57,7 +61,7 @@ namespace BTTYEngine.Physics
         {
             if (handleValue < Friction.Length) return;
             int n = Math.Max(Friction.Length * 2, handleValue + 1);
-            Array.Resize(ref Friction, n); Array.Resize(ref Grip, n); Array.Resize(ref Material, n); Array.Resize(ref SlotOfHandle, n); Array.Resize(ref Kinematic, n); Array.Resize(ref Ground, n); Array.Resize(ref Rolls, n);
+            Array.Resize(ref Friction, n); Array.Resize(ref Grip, n); Array.Resize(ref Material, n); Array.Resize(ref SlotOfHandle, n); Array.Resize(ref Kinematic, n); Array.Resize(ref Ground, n); Array.Resize(ref Rolls, n); Array.Resize(ref Group, n); Array.Resize(ref GroupIndex, n); Array.Resize(ref GroupIgnore, n);
         }
 
         /// <summary>The material of the terrain voxel containing the world point (0 when there is none or no collider is built there).</summary>

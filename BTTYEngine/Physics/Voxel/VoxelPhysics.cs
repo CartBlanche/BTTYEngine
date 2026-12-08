@@ -444,6 +444,7 @@ namespace BTTYEngine.Physics
             int hv = slot.Handle.Value;
             _shared.EnsureHandleCapacity(hv);
             _shared.Friction[hv] = friction; _shared.Grip[hv] = -1f; _shared.Material[hv] = spec.Material; _shared.SlotOfHandle[hv] = id; _shared.Kinematic[hv] = spec.Kinematic; _shared.Ground[hv] = 0; _shared.Rolls[hv] = spec.Shape == BodyShape.Sphere && !spec.Kinematic;
+            _shared.Group[hv] = spec.CollisionGroup; _shared.GroupIndex[hv] = spec.CollisionIndex & 31; _shared.GroupIgnore[hv] = spec.CollisionIgnore;
             if (spec.Kinematic) _kinematicCount++; else _dynamicCount++;
             OnBodyCreated(id, spec);
             return new PhysicsBody(id, generation);
@@ -474,6 +475,7 @@ namespace BTTYEngine.Physics
             ref var slot = ref _slots[id];
             var pose = Simulation.Bodies.GetBodyReference(slot.Handle).Pose.Position;
             var report = reason.HasValue ? new BodyRemoval(new PhysicsBody(id, slot.Generation), slot.Owner, reason.Value, FromNum(pose)) : default;
+            RemoveJointsOf(id);
             Simulation.Bodies.Remove(slot.Handle);
             Simulation.Shapes.RemoveAndDispose(slot.Shape, _pool);
             if (slot.Kinematic) _kinematicCount--; else _dynamicCount--;

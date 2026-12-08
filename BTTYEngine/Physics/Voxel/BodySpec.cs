@@ -45,6 +45,12 @@ namespace BTTYEngine.Physics
         public bool Expendable;
         /// <summary>Moved by the owner, never by the simulation (the hero). It pushes dynamic bodies but is not pushed back. See <see cref="VoxelPhysics.PushContacts"/>.</summary>
         public bool Kinematic;
+        /// <summary>Bodies of one jointed thing share a group above 0, so that some of its parts can pass through each other.</summary>
+        public int CollisionGroup;
+        /// <summary>This body's number in its group, 0 to 31.</summary>
+        public int CollisionIndex;
+        /// <summary>Bit n set: do not collide with the group's body number n.</summary>
+        public uint CollisionIgnore;
         /// <summary>Optional chemistry body whose position follows this body after every step.</summary>
         public Chemistry.ChemistryBody Chemistry;
         /// <summary>Optional owner, handed back when the adapter removes the body (it fell out of the world).</summary>
@@ -55,7 +61,7 @@ namespace BTTYEngine.Physics
             Shape = BodyShape.Sphere; Size = new Vector3(0.5f); Position = Vector3.Zero; Orientation = Quaternion.Identity;
             Velocity = Vector3.Zero; AngularVelocity = Vector3.Zero; Material = 0; Density = 0f; Mass = 0f; Friction = 0f; Restitution = -1f;
             Displacement = 0f; DragArea = 0f; LinearDamping = 0f; AngularDamping = 0f; GravityScale = 1f; Continuous = false; Expendable = false; Kinematic = false;
-            Chemistry = null; Owner = null;
+            Chemistry = null; Owner = null; CollisionGroup = 0; CollisionIndex = 0; CollisionIgnore = 0u;
         }
 
         public static BodySpec Sphere(float radius, Vector3 position) =>

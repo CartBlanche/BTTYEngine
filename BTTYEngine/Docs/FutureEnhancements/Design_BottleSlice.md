@@ -1,6 +1,6 @@
 # Design: the bottle slice (pick up and throw on the move, a hit, a fall)
 
-Status: **B1 built** (2026-12-08, section 12). Section 11 questions 2 and 4 are still open; they are needed before B4 and B5. Owner decisions of 2026-12-08 are in section 1a.
+Status: **B1 to B4 built** (2026-12-08, section 12). Section 11 questions 2 and 4 are answered (the bottle shatters; a new `BottleDemo`, with the moving actions also in Hero World). Owner decisions of 2026-12-08 are in section 1a.
 Related: [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md) (steps T1 to T3), [EnginePlan_Master.md](./EnginePlan_Master.md) (TODO "pick up while walking or running", A4.7 ragdoll), [Design_BepuAdapter.md](./Design_BepuAdapter.md).
 
 ## 1. What you see when it is done
@@ -18,6 +18,8 @@ Owner decisions that bind this design:
 - **A waist-high item is taken at a run, with no crouch.** The half speed moving crouch is for items on the floor. So in section 4 the crouch comes from the item's height (as `ReachAction` already derives it). Proposed for heights between: the speed cap follows the crouch, from no cap at no crouch to half walking speed at full crouch.
 - **A bottle hit stuns briefly; the enemy stays standing.** `HitResponse` (section 6) gains `stunned` between stagger and knocked out, and the bottle in this slice gives it. The human shield itself is later work.
 - **Ragdolls are still built (B4):** explosions and other deaths need them.
+- **The bottle shatters** on impact (question 2, answered 2026-12-08). Built with the glass material and the hit in B5.
+- **Owner idea for B5 (2026-12-08):** the bottle carries a stagger impact package, so a throw to the enemy's head triggers the stagger. To design with B5: what a hit does comes from the thrown item's Osmosis package, by body region, not from code about bottles.
 
 ## 2. What exists and what is missing
 
@@ -156,3 +158,41 @@ B1 is the one step with no visible result. It is there because the controller is
 - Behaviour check: 19 scripted runs compared before and after. Per frame hero state at full float precision and all trace output identical; screenshots identical apart from the new PAD help lines. The runs do not cover live keys, the mouse pointer or a pad.
 - Allocation: none measured in `Walk` and `Settle`, `ReachAction` updates and `HeroControls.Read` (tests). Device capture and the voxel terrain queries were not measured.
 - Not done: the fixed clock for interactive play (section 2).
+
+### B2 pick up on the move (built 2026-12-08, owner has not tried it)
+
+- `Characters/MovingPickup` (not `Animation/`, beside the B1 character code) and `ReachPose`, now shared with `ReachAction`. `ReachAction.ResumeReach` carries a reach on when the walker stops beside the item. `CharacterMove.SlowWeight` and `SlowTo` are the speed cap.
+- The cap follows the crouch (1a): none for a waist-high item; full (half walking speed) from a crouch of 0.7, which covers floor items (they derive about 0.74 to 0.9).
+- Hero World: a waist-high stone ledge with a bottle on it (voxels 22 to 27, z 14), a second bottle on the ground, package `item.bottle.glass` (capability `item.throw`). The bottle's body uses wood until glass arrives with shattering (B5).
+- Fixed on the way: F never swapped, because the held item counted as the nearest.
+
+### B3 throw on the move (built 2026-12-08, owner has not tried it)
+
+- `Characters/ThrowAction` and `ThrowSolver`. Wind up 0.25 s, one release event, follow through 0.3 s. The torso twists up to 0.75 radians; further round, the body turns.
+- Grenades go through the same throw, from fire or T. The scripted `--throw-at` still releases at once.
+- The solver prefers a flat throw and caps the speed from the arm by weight (12 for up to 1.5 kg, slower above), so heavy things no longer fly as far as before.
+- It allows for gravity only. The bottle lands on its aim point; the torch stick falls about 1 unit short at 8 units from air drag on its large collision sphere.
+- Not built: the pad's gentle pull towards a character (nobody to pull to until B5).
+
+### Checks for B2 and B3
+
+702 tests, including physics landing tests standing, walking and running, and zero allocation for both new actions (Hero World's own wiring was not measured). 19 scripted scenarios against the B1 tree: hero state identical except `pick_swap` (the F fix) and `throw_stick` (the body no longer turns before the press); `grenade` flies a different arc.
+
+### B4 joints and ragdoll (built 2026-12-08, owner has not tried it)
+
+- `VoxelPhysics.Connect`, `Disconnect`, `CanCreate`, `JointSpec` (ball with a swing cone and twist; hinge with a range; both in the bodies' own frames, with an optional friction torque), `VoxelPhysicsConfig.MaxJoints` (128), `BodySpec.CollisionGroup`, `CollisionIndex`, `CollisionIgnore`. Removing a body removes its joints. `PhysicsManager` is untouched.
+- `Physics/Voxel/Ragdoll`: 11 bodies and 10 joints from a rig in its current pose, each part starting with its speed over the last step; `Push`, `ReadPose` back into the rig, `Settled`, `Remove`. Refused whole at the caps.
+- Gravity scale 1.4 on ragdoll bodies only (the floaty risk in section 7); tune by eye.
+- `BottleDemo`: a standing figure; K (pad Y) knocks it down, again kicks it, Backspace stands it up. `--knock-at`.
+- Tests: reads back the starting pose; falls, settles and sleeps on flat ground, a step and a hole; knees and elbows stay within 20 degrees of their range under a violent hit; grouped parts do not push apart; refused at the cap; stepping and reading allocate nothing.
+- Not tested: the cone and twist limits of the ball joints. Left for B5: removing the standing character's capsule and dropping what it holds.
+
+### After the owner's first play (2026-12-08)
+
+- Wider margin on the moving pick-up (both demos): 2.8 ahead, 1.25 to the side, a press up to 0.35 late; standing reach 1.7. The grab still requires the item within reach to the side.
+- `BottleDemo`: auto target at the figure's head (22 units, about 75 degrees of the facing), V turns it off. The standing figure has a kinematic capsule (the first piece of B5), so bottles strike it and the hit is reported as head or body. No reaction or shattering yet.
+- Flatter throws (owner: less of an arc): arm speed 24, aimed ground speed 22, unaimed 16 ahead and 3 up, all in `ThrowAction.LaunchVelocity`. Grenades keep the old lob (12 and 10). The arc grows with distance: ground speed 22 up to 5 units, easing to 15 at 22, so a level throw rises about 0.1, 0.4 and 2 units at 5, 11 and 20.
+- Owner: characters are ambidextrous by default and a game may override (`CharacterController.Handedness`: Either, Right, Left). The hand nearest the thing takes it and throws it. `BottleDemo` uses either hand. Hero World still carries and throws right handed, because its item packages (animation tags and grip hints) are written for the right hand: mirroring them is a TODO.
+- Owner: a balanced throw. Walking or running, the wind up (0.2 to 0.5 s, legs up to twice as fast) is timed so the release falls as the foot opposite the arm lands, or just after. Standing, that foot steps forward (`ThrowAction.ApplyStep`).
+- Throws from the far end of the plaza: auto target now reaches 60 units, and an unaimed throw arcs (14 ahead, 5.5 up).
+

@@ -38,6 +38,16 @@ Say so wherever the trailer is published (for example "AI and choreography scrip
 
 ## 2. The beats and what each one asks of the engine
 
+**Owner corrections from reference screenshots (2026-12-08).** These override the tables below where they differ; statuses were not rechecked.
+- Beats are numbered 1 to 13 in table order.
+- Beat 3: three takedowns, one by arrow and two by melee (one with a knife, one on the man with a claw hammer). It plays in an overgrown, fire lit parking structure, not the forest.
+- Beat 6: the shot to the face, then dragged by the feet.
+- Beat 7: the hero kicks the attacker off and shoots while still lying on their back.
+- Beat 9: run and grab the bottle, throw it, take the enemy as a human shield; an enemy arrow hits the shield near the hand that is not on the gun.
+- Beat 10: the arrow is pulled out inside the store with attackers closing in.
+- Beat 11: slipping between shelves, then taking an arrow back from a dead enemy (new: arrow recovery).
+- Beat 12 is the explosive arrow (craft, then fire) and beat 13 the brute (huge two handed axe, not a hammer).
+
 Status key: **Built** (in the engine and tested), **Planned** (on the master plan, not built), **Gap** (not on any plan yet), **Scripted** (faked by the trailer script, no engine feature needed). Statuses are as of 2026-12-07 and come from the repo docs and code, so recheck before relying on them.
 
 ### 2. The transition and initial stealth
@@ -70,8 +80,8 @@ Status key: **Built** (in the engine and tested), **Planned** (on the master pla
 | Beat | What it needs | Status |
 |---|---|---|
 | Smashes a window, dives behind a counter, slips sideways between shelves | Glass that shatters; dive and squeeze postures; pursuit | Voxels breaking by material, thrown pieces: **Built**. A glass material and shards: **Gap** (small). Postures: **Gap**. Pursuit: **Scripted** |
-| A hammer wielding brute: dodge, weave and counter | A large character; swings that hit the world and people; a dodge | A second rig and retargeting: **Built**. Blasts without fire for a hammer's impact: **Built** (`BlastCoupler` data). Swing and dodge animation, being struck: **Gap**. Timing: **Scripted** |
 | Crafts an explosive arrow, fires it and blows the remaining enemies apart | Crafting animation; a projectile that explodes; bodies thrown and broken apart | Blasts with cover, fire, pieces and a report of what reached each thing: **Built**. Bodies thrown limp: **Gap** (jointed bodies). Blown apart: **Planned** (A4.8). Crafting animation: **Gap** |
+| A brute with a huge two handed axe: dodge, weave and counter with a blade, bring them down with arrows; the brute ends on their knees | A large character; swings that hit the world and people; a dodge | A second rig and retargeting: **Built**. Blasts without fire for a hammer's impact: **Built** (`BlastCoupler` data). Swing and dodge animation, being struck: **Gap**. Timing: **Scripted** |
 
 ## 3. What the engine already brings to this
 

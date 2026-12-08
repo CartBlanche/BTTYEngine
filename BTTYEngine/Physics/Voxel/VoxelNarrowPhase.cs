@@ -23,7 +23,11 @@ namespace BTTYEngine.Physics
         public bool AllowContactGeneration(int workerIndex, CollidableReference a, CollidableReference b, ref float speculativeMargin)
         {
             // At least one side must be dynamic: terrain and the kinematic hero never collide with each other, and two kinematics never do.
-            return a.Mobility == CollidableMobility.Dynamic || b.Mobility == CollidableMobility.Dynamic;
+            if (a.Mobility != CollidableMobility.Dynamic && b.Mobility != CollidableMobility.Dynamic) return false;
+            if (a.Mobility == CollidableMobility.Static || b.Mobility == CollidableMobility.Static) return true;
+            int ha = a.BodyHandle.Value, hb = b.BodyHandle.Value, group = _shared.Group[ha];
+            if (group == 0 || group != _shared.Group[hb]) return true;
+            return (_shared.GroupIgnore[ha] & (1u << _shared.GroupIndex[hb])) == 0 && (_shared.GroupIgnore[hb] & (1u << _shared.GroupIndex[ha])) == 0;
         }
 
         public bool AllowContactGeneration(int workerIndex, CollidablePair pair, int childIndexA, int childIndexB) => true;
