@@ -47,6 +47,12 @@
       "fireRadius": 1.8, "igniteChance": 0.9, "heat": 8, "craterRadius": 4, "craterDepth": 3, "debris": 16 }
   ],
 
+  // What a thrown thing does to whoever it hits, by where. "knock" is the same knock-back speed a blast gives (3 or more is a hard stumble,
+  // see the reaction.blast package); "stun" is seconds dazed on their feet afterwards.
+  "strikes": [
+    { "id": "bottle", "minMomentum": 2.5, "head": { "knock": 3.2, "stun": 2.5 }, "torso": { "knock": 1.2 }, "arm": { "knock": 0.8 }, "leg": { "knock": 0.8 } }
+  ],
+
   "impacts": [
     { "between": ["steel", "stone"], "emits": "spark", "minSpeed": 3, "chance": 0.7, "reach": 2 },
     { "between": ["steel", "steel"], "emits": "spark", "minSpeed": 3, "chance": 0.5, "reach": 1 }

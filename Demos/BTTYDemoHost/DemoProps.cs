@@ -8,6 +8,10 @@ namespace BTTYDemoHost
     /// <summary>Small voxel models that more than one demo uses.</summary>
     public static class DemoProps
     {
+        /// <summary>A sliver of broken glass, two cells long, centred.</summary>
+        public static VoxelPart Shard() => VoxelPart.FromVoxels("shard", 2, 1, 1,
+            new List<(int, int, int, Color)> { (0, 0, 0, new Color(150, 214, 170)), (1, 0, 0, new Color(58, 128, 84)) }, new Vector3(0.5f, 0, 0));
+
         /// <summary>A bottle standing upright, gripped round the middle: its underside is 2.5 cells below the pivot.</summary>
         public static VoxelPart Bottle()
         {

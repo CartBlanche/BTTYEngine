@@ -1,6 +1,6 @@
 # Design: the bottle slice (pick up and throw on the move, a hit, a fall)
 
-Status: **B1 to B4 built** (2026-12-08, section 12). Section 11 questions 2 and 4 are answered (the bottle shatters; a new `BottleDemo`, with the moving actions also in Hero World). Owner decisions of 2026-12-08 are in section 1a.
+Status: **B1 to B5 built** (2026-12-08, section 12). Section 11 questions 2 and 4 are answered (the bottle shatters; a new `BottleDemo`, with the moving actions also in Hero World). Owner decisions of 2026-12-08 are in section 1a.
 Related: [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md) (steps T1 to T3), [EnginePlan_Master.md](./EnginePlan_Master.md) (TODO "pick up while walking or running", A4.7 ragdoll), [Design_BepuAdapter.md](./Design_BepuAdapter.md).
 
 ## 1. What you see when it is done
@@ -195,4 +195,15 @@ B1 is the one step with no visible result. It is there because the controller is
 - Owner: characters are ambidextrous by default and a game may override (`CharacterController.Handedness`: Either, Right, Left). The hand nearest the thing takes it and throws it. `BottleDemo` uses either hand. Hero World still carries and throws right handed, because its item packages (animation tags and grip hints) are written for the right hand: mirroring them is a TODO.
 - Owner: a balanced throw. Walking or running, the wind up (0.2 to 0.5 s, legs up to twice as fast) is timed so the release falls as the foot opposite the arm lands, or just after. Standing, that foot steps forward (`ThrowAction.ApplyStep`).
 - Throws from the far end of the plaza: auto target now reaches 60 units, and an unaimed throw arcs (14 ahead, 5.5 up).
+
+### B5 bottle, hit, response (built 2026-12-08; owner tried it and was happy)
+
+The owner pointed out that the impact is like the blast, so they share one path instead of section 6's separate thresholds. This replaces section 6 and the "package" wording in 1a.
+
+- **Data:** a `strikes` table beside `blasts` (rules.json; DEF060, DEF061): per region (head, torso, arm, leg) a `knock` (the same knock-back speed a blast gives) and a `stun` in seconds. `minMomentum` below which nothing happens. The `bottle` strike: head 3.2 and 2.5 s, torso 1.2, limbs 0.8. The demo names the strike in code, as Hero World names the `frag` blast; items do not carry it yet.
+- **Shared:** `BlastCoupler.KnockScale` (lighter characters are knocked faster) and `ReferenceMass` are now public; the stumble is `BlastStumble` with the `reaction.blast` package's tuning.
+- `Characters/HitResponse` (region by nearest bone; knock and stun from a strike) and `HitReaction` (the stumble, then a dazed stand with one hand to the head).
+- **Shattering:** material `glass` with `shatterSpeed` 7 (DEF059). `Physics/Voxel/ShardBurst`: a fixed pool of expendable shards.
+- `BottleDemo`: the figure is now the enemy: it is carried by the stumble, dazed after a head hit; bottles break; Backspace restores everything.
+- Not built: a knock out from a strike (the owner's choice is that a bottle stuns), dropping a held item when hit, Hero World's bottle (still wood, no breaking), strikes on the hero.
 

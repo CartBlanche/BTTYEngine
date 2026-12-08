@@ -62,7 +62,10 @@ namespace BTTYEngine.Physics
     {
         const int MaxTargets = 256, MaxDestroyed = 4096;
         const float Lift = 0.15f;                       // the centre is taken a little above where the thing lay
-        const float ReferenceMass = 75f;                // the character a blast's knock speed is quoted for
+        /// <summary>The character a knock speed is quoted for, kilograms.</summary>
+        public const float ReferenceMass = 75f;
+        /// <summary>How much faster a lighter character is knocked (and slower a heavier one): shared by blasts and strikes.</summary>
+        public static float KnockScale(float mass) => MathF.Sqrt(ReferenceMass / mass);
         const float HeatSeconds = 1f;
 
         readonly VoxelWorld _world;
@@ -147,7 +150,7 @@ namespace BTTYEngine.Physics
             if (d >= blast.Radius || mass <= 0f) return Vector3.Zero;
             float share = Exposure(blast, centre, characterCentre);
             var dir = d < 0.01f ? Vector3.UnitX : away / d;
-            return dir * (blast.Knock * (1f - d / blast.Radius) * share * MathF.Sqrt(ReferenceMass / mass));
+            return dir * (blast.Knock * (1f - d / blast.Radius) * share * KnockScale(mass));
         }
 
         /// <summary>

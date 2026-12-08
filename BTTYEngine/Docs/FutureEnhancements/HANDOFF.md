@@ -6,7 +6,7 @@ Read this first in a new session. **Keep it current: update it at the end of eve
 
 - Branch `feature/engine-enhancements-plan`. **Do not merge into `main`** until the trailer is finished (owner decision).
 - Goal now: the voxel trailer, [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md). Scripted decisions, simulated consequences.
-- Current work: [Design_BottleSlice.md](./Design_BottleSlice.md). **B1 to B4 and P1 (`Demos/BottleDemo`, plaza design section 10) are committed, not pushed.** On 2026-12-08 the owner tried `BottleDemo` and said everything works well. Next: **B5** (enemy reaction, brief stun, stagger impact package on a head hit, shattering bottle; the hit itself is already detected). The owner decided to stay with current voxel sizes and refine later.
+- Current work: [Design_BottleSlice.md](./Design_BottleSlice.md). **B1 to B4 and P1 (`Demos/BottleDemo`, plaza design section 10) are committed, not pushed.** On 2026-12-08 the owner tried `BottleDemo` and said everything works well. **B5 is committed, not pushed** (strikes data shared with the blast, stun, shattering). Next: **B6** (timeline, camera cuts, the scripted scene). The owner decided to stay with current voxel sizes and refine later.
 - Open questions to the owner (section 11 of that design). Question 3 was taken as proposed when B1 was built. On 2026-12-08 the owner also decided: waist-high items are grabbed at a run without crouching; a bottle hit stuns briefly and the enemy stays up; ragdolls are still wanted (Design_BottleSlice section 1a). Question 2 was answered the same day: the bottle shatters. Question 4 remains:
   1. Knocked out enemy stays down for this slice? (recommended yes)
   2. Bottle shatters on impact? **Yes.**
@@ -21,7 +21,7 @@ Read this first in a new session. **Keep it current: update it at the end of eve
 | B2 pick up on the move | Committed; owner happy in BottleDemo |
 | B3 throw on the move | Committed; owner happy with arc, step and either hand in BottleDemo |
 | B4 joints and ragdoll | Committed; owner tried the knock-down, it works |
-| B5 bottle, hit, response | Started: auto target and hit detection only |
+| B5 bottle, hit, response | Committed; owner says it works really well and looks good |
 | B6 timeline and scripted scene | Not started |
 
 ## Built so far (details in the design docs' build logs)
@@ -42,7 +42,7 @@ Fixed step clock, definitions, telemetry; chemistry (fire, water, wind, heat, sp
 ## Build, test, run
 
 ```
-dotnet test Tests/BTTYEngine.Tests                      # 731 passing at this handoff
+dotnet test Tests/BTTYEngine.Tests                      # 739 passing at this handoff
 dotnet build Demos/HeroWorldDemo
 cd Demos/HeroWorldDemo && dotnet run                    # interactive
 ```

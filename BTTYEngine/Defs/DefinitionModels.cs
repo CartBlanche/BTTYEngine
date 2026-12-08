@@ -12,6 +12,7 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("fluids")] public List<FluidEntry> Fluids { get; set; }
         [JsonPropertyName("impacts")] public List<ImpactEntry> Impacts { get; set; }
         [JsonPropertyName("blasts")] public List<BlastEntry> Blasts { get; set; }
+        [JsonPropertyName("strikes")] public List<StrikeEntry> Strikes { get; set; }
     }
 
     public sealed class ElementEntry
@@ -77,6 +78,8 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("ignitionHeat")] public float IgnitionHeat { get; set; }
         /// <summary>How many times faster full heat dries a wet body of this material than it dries on its own. Default 8.</summary>
         [JsonPropertyName("dryBoost")] public float DryBoost { get; set; } = 8f;
+        /// <summary>A hit closing faster than this (m/s) breaks a thing made of it. 0 or absent: it does not break.</summary>
+        [JsonPropertyName("shatterSpeed")] public float ShatterSpeed { get; set; }
         /// <summary>Optional "#RRGGBB" top colour used when painting this material.</summary>
         [JsonPropertyName("color")] public string Color { get; set; }
     }
@@ -139,6 +142,26 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("craterDepth")] public int CraterDepth { get; set; }
         /// <summary>Most pieces of the destroyed voxels thrown out as bodies.</summary>
         [JsonPropertyName("debris")] public int Debris { get; set; }
+    }
+
+    /// <summary>What a thrown thing does to a character it hits, by where it hits. The counterpart of a blast for a single blow.</summary>
+    public sealed class StrikeEntry
+    {
+        [JsonPropertyName("id")] public string Id { get; set; }
+        /// <summary>Mass times closing speed the hit needs to do anything.</summary>
+        [JsonPropertyName("minMomentum")] public float MinMomentum { get; set; }
+        [JsonPropertyName("head")] public StrikeRegionEntry Head { get; set; }
+        [JsonPropertyName("torso")] public StrikeRegionEntry Torso { get; set; }
+        [JsonPropertyName("arm")] public StrikeRegionEntry Arm { get; set; }
+        [JsonPropertyName("leg")] public StrikeRegionEntry Leg { get; set; }
+    }
+
+    public sealed class StrikeRegionEntry
+    {
+        /// <summary>Speed an adult is knocked back at, as a blast's knock.</summary>
+        [JsonPropertyName("knock")] public float Knock { get; set; }
+        /// <summary>Seconds they stay dazed on their feet.</summary>
+        [JsonPropertyName("stun")] public float Stun { get; set; }
     }
 
     public sealed class RuleEntry

@@ -29,14 +29,14 @@ namespace BottleDemo
 
     /// <summary>
     /// The bottle slice's own demo: a grey-box shop plaza, the hero walking and running in it, taking a bottle off a planter on the move and throwing it.
-    /// The hero is simulated on the fixed clock (the later scripted scene must play the same every time). Ragdolls, shattering, the enemy and the scripted
-    /// sequence come with later steps (Design_BottleSlice.md).
+    /// The bottle breaks where it hits; whoever it hits staggers, and is dazed after a blow to the head. The hero is simulated on the fixed clock (the later
+    /// scripted scene must play the same every time). The scripted sequence comes with a later step (Design_BottleSlice.md).
     /// </summary>
     sealed class BottleDemoGame : DemoGame, ISimSystem
     {
         const float Scale = 0.22f;                  // rig units to world, as Hero World
         const float Cell = Voxel.SIZE * Scale;      // a prop voxel
-        const float BottleLift = 2.5f * Cell, BottleRadius = 0.12f, BottleMass = 0.7f, PickupReach = 1.7f;
+        const float BottleLift = 2.5f * Cell, BottleRadius = 0.12f, BottleMass = 0.7f, EnemyMass = 75f, PickupReach = 1.7f;
         // Auto target (for now): a throw goes to the figure's head when it is this near and roughly where the hero faces or the player points.
         const float AutoRange = 60f, AutoCone = 1.3f;      // the range covers the whole plaza
         // The standing figure's body, so thrown things strike it.
@@ -45,11 +45,11 @@ namespace BottleDemo
         sealed class Bottle
         {
             public string Id; public Vector3 Home, Position; public float Spin, Heading, Age, Still;
-            public bool Held, Flying; public float Side = 1f /* which hand has it */; public PhysicsBody Body; public SourceInstance Source;
+            public bool Held, Flying, Broken; public Vector3 Velocity; public float Side = 1f /* which hand has it */; public PhysicsBody Body; public SourceInstance Source;
         }
 
         CharacterFigure _figure;
-        // A figure to knock down (K), until the enemy of B5. Standing it is posed; slack it is eleven physics bodies read back into the same rig.
+        // The enemy. Standing it is posed and reacts to blows; slack (K) it is eleven physics bodies read back into the same rig.
         static readonly Vector3 DummyFeet = new Vector3(24.5f, 0f, 33f);
         CharacterFigure _dummy;
         Ragdoll _doll;
@@ -57,6 +57,12 @@ namespace BottleDemo
         Matrix[] _dummyBefore;
         bool _knock, _knockKey;
         PhysicsBody _dummyBody;
+        CharacterController _enemy;
+        readonly HitReaction _react = new HitReaction();
+        StrikeDef _strike;
+        MaterialDef _glass;
+        ShardBurst _shards;
+        VoxelPart _shardPart;
         string _lastHit = "";
         bool _autoTarget = true, _autoKey;
         int _knockAt = -1, _stopAt = int.MaxValue;
@@ -129,6 +135,9 @@ namespace BottleDemo
             _dummy = new CharacterFigure(rig, clips.Value, binds.Value, Scale);
             _dummyBefore = new Matrix[rig.JointCount];
 
+            if (!definitions.Value.TryStrike("bottle", out _strike) || !definitions.Value.TryMaterial("glass", out _glass))
+                throw new InvalidDataException("The bottle needs the 'bottle' strike and the 'glass' material.");
+
             World.AmbientColor = new Color(146, 158, 192); World.SunColor = new Color(140, 146, 168);
             Plaza.Build(World, Material("stone"), Material("leaves"));
             _terrain = new VoxelCharacterTerrain(World) { OverheadMaterial = Material("leaves") };
@@ -140,7 +149,9 @@ namespace BottleDemo
             var packages = OsmosisDb.LoadFromFiles(Path.Combine(defs, "osmosis", "packages.json"));
             if (!packages.Ok) throw new InvalidDataException("Osmosis packages are invalid:\n" + string.Join("\n", packages.Diagnostics));
             _osmosis = new OsmosisRuntime(packages.Value, Telemetry) { Contact = s => _held != null && s == _held.Source };
+            if (packages.Value.TryPackage("reaction.blast", out var reaction)) _react.Stumble.Apply(reaction.Params);      // the blast's stumble tuning
             _bottlePart = DemoProps.Bottle();
+            _shardPart = DemoProps.Shard();
             for (int i = 0; i < Plaza.BottleSpots.Length; i++)
             {
                 var (x, z) = Plaza.BottleSpots[i];
@@ -156,7 +167,9 @@ namespace BottleDemo
             Clock.Add(this);            // the hero decides, then the physics moves what was thrown
             Clock.Add(_physics);
 
-            SolidDummy(true);
+            _shards = new ShardBurst(_physics);
+            _enemy = new CharacterController(_terrain);
+            StandEnemyUp();
             Camera.ZoomInKey = Keys.Z; Camera.ZoomOutKey = Keys.X;      // W and S walk
             if (_cam != null) { Camera.Yaw = _cam[0]; Camera.Pitch = _cam[1]; Camera.Distance = _cam[2]; Camera.Target = new Vector3(_cam[3], _cam[5], _cam[4]); }
             else { Camera.Yaw = MathF.PI; Camera.Pitch = 0.22f; Camera.Distance = 8f; Camera.Target = _body.Position + new Vector3(0f, 2f, 0f); }
@@ -182,7 +195,7 @@ namespace BottleDemo
             else
             {
                 var keys = Keyboard.GetState();
-                if (keys.IsKeyDown(Keys.Back)) { ResetBottles(); _doll?.Remove(); _doll = null; _lastHit = ""; SolidDummy(true); }
+                if (keys.IsKeyDown(Keys.Back)) { ResetBottles(); _shards.Clear(); _doll?.Remove(); _doll = null; _lastHit = ""; StandEnemyUp(); }
                 if ((keys.IsKeyDown(Keys.K) && !_knockKey) || (now.Pad.Buttons.Y == ButtonState.Pressed && !_knockKey)) _knock = true;
                 _knockKey = keys.IsKeyDown(Keys.K) || now.Pad.Buttons.Y == ButtonState.Pressed;
                 if (keys.IsKeyDown(Keys.V) && !_autoKey) _autoTarget = !_autoTarget;
@@ -243,56 +256,103 @@ namespace BottleDemo
             PoseHero(dt);
             UpdateFlying(dt);
             if (_knock || _step == _knockAt) { _knock = false; Knock(); }
-            if (_doll == null) StandDummy(dt);
+            _shards.Update(dt);
+            if (_doll == null) { MoveEnemy(dt); StandDummy(dt); }
             else { _doll.ReadPose(_dummy.Pose, ref _dummyRoot); _dummy.Rig.Evaluate(_dummy.Pose, _dummyRoot, _dummy.Joints, _dummy.Parts); }
         }
 
         // ---------------------------------------------------------------- the figure to knock down
 
-        // Idling where it stands, facing the south end of the plaza. Keeps last step's joints, for the speeds a ragdoll starts with.
+        void StandEnemyUp()
+        {
+            _react.Reset();
+            _enemy.Place(DummyFeet.X, DummyFeet.Z, MathF.PI);                   // facing the south end of the plaza
+            SolidDummy(true);
+        }
+
+        // Carried by the stumble, never through walls; its capsule goes with it.
+        void MoveEnemy(float dt)
+        {
+            if (_react.Active)
+            {
+                _enemy.Carry(_react.Velocity * dt, Voxel.SIZE);
+                _react.Update(dt);
+            }
+            _enemy.Settle(false, dt);
+            if (_physics.IsAlive(_dummyBody)) _physics.SetPose(_dummyBody, CapsuleMiddle(), Quaternion.Identity);
+        }
+
+        Vector3 CapsuleMiddle() => _enemy.Position + new Vector3(0f, DummyRadius + DummyHalf, 0f);
+
+        // Idling, with whatever the last blow adds. Keeps last step's joints, for the speeds a ragdoll starts with.
         void StandDummy(float dt)
         {
             var f = _dummy;
-            var feet = new Vector3(DummyFeet.X, _terrain.HeightAt(DummyFeet.X, DummyFeet.Z), DummyFeet.Z);
             Array.Copy(f.Joints, _dummyBefore, f.Joints.Length);
-            _dummyRoot = f.Root(feet, MathF.PI);
+            _dummyRoot = f.Root(_enemy.Position, _enemy.Yaw);
             f.Idle.Enabled = true; f.Walk.Enabled = false;
             f.Anim.Update(dt);
             f.Anim.Evaluate(f.Pose);
+            _react.ApplyBody(f, _enemy.Yaw);
             f.PlantFeet(_dummyRoot, _heightAt);
+            _react.ApplyLegs(f, _dummyRoot, _heightAt, dt);
+            _react.ApplyArms(f, _dummyRoot);
             f.Rig.Evaluate(f.Pose, _dummyRoot, f.Joints, f.Parts);
         }
 
-        // Standing, the figure is one kinematic capsule: thrown things bounce off it. Slack, the ragdoll's own bodies take its place.
+        // Standing, the enemy is one kinematic capsule: thrown things strike it. Slack, the ragdoll's own bodies take its place.
         void SolidDummy(bool solid)
         {
             if (_physics.IsAlive(_dummyBody)) _physics.Remove(_dummyBody);
             _dummyBody = PhysicsBody.None;
-            if (!solid) return;
-            var middle = new Vector3(DummyFeet.X, _terrain.HeightAt(DummyFeet.X, DummyFeet.Z) + DummyRadius + DummyHalf, DummyFeet.Z);
-            _dummyBody = _physics.Create(BodySpec.Capsule(DummyRadius, DummyHalf, middle) with { Kinematic = true });
+            if (solid) _dummyBody = _physics.Create(BodySpec.Capsule(DummyRadius, DummyHalf, CapsuleMiddle()) with { Kinematic = true });
         }
 
-        // A bottle striking the standing figure. What it does to them (stun, stagger, the glass breaking) is B5; for now it is only reported.
+        // What flying bottles struck in the physics step before this one: the enemy reacts, and glass hit hard enough breaks.
         void ReadHits()
         {
-            if (!_physics.IsAlive(_dummyBody)) return;
             foreach (var impact in _physics.Impacts)
             {
-                var other = impact.A == _dummyBody ? impact.B : impact.B == _dummyBody ? impact.A : PhysicsBody.None;
-                if (other.IsNone || !_physics.IsAlive(other) || _physics.GetOwner(other) is not Bottle bottle) continue;
-                bool head = impact.Point.Y > _dummy.Joints[_dummy.Rig.IndexOf("neck")].Translation.Y;
-                _lastHit = head ? "HIT: the head" : "HIT: the body";
-                if (_stats) Console.WriteLine($"hit step {_step} {bottle.Id} {(head ? "head" : "body")} speed {impact.ApproachSpeed:0.0}");
+                bool first = Flying(impact.A, out var bottle);
+                if (!first && !Flying(impact.B, out bottle)) continue;
+                var other = first ? impact.B : impact.A;
+                var away = first ? impact.Normal : -impact.Normal;
+                if (!other.IsNone && other == _dummyBody) Strike(bottle, impact.Point, impact.ApproachSpeed);
+                if (_glass.ShatterSpeed > 0f && impact.ApproachSpeed >= _glass.ShatterSpeed) Shatter(bottle, impact.Point, away);
             }
+        }
+
+        bool Flying(PhysicsBody body, out Bottle bottle)
+        {
+            bottle = !body.IsNone && _physics.IsAlive(body) ? _physics.GetOwner(body) as Bottle : null;
+            return bottle != null && bottle.Flying;
+        }
+
+        void Strike(Bottle bottle, Vector3 point, float speed)
+        {
+            var region = HitResponse.Region(_dummy.Rig, _dummy.Joints, point);
+            var right = new Vector3(MathF.Cos(_enemy.Yaw), 0f, -MathF.Sin(_enemy.Yaw));
+            bool felt = HitResponse.Resolve(_strike, region, BottleMass * speed, bottle.Velocity, EnemyMass, out var knock, out float stun);
+            if (felt) _react.Hit(knock, stun, Vector3.Dot(point - _enemy.Position, right));
+            _lastHit = region == BodyRegion.Head ? "HIT: the head" : region == BodyRegion.Torso ? "HIT: the body" : region == BodyRegion.Arm ? "HIT: an arm" : "HIT: a leg";
+            if (_stats) Console.WriteLine($"hit step {_step} {bottle.Id} {region} speed {speed:0.0} knock {knock.Length():0.00} stun {stun:0.0}");
+        }
+
+        void Shatter(Bottle b, Vector3 point, Vector3 away)
+        {
+            _physics.Remove(b.Body);
+            _shards.Burst(point, b.Velocity, away, 14, _glass.Id);
+            b.Flying = false; b.Broken = true;
+            _osmosis.RemoveSource(b.Id); b.Source = null;
+            if (_stats) Console.WriteLine($"shatter step {_step} {b.Id} at {point.X:0.00},{point.Y:0.00},{point.Z:0.00}");
         }
 
         // The first press: it goes slack with a shove in the chest from the hero's side. Pressed again, it is kicked where it lies.
         void Knock()
         {
-            var from = new Vector3(DummyFeet.X - _body.Position.X, 0f, DummyFeet.Z - _body.Position.Z);
+            var from = new Vector3(_enemy.Position.X - _body.Position.X, 0f, _enemy.Position.Z - _body.Position.Z);
             var away = from.LengthSquared() > 0.01f ? Vector3.Normalize(from) : Vector3.UnitZ;
-            if (_doll == null) SolidDummy(false);
+            if (_doll == null) { SolidDummy(false); _react.Reset(); }
             if (_doll == null) _doll = Ragdoll.Create(_physics, _dummy.Rig, _dummy.Joints, _dummyBefore, 1f / 60f, Scale);
             if (_doll == null) SolidDummy(true);       // refused: it stays standing
             _doll?.Push(RagdollPart.Torso, away * 130f + new Vector3(0f, 25f, 0f));
@@ -312,7 +372,7 @@ namespace BottleDemo
             Bottle ahead = null, near = null; float best = float.MaxValue;
             foreach (var b in _bottles)
             {
-                if (b.Held || b.Flying) continue;
+                if (b.Held || b.Flying || b.Broken) continue;
                 if (_grab.CanStart(_body, ReachFor(b), out float a) && a < best) { best = a; ahead = b; }
                 if (near == null || Distance(b) < Distance(near)) near = b;
             }
@@ -374,8 +434,8 @@ namespace BottleDemo
 
         void Launch(Vector3 from, Vector3 velocity)
         {
-            var b = _held; _held = null; b.Held = false; b.Flying = true; b.Age = 0f; b.Still = 0f; b.Spin = 0f; b.Position = from; b.Heading = MathF.Atan2(velocity.X, velocity.Z);
-            b.Body = _physics.Create(BodySpec.Sphere(BottleRadius, from) with { Velocity = velocity, Mass = BottleMass, Continuous = true, AngularDamping = 0.4f, Owner = b });
+            var b = _held; _held = null; b.Held = false; b.Flying = true; b.Age = 0f; b.Still = 0f; b.Spin = 0f; b.Position = from; b.Heading = MathF.Atan2(velocity.X, velocity.Z); b.Velocity = velocity;
+            b.Body = _physics.Create(BodySpec.Sphere(BottleRadius, from) with { Velocity = velocity, Mass = BottleMass, Material = _glass.Id, Continuous = true, AngularDamping = 0.4f, Owner = b });
             if (_stats) Console.WriteLine($"throw step {_step} {b.Id} {(b.Side > 0f ? "right" : "left")} hand, moving {_body.Moving}, from {from.X:0.00},{from.Y:0.00},{from.Z:0.00}");
         }
 
@@ -395,7 +455,7 @@ namespace BottleDemo
                 b.Age += dt;
                 bool alive = _physics.IsAlive(b.Body);
                 var velocity = Vector3.Zero;
-                if (alive) { b.Position = _physics.GetPosition(b.Body); velocity = _physics.GetVelocity(b.Body); }
+                if (alive) { b.Position = _physics.GetPosition(b.Body); velocity = b.Velocity = _physics.GetVelocity(b.Body); }
                 // Slow for a while, not just for a moment: the top of a bounce is slow too.
                 b.Still = velocity.LengthSquared() < 0.36f ? b.Still + dt : 0f;
                 bool resting = alive && b.Age > 0.4f && b.Still >= 0.25f;
@@ -415,7 +475,8 @@ namespace BottleDemo
             foreach (var b in _bottles)
             {
                 if (b.Flying && _physics.IsAlive(b.Body)) _physics.Remove(b.Body);
-                b.Held = b.Flying = false; b.Position = b.Home; b.Spin = 0f;
+                b.Held = b.Flying = b.Broken = false; b.Position = b.Home; b.Spin = 0f;
+                b.Source ??= _osmosis.AddSource(b.Id, "item.bottle.glass", b.Home.X, b.Home.Y, b.Home.Z);
                 b.Source.X = b.Home.X; b.Source.Y = b.Home.Y; b.Source.Z = b.Home.Z;
             }
         }
@@ -485,7 +546,10 @@ namespace BottleDemo
             for (int p = 0; p < _dummy.Rig.Parts.Count; p++) DrawPart(_dummy.Rig.Parts[p], _dummy.Parts[p]);
             VoxelFx.SetTint(Vector3.One);
             var offset = Matrix.CreateTranslation(-_bottlePart.PivotInMesh);
-            foreach (var b in _bottles) DrawPart(_bottlePart, offset * (b.Held ? _heldWorld : Lying(b)));
+            foreach (var b in _bottles) if (!b.Broken) DrawPart(_bottlePart, offset * (b.Held ? _heldWorld : Lying(b)));
+            var centred = Matrix.CreateTranslation(-_shardPart.PivotInMesh - new Vector3(Voxel.HALF_SIZE, 0f, 0f)) * Matrix.CreateScale(0.14f);
+            for (int i = 0; i < _shards.Capacity; i++)
+                if (_shards.TryGet(i, out var at, out var turned)) DrawPart(_shardPart, centred * Matrix.CreateFromQuaternion(turned) * Matrix.CreateTranslation(at));
         }
 
         protected override void UnloadContent()
@@ -505,9 +569,9 @@ namespace BottleDemo
             yield return "W A S D = Move (SHIFT runs)";
             yield return "F = Pick up (also on the move)";
             yield return "T / RIGHT-CLICK = Throw at the mouse";
-            yield return "K (PAD Y) = Knock the figure down";
+            yield return "K (PAD Y) = Knock the enemy down";
             yield return "V = Auto target on / off";
-            yield return "BACKSPACE = Bottles back, figure up";
+            yield return "BACKSPACE = Bottles back, enemy up";
             yield return "PAD: sticks move / aim, LB run, X pick up, RT throw";
         }
 
@@ -517,6 +581,7 @@ namespace BottleDemo
             yield return _held != null ? "Holding a bottle" : "A bottle stands on three of the planters";
             yield return _autoTarget ? "Auto target: on" : "Auto target: off (aim with the mouse)";
             if (_lastHit.Length > 0) yield return _lastHit;
+            if (_react.Stunned) yield return "Enemy is stunned";
         }
     }
 }

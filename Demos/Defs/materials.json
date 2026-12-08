@@ -18,6 +18,8 @@
     { "id": "charcoal", "tags": ["burnt"], "color": "#2E2926", "absorbency": 0.3, "density": 400, "friction": 0.7, "rollingResistance": 0.1, "restitution": 0.1, "chopHits": 2, "blastResistance": 3 },
     { "id": "ash",   "tags": ["burnt"],                                                                              "color": "#3A3A3E", "absorbency": 0.3, "density": 600, "rollingResistance": 0.2, "restitution": 0.05, "blastResistance": 0.5 },
     { "id": "steel", "tags": ["solid", "metal"], "color": "#9AA0A8", "absorbency": 0, "density": 7800, "rollingResistance": 0.02, "friction": 0.5, "slipWet": 0.5, "restitution": 0.35, "blastResistance": 60 },
-    { "id": "rubber", "tags": ["solid"], "color": "#303036", "absorbency": 0, "density": 1100, "rollingResistance": 0.08, "friction": 0.9, "slipWet": 0.3, "restitution": 0.8, "blastResistance": 2 }
+    { "id": "rubber", "tags": ["solid"], "color": "#303036", "absorbency": 0, "density": 1100, "rollingResistance": 0.08, "friction": 0.9, "slipWet": 0.3, "restitution": 0.8, "blastResistance": 2 },
+    // glass: a bottle. shatterSpeed: a hit closing faster than this breaks it (a drop from the hand is about 5).
+    { "id": "glass", "tags": ["solid"], "color": "#3A8054", "absorbency": 0, "density": 2500, "rollingResistance": 0.04, "friction": 0.4, "restitution": 0.2, "blastResistance": 0.3, "shatterSpeed": 7 }
   ]
 }

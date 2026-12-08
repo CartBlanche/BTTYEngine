@@ -11,7 +11,7 @@ namespace BTTYEngine.Tests
     {
         const float Scale = 0.22f;      // the demos' world units per rig unit
 
-        static CharacterFigure Figure()
+        internal static CharacterFigure Figure()
         {
             var dir = AppContext.BaseDirectory;
             while (dir != null && !Directory.Exists(Path.Combine(dir, "Demos", "Defs", "rigs"))) dir = Path.GetDirectoryName(dir);

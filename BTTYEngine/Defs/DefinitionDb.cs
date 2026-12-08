@@ -32,6 +32,8 @@ namespace BTTYEngine.Defs
         public int ChopHits { get; init; }
         /// <summary>How much of a blast a voxel of it soaks up, and what must arrive to destroy it.</summary>
         public float BlastResistance { get; init; }
+        /// <summary>Closing speed that breaks a thing made of it; 0: it does not break.</summary>
+        public float ShatterSpeed { get; init; }
         /// <summary>0..1, fraction of friction lost when fully wet.</summary>
         public float SlipWet { get; init; }
         /// <summary>Seconds of full heat a dry body takes to catch fire from heat alone; 0 means it does not.</summary>
@@ -76,6 +78,28 @@ namespace BTTYEngine.Defs
         public float MinSpeed { get; init; }
         public float Chance { get; init; }
         public int Reach { get; init; }
+    }
+
+    public enum BodyRegion : byte { Head, Torso, Arm, Leg }
+
+    /// <summary>The knock-back speed and the seconds dazed that a strike gives one region.</summary>
+    public readonly struct StrikeEffect
+    {
+        public readonly float Knock, Stun;
+        public StrikeEffect(float knock, float stun) { Knock = knock; Stun = stun; }
+        public bool IsNone => Knock <= 0f && Stun <= 0f;
+    }
+
+    /// <summary>A thrown thing's blow (see <see cref="StrikeEntry"/>).</summary>
+    public sealed class StrikeDef
+    {
+        public string Name { get; init; }
+        public float MinMomentum { get; init; }
+        public StrikeEffect Head { get; init; }
+        public StrikeEffect Torso { get; init; }
+        public StrikeEffect Arm { get; init; }
+        public StrikeEffect Leg { get; init; }
+        public StrikeEffect For(BodyRegion region) => region == BodyRegion.Head ? Head : region == BodyRegion.Torso ? Torso : region == BodyRegion.Arm ? Arm : Leg;
     }
 
     /// <summary>An explosion's numbers (see <see cref="BlastEntry"/>).</summary>
@@ -135,6 +159,12 @@ namespace BTTYEngine.Defs
         public IReadOnlyList<FluidDef> Fluids { get; }
         public IReadOnlyList<ImpactDef> Impacts { get; private init; } = Array.Empty<ImpactDef>();
         public IReadOnlyList<BlastDef> Blasts { get; private init; } = Array.Empty<BlastDef>();
+        public IReadOnlyList<StrikeDef> Strikes { get; private init; } = Array.Empty<StrikeDef>();
+        public bool TryStrike(string name, out StrikeDef strike)
+        {
+            foreach (var s in Strikes) if (string.Equals(s.Name, name, StringComparison.Ordinal)) { strike = s; return true; }
+            strike = null; return false;
+        }
         public bool TryBlast(string name, out BlastDef blast)
         {
             foreach (var b in Blasts) if (string.Equals(b.Name, name, StringComparison.Ordinal)) { blast = b; return true; }
@@ -177,6 +207,7 @@ namespace BTTYEngine.Defs
             var fluids = new List<(FluidEntry f, string src)>();
             var impacts = new List<(ImpactEntry i, string src)>();
             var blasts = new List<(BlastEntry b, string src)>();
+            var strikes = new List<(StrikeEntry s, string src)>();
 
             foreach (var (name, stream) in sources)
             {
@@ -201,6 +232,7 @@ namespace BTTYEngine.Defs
                 if (file.Fluids != null) fluids.AddRange(file.Fluids.Select(x => (x, name)));
                 if (file.Impacts != null) impacts.AddRange(file.Impacts.Select(x => (x, name)));
                 if (file.Blasts != null) blasts.AddRange(file.Blasts.Select(x => (x, name)));
+                if (file.Strikes != null) strikes.AddRange(file.Strikes.Select(x => (x, name)));
             }
 
             // Identity checks.
@@ -287,6 +319,8 @@ namespace BTTYEngine.Defs
                     diags.Add(new Diagnostic(Severity.Error, "DEF055", "chopHits must be within 0..1000.", where));
                 if (!(m.BlastResistance >= 0f) || float.IsInfinity(m.BlastResistance))
                     diags.Add(new Diagnostic(Severity.Error, "DEF058", "blastResistance must be 0 or more.", where));
+                if (!(m.ShatterSpeed >= 0f) || float.IsInfinity(m.ShatterSpeed))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF059", "shatterSpeed must be 0 or more.", where));
                 if (m.SlipWet < 0f || m.SlipWet > 1f || float.IsNaN(m.SlipWet))
                     diags.Add(new Diagnostic(Severity.Error, "DEF019", "slipWet must be within 0..1.", where));
                 if (m.IgnitionHeat < 0f || float.IsNaN(m.IgnitionHeat) || float.IsInfinity(m.IgnitionHeat))
@@ -317,7 +351,7 @@ namespace BTTYEngine.Defs
                     Flammability = m.Flammability, BurnTicks = m.BurnTicks, BurnsInto = into,
                     ColorRgb = rgb, HasColor = hasColor,
                     Absorbency = m.Absorbency, Porosity = m.Porosity, Density = m.Density,
-                    Friction = m.Friction, Restitution = m.Restitution, RollingResistance = m.RollingResistance, ChopHits = m.ChopHits, BlastResistance = m.BlastResistance, SlipWet = m.SlipWet, IgnitionHeat = m.IgnitionHeat, DryBoost = m.DryBoost
+                    Friction = m.Friction, Restitution = m.Restitution, RollingResistance = m.RollingResistance, ChopHits = m.ChopHits, BlastResistance = m.BlastResistance, ShatterSpeed = m.ShatterSpeed, SlipWet = m.SlipWet, IgnitionHeat = m.IgnitionHeat, DryBoost = m.DryBoost
                 });
             }
 
@@ -424,8 +458,26 @@ namespace BTTYEngine.Defs
                     FireRadius = b.FireRadius, IgniteChance = b.IgniteChance, Heat = b.Heat, CraterRadius = b.CraterRadius, CraterDepth = b.CraterDepth, Debris = b.Debris });
             }
 
+            // Strikes.
+            var strikeDefs = new List<StrikeDef>();
+            var strikeNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (e, src) in strikes)
+            {
+                if (e == null || string.IsNullOrWhiteSpace(e.Id) || !strikeNames.Add(e.Id))
+                {
+                    diags.Add(new Diagnostic(Severity.Error, "DEF060", "A strike needs an id of its own.", $"{src}: strike"));
+                    continue;
+                }
+                bool Fits(float v, float most) => v >= 0f && v <= most;
+                bool Region(StrikeRegionEntry r) => r == null || (Fits(r.Knock, 50f) && Fits(r.Stun, 60f));
+                if (!Fits(e.MinMomentum, 10000f) || !Region(e.Head) || !Region(e.Torso) || !Region(e.Arm) || !Region(e.Leg))
+                    diags.Add(new Diagnostic(Severity.Error, "DEF061", "A strike number is out of range (knock 0..50, stun 0..60, minMomentum 0 or more).", $"{src}: strike '{e.Id}'"));
+                StrikeEffect Effect(StrikeRegionEntry r) => r == null ? default : new StrikeEffect(r.Knock, r.Stun);
+                strikeDefs.Add(new StrikeDef { Name = e.Id, MinMomentum = e.MinMomentum, Head = Effect(e.Head), Torso = Effect(e.Torso), Arm = Effect(e.Arm), Leg = Effect(e.Leg) });
+            }
+
             bool failed = diags.Any(d => d.Severity == Severity.Error);
-            var db = failed ? null : new DefinitionDb(materialDefs.ToArray(), elementDefs.ToArray(), ruleDefs.ToArray(), tags, fluidDefs.ToArray()) { Impacts = impactDefs.ToArray(), Blasts = blastDefs.ToArray() };
+            var db = failed ? null : new DefinitionDb(materialDefs.ToArray(), elementDefs.ToArray(), ruleDefs.ToArray(), tags, fluidDefs.ToArray()) { Impacts = impactDefs.ToArray(), Blasts = blastDefs.ToArray(), Strikes = strikeDefs.ToArray() };
             return new LoadResult<DefinitionDb>(db, diags);
         }
 
