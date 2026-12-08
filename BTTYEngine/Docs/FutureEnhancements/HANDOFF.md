@@ -1,13 +1,13 @@
 # Handoff: where the work stands
 
-Read this first in a new session. **Keep it current: update it at the end of every build step, before the session is cleared.** Last updated 2026-12-07.
+Read this first in a new session. **Keep it current: update it at the end of every build step, before the session is cleared.** Last updated 2026-12-08.
 
 ## Where we are
 
 - Branch `feature/engine-enhancements-plan`. **Do not merge into `main`** until the trailer is finished (owner decision).
 - Goal now: the voxel trailer, [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md). Scripted decisions, simulated consequences.
-- Current work: [Design_BottleSlice.md](./Design_BottleSlice.md). **Designed, not approved, no code.** Next step after approval: **B1** (separate the character controller from input, game pad reading, no change in behaviour).
-- Open questions to the owner (section 11 of that design), not yet answered:
+- Current work: [Design_BottleSlice.md](./Design_BottleSlice.md). **B1 is built, not committed, waiting for the owner to try it** (keys and a game pad). Next: **B2** (`MovingPickup`).
+- Open questions to the owner (section 11 of that design). Question 3 was taken as proposed when B1 was built. On 2026-12-08 the owner also decided: waist-high items are grabbed at a run without crouching; a bottle hit stuns briefly and the enemy stays up; ragdolls are still wanted (Design_BottleSlice section 1a). Questions 2 and 4 remain:
   1. Knocked out enemy stays down for this slice? (recommended yes)
   2. Bottle shatters on impact? (recommended yes)
   3. Game pad: X pick up, right trigger throw, right stick aim?
@@ -17,7 +17,7 @@ Read this first in a new session. **Keep it current: update it at the end of eve
 
 | Step | State |
 |---|---|
-| B1 controller and input | Not started |
+| B1 controller and input | Built 2026-12-08, owner has not tried it |
 | B2 pick up on the move | Not started |
 | B3 throw on the move | Not started |
 | B4 joints and ragdoll | Not started |
@@ -42,7 +42,7 @@ Fixed step clock, definitions, telemetry; chemistry (fire, water, wind, heat, sp
 ## Build, test, run
 
 ```
-dotnet test Tests/BTTYEngine.Tests                      # 655 passing at this handoff
+dotnet test Tests/BTTYEngine.Tests                      # 678 passing at this handoff
 dotnet build Demos/HeroWorldDemo
 cd Demos/HeroWorldDemo && dotnet run                    # interactive
 ```
@@ -55,15 +55,16 @@ cd Demos/HeroWorldDemo && dotnet run                    # interactive
 
 - `SimRng` is a struct: a `readonly` field repeats the same number.
 - Chain the commit behind the test run (`if dotnet test ...; then git commit ...; fi`); a failing test once got committed.
-- `--aim` applies at the start only; afterwards aim follows the real mouse.
+- `--aim` holds for the whole run (the script overrides the mouse and the pad).
 - Hero World's logic runs on the frame time when played, and on a fixed 1/60 s only in scripted runs.
 - In zsh, `status` is read only.
+- `AnimationClipTests.SamplingAllocatesNothing` failed once on 2026-12-08, then passed 12 times in a row. Cause not found.
 - Blast data: `impulse` is per square metre of the body; things drawn much bigger than their weight need a realistic `DragArea`.
 
 ## Known gaps
 
-Pick-up stops the hero (being fixed by this slice). No joints or ragdoll. Rain exists only in demo code. The throne's spikes are not solid. Items snap upright when approached. An untraced allocation of about 38 KB in a 200 body pile. BEPU 2.5 experiment parked on `experiment/bepu-2.5-beta`; do not merge it unasked. Two handed carrying, backpack and slot bar are TODOs with unanswered design questions.
+Pick-up stops the hero (being fixed by this slice). F never swaps: the held item follows the hero, so it is always the nearest and nothing else can be picked up while holding it (older than B1; fix in B2). Hero World logic still runs on the frame time when played (the design wants the fixed clock for the slice). The drawn body (clip layers, foot planting, pose bends other than the reach) is still private to Hero World; `BottleDemo` will need it (B4). `--reset-at` resets on every update from that frame on. No joints or ragdoll. Rain exists only in demo code. The throne's spikes are not solid. Items snap upright when approached. An untraced allocation of about 38 KB in a 200 body pile. BEPU 2.5 experiment parked on `experiment/bepu-2.5-beta`; do not merge it unasked. Two handed carrying, backpack and slot bar are TODOs with unanswered design questions.
 
 ## Trailer look
 
-Night or dusk. The owner can supply screenshots of the scenes on request. They are reference only and from copyrighted material: do not commit them.
+Night or dusk. Reference screenshots for all 13 beats were received on 2026-12-08 and their corrections are at the top of section 2 of the goal doc. The first set design, [Design_TrailerPlaza.md](./Design_TrailerPlaza.md) (shop plaza), is written and waits for the owner. No code for it yet. The owner can supply screenshots of the scenes on request. They are reference only and from copyrighted material: do not commit them.

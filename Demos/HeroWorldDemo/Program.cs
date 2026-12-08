@@ -5,6 +5,7 @@ using BTTYDemoHost;
 using BTTYEngine;
 using System.Linq;
 using BTTYEngine.Animation;
+using BTTYEngine.Characters;
 using BTTYEngine.Chemistry;
 using BTTYEngine.Defs;
 using BTTYEngine.Diagnostics;
@@ -61,16 +62,12 @@ namespace HeroWorldDemo
         readonly HashSet<string> _flags = new HashSet<string>(StringComparer.Ordinal) { "grounded", "handsFree", "standing" };
         readonly List<Item> _items = new List<Item>();
         bool _reloading; double _reloadStart; float _reloadDuration;     // a reload takes the capability's cooldownSeconds
-        // Picking up is a reach, not a teleport: walk up to the item, reach for it (the lean, the knee bend and the arm depend on how high it is), take it when the
-        // hand arrives, then straighten up with it.
-        enum PickPhase { None, Approach, Reach, Retract }
-        // Putting something down is the pick-up in reverse: lean and crouch towards the ground with the item in the hands, let go at the bottom, straighten up.
+        // Picking up and putting down are the engine's reach (ReachAction); the demo keeps the item and acts on what the reach reports.
         // Only a throw tumbles; a drop never spins.
-        enum PlacePhase { None, Lower, Retract }
-        PlacePhase _placePhase; float _placeT, _placeDuration;
-        bool _placing => _placePhase != PlacePhase.None;
-        PickPhase _pickPhase; Item _pickItem; float _pickT, _pickTimer, _reachW, _reachLean, _reachCrouch;
-        bool _picking => _pickPhase >= PickPhase.Reach;
+        readonly ReachAction _reach = new ReachAction();
+        Item _pickItem;
+        bool _picking => _reach.Picking;
+        bool _placing => _reach.Placing;
         float _chopTime = -1f;                          // seconds into the axe swing, negative when not swinging
         float _chopRaise, _chopDown;                    // the swing's pose weights
         Vector3? _chopAim; VoxelCutter _cutter; ChemistryImpactCoupler _strikes; BlastCoupler _blast;
@@ -78,10 +75,11 @@ namespace HeroWorldDemo
         const int TreeX = 17, TreeZ = 37, TreeHeight = 10;         // a tree to chop (voxel indices): the leaves start above the hero's head
         int _trunkHeight; bool _burnTree;
         float _useBlend;                                // 0 to 1: the held item's use pose (the torch touching its flame to what is ahead)
-        bool _footLock; float _curSpeed; Vector3 _rootVel; readonly TerrainGrade _grade = new TerrainGrade(); float _leanW = 1f;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
-        IGroundProbe _probe; readonly IContactSource _standing = new BothFeetPlanted();
+        bool _footLock; float _leanW = 1f;                                  // the stairs foot placement (S1): plant and lock, behind --foot-lock and the L key
+        VoxelCharacterTerrain _terrain; CharacterController _body;      // the hero on its feet (engine)
+        IGroundProbe _probe => _terrain; readonly IContactSource _standing = new BothFeetPlanted();
         float _burden;                                  // 0 to 1, how far the hero has settled into carrying something heavy (the lean, the crouch)
-        Vector3? _aimTarget, _aimScripted; float _aimPitch; ButtonState _prevLeft, _prevRight;
+        Vector3? _aimTarget, _aimScripted; float _aimPitch;
         Item _held; Matrix _heldWorld; bool _heldWorldValid; double _time;
         const float PickupReach = 1.3f;
 
@@ -106,11 +104,11 @@ namespace HeroWorldDemo
         const float AdultChestStrength = 70f, ChildChestStrength = 30f;       // the iron chest drags on its flat base, so it is far harder to shove than its mass says
         const float HeroRadius = 0.35f, HeroHeight = 2.9f;
         int _frame;
-        float _waterDepth;                                           // water at the hero's feet, world units
+        ref float _waterDepth => ref _body.WaterDepth;               // water at the hero's feet, world units
         // Wetness: per rig part, 0 (dry) to 1 (soaked). A part gets wet while any sample point on it is under the water surface and dries slowly.
         // A part is drawn darker and bluer as it gets wetter, and wet parts drip. Game side for now; see the plan for promoting it into the engine.
         // Surface grip: each footfall is checked against the grip under it; the engine reports a slip, the game decides what it means (here only a message).
-        ChemistryBody _heroBody; FireEmitter _heroFire; readonly PatDown _pat = new PatDown(); readonly AirField _air = new AirField(); HeatSystem _heat; PointHeat _campHeat, _torchHeat; readonly RunPosture _run = new RunPosture(); readonly SlipMonitor _slip = new SlipMonitor(); readonly FootfallDetector _footfalls = new FootfallDetector(); IGripProbe _grip; float _prevYaw, _turnRate;
+        ChemistryBody _heroBody; FireEmitter _heroFire; readonly PatDown _pat = new PatDown(); readonly AirField _air = new AirField(); HeatSystem _heat; PointHeat _campHeat, _torchHeat; readonly SlipMonitor _slip = new SlipMonitor(); readonly FootfallDetector _footfalls = new FootfallDetector(); IGripProbe _grip; float _prevYaw, _turnRate;
         float[] _wet => Me.Wet; float _dt = 1f / 60f; SimRng _rng = SimRng.ForStream(5, "drips");      // not readonly: it is a struct, and a readonly one would repeat the same number
         const float DryTime = 30f;                                   // seconds for a soaked part to dry completely
         float AverageWet() { float t = 0; foreach (var w in _wet) t += w; return t / _wet.Length; }
@@ -148,8 +146,15 @@ namespace HeroWorldDemo
         Vector3 _shoulderRCells => Me.ShoulderRCells;
         float _armCells => Me.ArmCells;
 
-        Vector3 _pos; float _yaw = -MathF.PI / 2 + 0.6f, _lastGround;
-        bool _moving;
+        // Short names for the controller's state.
+        ref Vector3 _pos => ref _body.Position;
+        ref float _yaw => ref _body.Yaw;
+        ref float _lastGround => ref _body.Ground;
+        ref float _curSpeed => ref _body.Speed;
+        ref Vector3 _rootVel => ref _body.Velocity;
+        ref bool _moving => ref _body.Moving;
+        RunPosture _run => _body.Run;
+        TerrainGrade _grade => _body.Grade;
         // Sitting is a sequence, not a switch: walk to a spot in front of the seat, turn round, lower onto it (the sit pose blends in with the lowering and the
         // hips travel back and down while the feet stay put), sit; standing up runs the lowering backwards.
         enum SitPhase { None, Approach, Turn, Lower, Seated, Raise }
@@ -158,8 +163,8 @@ namespace HeroWorldDemo
         static float Ease(float s) => s * s * (3f - 2f * s);
         // Where the feet end up when seated (one thigh length in front of the hips), so they hardly slide as the hips lower.
         Vector3 StandPoint => new Vector3(SeatPos.X - Me.ThighLen, PlateauSurface, ChairZ * Voxel.SIZE);
-        readonly HashSet<(int, int)> _blocked = new HashSet<(int, int)>();
-        KeyboardState _prev;
+        HashSet<(int, int)> _blocked => _terrain.Blocked;
+        DeviceState _before;                        // last step's keys, mouse and pad
         string _message = ""; int _messageTicks;
         int _ballAt = -1;
         float _stopX = float.NaN; int _exitAt = -1; float[] _camArgs; float _faceYaw = float.NaN; bool _trace; int[] _pressFAt = new int[0]; int _startAmmo = -1, _reloadAt = -1, _throwItemAt = -1, _throwAt = -1, _dropAt = -1, _resetAt = -1, _warmup = 1800; bool _aimPending, _startChild, _camFixed, _wade, _waterReport, _startWet, _startLit; Vector2 _walkDir; float _atX = float.NaN, _atZ; bool _startSeated, _auto, _autoFire; string _startHold; bool _wetStairs, _soapStairs, _runFlag; int _scrapsAt = -1, _wallBlastAt = -1; float _speedMul = 1f;
@@ -244,25 +249,6 @@ namespace HeroWorldDemo
             return a;
         }
 
-        // The voxel world as a ground probe: the top of the highest voxel in the column that is not above the search window.
-        sealed class VoxelProbe : IGroundProbe
-        {
-            readonly HeroWorldDemoGame _g; public VoxelProbe(HeroWorldDemoGame g) { _g = g; }
-            public bool TryGround(float x, float z, float topY, float bottomY, out GroundHit hit)
-            {
-                int ix = (int)MathF.Round(x / Voxel.SIZE), iz = (int)MathF.Round(z / Voxel.SIZE);
-                int y0 = Math.Min(_g.World.Y_SIZE - 1, (int)MathF.Floor(topY / Voxel.SIZE) + 1);
-                for (int y = y0; y >= 0; y--)
-                    if (_g.World.GetVoxel(ix, y, iz).Active)
-                    {
-                        float h = y * Voxel.SIZE + Voxel.HALF_SIZE;
-                        if (h > topY) continue;
-                        hit = new GroundHit(h, Vector3.UnitY); return h >= bottomY;
-                    }
-                hit = default; return false;
-            }
-        }
-
         // A pose source that plays a clip once, from a time the game sets (the reload layer is driven by the reload's progress, not by a clock of its own).
         sealed class OneShotSource : IPoseSource
         {
@@ -331,6 +317,8 @@ namespace HeroWorldDemo
             // The stairs say how they want to be approached (entry marks, speed and lean): read from their package, applied to every body's solver and to the gradient sensor.
             if (_db.TryPackage("reaction.blast", out var blastPkg)) _stumble.Apply(blastPkg.Params);
             _groundHeight = HeightAt;
+            _terrain = new VoxelCharacterTerrain(World) { MaxStep = MaxStep };
+            _body = new CharacterController(_terrain) { WalkSpeed = Speed };
             var stairs = _db.TryPackage("environment.stairs.standard", out var stairsPkg) ? StairsSpec.From(stairsPkg.Params) : new StairsSpec();
             stairs.ApplyTo(_grade); stairs.ApplyTo(_slip.Model); foreach (var a in _actors) { stairs.ApplyTo((FootStepSolver)a.FootSolver); stairs.ApplyTo(a.Pacer); }
             _osmosis = new OsmosisRuntime(_db, Telemetry) { Flags = _flags };
@@ -341,10 +329,11 @@ namespace HeroWorldDemo
 
             World.AmbientColor = new Color(170, 170, 190); World.SunColor = new Color(220, 210, 185);
             LoadDefinitions();
-            _probe = new VoxelProbe(this);
+            _terrain.OverheadMaterial = MaterialId("leaves");      // walked under, not on
             BuildScene();
             BuildThroneProp();
             _fluid = new FluidSim(World, Telemetry);
+            _terrain.Fluid = _fluid;
             if (_defs.TryFluid("water", out var water)) _fluid.ApplyProfile(water);
             _fluid.FilmEvaporation = 1;       // a wide pool loses water from its partly full top layer; the default (4) would hold it well below the sill
             _mesh = new FluidMesh { ShallowColor = new Color(70, 170, 255, 190), DeepColor = new Color(10, 90, 230, 230) };
@@ -754,26 +743,8 @@ namespace HeroWorldDemo
             }
         }
 
-        // Surface height at a world position: the top of the highest voxel in that column.
-        float HeightAt(float wx, float wz)
-        {
-            int ix = (int)MathF.Round(wx / Voxel.SIZE), iz = (int)MathF.Round(wz / Voxel.SIZE);
-            return ColumnTop(ix, iz);
-        }
-
-        float ColumnTop(int ix, int iz)
-        {
-            for (int y = 31; y >= 0; y--) if (World.GetVoxel(ix, y, iz).Active && !IsLeaves(ix, y, iz)) return y * Voxel.SIZE + Voxel.HALF_SIZE;
-            return 0f;
-        }
-
-        bool Walkable(float wx, float wz, float fromGround)
-        {
-            int ix = (int)MathF.Round(wx / Voxel.SIZE), iz = (int)MathF.Round(wz / Voxel.SIZE);
-            if (ix < 1 || iz < 1 || ix > MapSize - 2 || iz > MapSize - 2) return false;
-            if (_blocked.Contains((ix, iz))) return false;
-            return ColumnTop(ix, iz) - fromGround <= MaxStep;
-        }
+        float HeightAt(float wx, float wz) => _terrain.HeightAt(wx, wz);
+        bool Walkable(float wx, float wz, float fromGround) => _terrain.Walkable(wx, wz, fromGround);
 
         // ---------------------------------------------------------------- hero
 
@@ -798,21 +769,26 @@ namespace HeroWorldDemo
         protected override void UpdateDemo(GameTime gameTime)
         {
             if (_exitAt >= 0 && _frame >= _exitAt) { Exit(); return; }
-            var k = Keyboard.GetState();
-            bool Pressed(Keys key) => k.IsKeyDown(key) && !_prev.IsKeyDown(key);
+            var now = DeviceState.Capture();
+            var k = now.Keys; var mouse = now.Mouse;
+            bool Pressed(Keys key) => k.IsKeyDown(key) && !_before.Keys.IsKeyDown(key);     // the demo's own test keys
             float dt = Math.Min(0.1f, (float)gameTime.ElapsedGameTime.TotalSeconds);
             SyncHero();
 
-            // Camera-relative movement: W goes away from the camera, A to its left.
-            var fwd = new Vector2(-MathF.Sin(Camera.Yaw), -MathF.Cos(Camera.Yaw));
-            var right = new Vector2(-fwd.Y, fwd.X);
-            var move = Vector2.Zero;
-            if (k.IsKeyDown(Keys.W)) move += fwd; if (k.IsKeyDown(Keys.S)) move -= fwd;
-            if (k.IsKeyDown(Keys.D)) move += right; if (k.IsKeyDown(Keys.A)) move -= right;
-
-            if (_auto) move = !float.IsNaN(_stopX) && _pos.X >= _stopX ? Vector2.Zero : new Vector2(1f, 0f);
-            if (_wade) move = new Vector2(-1f, 0f);
-            if (_walkDir != Vector2.Zero) move = _walkDir;
+            // What the hero is asked to do: the player's keys and pad, or the scripted run's flags in their place.
+            var intent = HeroControls.Read(now, _before, Camera.Yaw);
+            if (_auto) intent.Move = !float.IsNaN(_stopX) && _pos.X >= _stopX ? Vector2.Zero : new Vector2(1f, 0f);
+            if (_wade) intent.Move = new Vector2(-1f, 0f);
+            if (_walkDir != Vector2.Zero) intent.Move = _walkDir;
+            if (_runFlag) intent.Run = true;
+            if (_autoFire) intent.Use = true;
+            if (Array.IndexOf(_pressFAt, _frame) >= 0) intent.InteractPressed = true;
+            if (_frame == _dropAt) intent.DropPressed = true;
+            if (_frame == _reloadAt) intent.ReloadPressed = true;
+            if (_throwItemAt >= 0 && _frame >= _throwItemAt - 3 && _frame <= _throwItemAt) intent.Throw = true;
+            if (_frame == _throwItemAt) intent.ThrowPressed = true;
+            if (_aimScripted.HasValue) { intent.Aim = AimKind.Point; intent.AimPoint = _aimScripted.Value; }
+            var move = intent.Move;
             if (Granted("movement.burdened")) _flags.Add("burdened"); else _flags.Remove("burdened");
             _burden += ((Granted("carry.heavy") ? 1f : 0f) - _burden) * Math.Min(1f, 5f * dt);
             // B wets the stairs, N makes them soapy, V dries them (and stops the keeping-wet). Wet and soap are kept topped up so they last while testing.
@@ -826,7 +802,7 @@ namespace HeroWorldDemo
             if (Pressed(Keys.L)) { _footLock = !_footLock; foreach (var a in _actors) a.FootSolver.Reset(); Say(_footLock ? "foot placement: stepping (experimental)" : "foot placement: standard"); }
             if (Pressed(Keys.C)) { _who = 1 - _who; if (_sitPhase == SitPhase.Seated) _pos = SeatPos; Say(_who == 0 ? "now the adult" : "now the child"); }
             if (Pressed(Keys.Back) || (_resetAt >= 0 && _frame == _resetAt)) { ResetWorld(); Say("world reset"); return; }
-            if (_held != null && _held.Gun && (Pressed(Keys.R) || (_reloadAt >= 0 && _frame == _reloadAt)))
+            if (_held != null && _held.Gun && intent.ReloadPressed)
             {
                 float need = 0f; foreach (var g in _osmosis.Resolved.Grants) if (g.CapabilityId == "weapon.reload") need = g.Capability.CooldownSeconds;
                 if (_reloading) Say("already reloading");
@@ -839,11 +815,10 @@ namespace HeroWorldDemo
                 if (_held != null) { _held.Ammo = _held.MagSize; Say("reloaded"); }
                 _reloading = false;
             }
-            bool userMove = k.IsKeyDown(Keys.W) || k.IsKeyDown(Keys.A) || k.IsKeyDown(Keys.S) || k.IsKeyDown(Keys.D);
-            if (!_reeling && (Pressed(Keys.F) || Array.IndexOf(_pressFAt, _frame) >= 0))
+            if (!_reeling && intent.InteractPressed)
             {
                 var near = _items.Where(i => !i.Spent && !i.Flying).OrderBy(Dist).First();
-                if (!_sitting && _pickPhase == PickPhase.None && Dist(near) <= PickupReach && near != _held)
+                if (!_sitting && _reach.Pick == PickPhase.None && Dist(near) <= PickupReach && near != _held)
                 {
                     StartPick(near); Say($"reaching for {near.Id}");
                 }
@@ -852,7 +827,7 @@ namespace HeroWorldDemo
                 else if (_sitPhase == SitPhase.None && Granted("interact.sit")) { StartApproach(); Say("going to sit"); }
                 else if (!_sitting) Say("nothing to use here");
             }
-            else if (_sitPhase == SitPhase.Seated && userMove) { StartRaise(); }
+            else if (_sitPhase == SitPhase.Seated && intent.Steering) { StartRaise(); }
 
             // The sitting sequence.
             switch (_sitPhase)
@@ -861,15 +836,14 @@ namespace HeroWorldDemo
                 {
                     var to = StandPoint - _pos; to.Y = 0f; float d = to.Length();
                     _sitTimer += dt;
-                    if (userMove || _sitTimer > 5f) { _sitPhase = SitPhase.None; Say("never mind"); }
+                    if (intent.Steering || _sitTimer > 5f) { _sitPhase = SitPhase.None; Say("never mind"); }
                     else if (d < 0.1f) _sitPhase = SitPhase.Turn;
                     else move = new Vector2(to.X, to.Z) / d;                       // walk there with the normal walk (collisions and all)
                     break;
                 }
                 case SitPhase.Turn:
                 {
-                    float diff = MathHelper.WrapAngle(-MathF.PI / 2 - _yaw);
-                    _yaw += Math.Clamp(diff, -8f * dt, 8f * dt);
+                    float diff = _body.TurnTowards(-MathF.PI / 2, 8f, dt);
                     if (MathF.Abs(diff) < 0.05f) BeginSeating();
                     break;
                 }
@@ -881,107 +855,46 @@ namespace HeroWorldDemo
                 float e = Ease(_sitS); var sp = StandPoint; var seat = SeatPos;
                 _pos = new Vector3(MathHelper.Lerp(sp.X, seat.X, e), MathHelper.Lerp(sp.Y, seat.Y, e), MathHelper.Lerp(sp.Z, seat.Z, e));
             }
-            if (!_reeling && (Pressed(Keys.G) || (_dropAt >= 0 && _frame == _dropAt)) && _held != null && !_sitting && !_picking && !_placing)
-            {
-                bool heavy = _held.TwoHanded;
-                _reachLean = heavy ? 0.85f : 0.75f; _reachCrouch = 1f; _placePhase = PlacePhase.Lower; _placeT = 0f; _placeDuration = heavy ? 0.55f : 0.35f;
-            }
+            if (!_reeling && intent.DropPressed && _held != null && !_sitting && !_picking && !_placing) _reach.StartPutDown(_held.TwoHanded);
 
-            // The reach sequence.
-            switch (_pickPhase)
+            // The reach and put-down sequences.
+            if (_reach.Pick != PickPhase.None)
             {
-                case PickPhase.Approach:
+                var it = _pickItem; var target = ReachFor(it);
+                var reached = _reach.UpdatePick(dt, _body, target, intent.Steering || it.Flying || it.Spent || _sitting, ref move);
+                if (reached == ReachEvent.BeganReach) Telemetry.Event("reach", $"{it.Id} height {target.Height:0.00} lean {_reach.Lean:0.00} crouch {_reach.Crouch:0.00}");
+                else if (reached == ReachEvent.Take)                                // the hand arrives: take it
                 {
-                    var it = _pickItem; var to = new Vector3(it.Source.X - _pos.X, 0f, it.Source.Z - _pos.Z); float d = to.Length();
-                    _pickTimer += dt;
-                    if (userMove || _pickTimer > 3f || it.Flying || it.Spent || _sitting) _pickPhase = PickPhase.None;
-                    else if (d <= (it.TwoHanded ? 0.8f : 0.55f)) BeginReach();
-                    else move = new Vector2(to.X, to.Z) / d;
-                    break;
+                    if (_held != null) Drop();                                      // swapping: the held item goes down first
+                    Take(it); Say($"picked up {it.Id}");
                 }
-                case PickPhase.Reach:
-                {
-                    var it = _pickItem;
-                    float diff = MathHelper.WrapAngle(MathF.Atan2(it.Source.X - _pos.X, it.Source.Z - _pos.Z) - _yaw);
-                    _yaw += Math.Clamp(diff, -10f * dt, 10f * dt);
-                    _pickT += dt / 0.6f; _reachW = Ease(Math.Min(1f, _pickT / 0.8f));
-                    if (_pickT >= 1f)                                              // the hand arrives: take it
-                    {
-                        if (_held != null) Drop();                                 // swapping: the held item goes down first
-                        Take(it); Say($"picked up {it.Id}"); _pickPhase = PickPhase.Retract; _pickT = 0f;
-                    }
-                    break;
-                }
-                case PickPhase.Retract:
-                    _pickT += dt / 0.4f; _reachW = 1f - Ease(Math.Min(1f, _pickT));
-                    if (_pickT >= 1f) { _pickPhase = PickPhase.None; _reachW = 0f; }
-                    break;
             }
-            // The put-down sequence.
-            switch (_placePhase)
-            {
-                case PlacePhase.Lower:
-                    _placeT += dt / _placeDuration; _reachW = Ease(Math.Min(1f, _placeT));
-                    if (_held == null) _placePhase = PlacePhase.None;
-                    else if (_placeT >= 1f) { var it = _held; Drop(); Say($"put down {it.Id}"); _placePhase = PlacePhase.Retract; _placeT = 0f; }
-                    break;
-                case PlacePhase.Retract:
-                    _placeT += dt / (_placeDuration * 0.7f); _reachW = 1f - Ease(Math.Min(1f, _placeT));
-                    if (_placeT >= 1f) { _placePhase = PlacePhase.None; _reachW = 0f; }
-                    break;
-            }
+            if (_reach.UpdatePutDown(dt, _held != null) == ReachEvent.Release) { var it = _held; Drop(); Say($"put down {it.Id}"); }
             if (_picking || _placing) move = Vector2.Zero;                         // committed to the reach or the put-down
             if (_reeling) move = Vector2.Zero;
 
             // Aiming: while a gun is fired or a grenade held and thrown, the hero turns to the point on the terrain under the mouse and the gun tilts to it.
-            var mouse = Mouse.GetState();
-            bool throwKey = k.IsKeyDown(Keys.T) || mouse.RightButton == ButtonState.Pressed || (_throwItemAt >= 0 && _frame >= _throwItemAt - 3 && _frame <= _throwItemAt);
-            bool chopping = _held != null && _held.Chops && (_chopTime >= 0f || k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire);
-            bool wantsAim = chopping || _held != null && (((_held.Gun || _held.Grenade) && (k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire)) || (throwKey && _held.Throwable));
+            bool chopping = _held != null && _held.Chops && (_chopTime >= 0f || intent.Use);
+            bool wantsAim = chopping || _held != null && (((_held.Gun || _held.Grenade) && intent.Use) || (intent.Throw && _held.Throwable));
             Vector3? aimAt = null;
             if (wantsAim)
             {
-                if (_aimScripted.HasValue) aimAt = _aimScripted;
-                else if (GraphicsDevice.Viewport.Bounds.Contains(mouse.Position) && PickGround(mouse, out var hit)) aimAt = hit;
+                if (intent.Aim == AimKind.Point) aimAt = intent.AimPoint;
+                else if (intent.Aim == AimKind.Stick) aimAt = StickAim(intent.AimStick);
+                else if (intent.Aim == AimKind.Pointer && GraphicsDevice.Viewport.Bounds.Contains(mouse.Position) && PickGround(mouse, out var hit)) aimAt = hit;
             }
             if (_chopTime >= 0f && _chopAim.HasValue) aimAt = _chopAim;          // a swing keeps the direction it started with
             if (_reeling) aimAt = null;
             _aimTarget = aimAt;
-            bool aiming = aimAt.HasValue;
 
-            // Shift runs: the walk played faster with a forward lean and bent elbows. Not while sitting, burdened, picking up or wading deep.
-            _run.Update(dt, (k.IsKeyDown(Keys.LeftShift) || k.IsKeyDown(Keys.RightShift) || _runFlag) && move != Vector2.Zero && !_sitting && !_picking && !_placing && !Granted("movement.burdened") && _waterDepth < 0.5f);
-            _moving = false; var posBefore = _pos;
-            _grade.Update(_probe, _pos, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw)), dt);                     // the gradient ahead: stairs flags, speed factor, lean
-            if (!_sitting && move != Vector2.Zero)
+            // Walking, running and facing the aim are the controller's; the demo says what slows the hero.
+            bool burdened = Granted("movement.burdened");
+            _body.Walk(new CharacterMove
             {
-                move.Normalize();
-                float target = MathF.Atan2(move.X, move.Y);
-                float diff = MathHelper.WrapAngle(target - _yaw);
-                if (!aiming) _yaw += Math.Clamp(diff, -9f * dt, 9f * dt);
-                if (aiming || MathF.Abs(diff) < 1.2f)
-                {
-                    _moving = true;
-                    float surface = WaterSurfaceAt(_pos.X, _pos.Z);
-                    _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - _lastGround);
-                    _curSpeed = Speed * _speedMul * _run.Scale * (1f - 0.45f * Math.Min(1f, _waterDepth / 1.2f)) * (Granted("movement.burdened") ? 0.55f : 1f) * (_footLock ? _grade.SpeedFactor : 1f) * _stumble.Control;
-                    var step = move * _curSpeed * dt;
-                    // Only the part of the step that goes into the thing being pushed is slowed, so he can always step back or past it.
-                    float into = Vector2.Dot(step, _pushDir);
-                    if (_pushScale < 1f && into > 0f) { step -= _pushDir * (into * (1f - _pushScale)); _curSpeed = step.Length() / Math.Max(1e-5f, dt); }      // wading is slower the deeper it gets
-                    // Try the full move, then each axis alone so the hero slides along walls.
-                    if (Walkable(_pos.X + step.X, _pos.Z + step.Y, _lastGround)) { _pos.X += step.X; _pos.Z += step.Y; }
-                    else if (Walkable(_pos.X + step.X, _pos.Z, _lastGround)) _pos.X += step.X;
-                    else if (Walkable(_pos.X, _pos.Z + step.Y, _lastGround)) _pos.Z += step.Y;
-                    else _moving = false;
-                }
-            }
-            _rootVel = dt > 0f ? new Vector3((_pos.X - posBefore.X) / dt, 0f, (_pos.Z - posBefore.Z) / dt) : Vector3.Zero;
-            if (aimAt.HasValue && !_sitting)
-            {
-                var to = aimAt.Value - _pos;
-                _yaw += Math.Clamp(MathHelper.WrapAngle(MathF.Atan2(to.X, to.Z) - _yaw), -14f * dt, 14f * dt);
-            }
+                Direction = move, Run = intent.Run && !_picking && !_placing && !burdened, Anchored = _sitting, AimAt = aimAt,
+                Pace = _speedMul, Burden = burdened ? 0.55f : 1f, SlowOnGrade = _footLock, Control = _stumble.Control,
+                PushDirection = _pushDir, PushScale = _pushScale,
+            }, dt);
             if (aimAt.HasValue && _held != null && _held.Gun)
             {
                 float horizontal = MathF.Sqrt((aimAt.Value.X - _pos.X) * (aimAt.Value.X - _pos.X) + (aimAt.Value.Z - _pos.Z) * (aimAt.Value.Z - _pos.Z));
@@ -990,23 +903,7 @@ namespace HeroWorldDemo
                 _aimPitch += (want - _aimPitch) * Math.Min(1f, 14f * dt);
             }
             else _aimPitch += (0f - _aimPitch) * Math.Min(1f, 10f * dt);
-            {
-                float surface = WaterSurfaceAt(_pos.X, _pos.Z);
-                _waterDepth = surface < 0 ? 0f : Math.Max(0f, surface - HeightAt(_pos.X, _pos.Z));
-                if (_waterDepth > 0.4f && !_sitting)
-                {
-                    // The current carries the hero a little once the water is deeper than the knee.
-                    var cur = _fluid.CurrentAt((int)MathF.Round(_pos.X / Voxel.SIZE), (int)MathF.Round(_pos.Y / Voxel.SIZE) + 1, (int)MathF.Round(_pos.Z / Voxel.SIZE));
-                    var drift = new Vector2(cur.X, cur.Z) * 0.35f * dt;
-                    if (Walkable(_pos.X + drift.X, _pos.Z + drift.Y, _lastGround)) { _pos.X += drift.X; _pos.Z += drift.Y; }
-                }
-            }
-            if (!_sitting)
-            {
-                float ground = HeightAt(_pos.X, _pos.Z);
-                _lastGround = ground;
-                _pos.Y += (ground - _pos.Y) * Math.Min(1f, 14f * dt);       // the body eases up or down steps
-            }
+            _body.Settle(_sitting, dt);                                 // the current, and the body easing up or down steps
             _time += dt; _dt = dt;
             if (_burnTree && _frame == 2) _chem.Apply("fire", TreeX, GroundTop + 1, TreeZ);
             if (_trace && _burnTree && _frame % 300 == 0)
@@ -1020,18 +917,18 @@ namespace HeroWorldDemo
                 }
                 Console.WriteLine($"tree f{_frame} leaves {leaves} wood {wood} charcoal {charred}");
             }
-            bool trigger = !_reeling && (k.IsKeyDown(Keys.Space) || mouse.LeftButton == ButtonState.Pressed || _autoFire);
+            bool trigger = !_reeling && intent.Use;
             UpdateChop(trigger, dt);
             bool using_ = trigger && _held != null && _held.UseCells.HasValue && Granted("tool.ignite") && !_sitting && !_picking && !_placing;
             _useBlend += ((using_ ? 1f : 0f) - _useBlend) * Math.Min(1f, 8f * dt);
             if (trigger && _held != null && _held.Gun && !_reloading)
             {
-                if (_held.Ammo <= 0) { if (Pressed(Keys.Space) || (mouse.LeftButton == ButtonState.Pressed && _prevLeft == ButtonState.Released)) Say("empty: press R to reload"); }
+                if (_held.Ammo <= 0) { if (intent.UsePressed) Say("empty: press R to reload"); }
                 else if (_cooldowns.TryUse("weapon.fire", _time)) { _held.Ammo--; Fire(); }
             }
-            if (!_reeling && (Pressed(Keys.Space) || (mouse.LeftButton == ButtonState.Pressed && _prevLeft == ButtonState.Released) || (_autoFire && _held != null && _held.Grenade)) && _held != null && _held.Grenade && _cooldowns.TryUse("weapon.throw", _time)) Throw();
+            if (!_reeling && (intent.UsePressed || (_autoFire && _held != null && _held.Grenade)) && _held != null && _held.Grenade && _cooldowns.TryUse("weapon.throw", _time)) Throw();
             if (_throwAt >= 0 && _frame == _throwAt && _held != null && _held.Grenade) Throw();
-            if (!_reeling && _held != null && ((Pressed(Keys.T) || (mouse.RightButton == ButtonState.Pressed && _prevRight == ButtonState.Released)) || (_throwItemAt >= 0 && _frame == _throwItemAt)))
+            if (!_reeling && _held != null && intent.ThrowPressed)
             {
                 if (_held.Grenade) { if (_cooldowns.TryUse("weapon.throw", _time)) Throw(); }
                 else if (!_held.Throwable) Say("too heavy to throw");
@@ -1039,7 +936,7 @@ namespace HeroWorldDemo
             }
             UpdateGrenades(dt); UpdateThrown(dt); UpdateDebris(dt); UpdateStumble(dt);
             if (_trace && _ballAt >= 0 && _frame >= _ballAt) foreach (var d in _debris) if (d.Ball) { Console.WriteLine($"ball f{_frame} y {d.P.Y:0.000}"); break; }
-            _prev = k; _prevLeft = mouse.LeftButton; _prevRight = mouse.RightButton;
+            _before = now;
             if (_messageTicks > 0) _messageTicks--;
             _osmosis.CharacterPosition = _pos;
             if (_held != null) { _held.Source.X = _pos.X; _held.Source.Y = _pos.Y; _held.Source.Z = _pos.Z; }
@@ -1245,7 +1142,7 @@ namespace HeroWorldDemo
         {
             foreach (var it in _items)
             {
-                bool wants = !it.Spent && !it.Flying && it != _held && !(_pickPhase != PickPhase.None && _pickItem == it);
+                bool wants = !it.Spent && !it.Flying && it != _held && !(_reach.Pick != PickPhase.None && _pickItem == it);
                 bool has = !it.Rest.IsNone && _phys.IsAlive(it.Rest);
                 if (!wants) { if (has) _phys.Remove(it.Rest); it.Rest = default; continue; }
                 if (it.BoxHalf == Vector3.Zero) MeshBox(it.Part, out it.BoxCentre, out it.BoxHalf);
@@ -1333,7 +1230,7 @@ namespace HeroWorldDemo
                 it.Rest = default;
                 for (int i = _thrown.Count - 1; i >= 0; i--)
                     if (_thrown[i].It == it) { if (_phys.IsAlive(_thrown[i].Phys)) _phys.Remove(_thrown[i].Phys); _thrown.RemoveAt(i); }
-                if (_picking && _pickItem == it) { _pickPhase = PickPhase.None; _reachW = 0f; }
+                if (_picking && _pickItem == it) _reach.CancelPick();
                 var from = at + new Vector3(0f, 0.05f, 0f);
                 _grenades.Add(new Grenade { Pos = from, Vel = vel, Fuse = _rng.NextFloat(0.1f, 0.3f), Phys = _phys.Create(BodySpec.Sphere(GrenadeRadius, from) with { Velocity = vel, Mass = it.Mass, DragArea = GrenadeArea, Material = MaterialId("steel"), Continuous = true, LinearDamping = 0.05f, AngularDamping = 0.6f, Owner = it }) });
                 _grenadePart = it.Part;
@@ -1382,7 +1279,7 @@ namespace HeroWorldDemo
             var kind = _stumble.Hit(knock);
             if (_trace) Console.WriteLine($"stumble f{_frame} knock {knock.Length():0.00} {kind}");
             if (kind == StumbleKind.None) return;
-            _pickPhase = PickPhase.None; _placePhase = PlacePhase.None; _reachW = 0f;
+            _reach.Cancel();
             if (_sitPhase == SitPhase.Approach) _sitPhase = SitPhase.None;
             if (kind == StumbleKind.Hard)
             {
@@ -1397,10 +1294,7 @@ namespace HeroWorldDemo
         {
             if (!_stumble.Active) return;
             var step = _stumble.Velocity * dt;
-            // Carried, but not through walls: the whole step, else each axis alone.
-            if (Walkable(_pos.X + step.X, _pos.Z + step.Z, _lastGround + MaxStep * 2f)) { _pos.X += step.X; _pos.Z += step.Z; }
-            else if (Walkable(_pos.X + step.X, _pos.Z, _lastGround + MaxStep * 2f)) _pos.X += step.X;
-            else if (Walkable(_pos.X, _pos.Z + step.Z, _lastGround + MaxStep * 2f)) _pos.Z += step.Z;
+            _body.Carry(step, MaxStep * 2f);                            // carried, but not through walls
             if (_reaction != null) { _reaction.X = _pos.X; _reaction.Y = _pos.Y; _reaction.Z = _pos.Z; }
             _stumble.Update(dt);
             if (!_stumble.Active) EndStumble();
@@ -1613,7 +1507,7 @@ namespace HeroWorldDemo
         {
             _run.Reset();
             if (_sitPhase != SitPhase.None) { _sitPhase = SitPhase.None; _sitS = 0f; _flags.Remove("seated"); _flags.Add("standing"); }
-            _held = null; _flags.Add("handsFree"); _pickPhase = PickPhase.None; _reachW = 0f;
+            _held = null; _flags.Add("handsFree"); _reach.CancelPick();
             for (int x = 0; x < World.X_SIZE; x++) for (int y = 0; y < World.Y_SIZE; y++) for (int z = 0; z < World.Z_SIZE; z++)
                 if (World.GetVoxel(x, y, z).Active) World.SetVoxel(x, y, z, false, 0, VoxelType.Ground, Color.Black, Color.Black, 0);
             _tint.Clear(); _adapter.Clear(_fire); _fire.Reset();
@@ -1700,18 +1594,7 @@ namespace HeroWorldDemo
         }
 
 
-        // Surface of the water in the column under a world position, or -1 when there is none.
-        float WaterSurfaceAt(float wx, float wz)
-        {
-            int ix = (int)MathF.Round(wx / Voxel.SIZE), iz = (int)MathF.Round(wz / Voxel.SIZE);
-            for (int y = 31; y >= 0; y--)
-            {
-                int level = _fluid.Level(ix, y, iz);
-                if (level > 0) return (y - 0.5f) * Voxel.SIZE + level / (float)FluidSim.MaxLevel * Voxel.SIZE;
-                if (World.GetVoxel(ix, y, iz).Active) break;
-            }
-            return -1f;
-        }
+        float WaterSurfaceAt(float wx, float wz) => _terrain.WaterSurfaceAt(wx, wz);
 
         // The hero is a kinematic capsule in the physics world. It carries himself along with _pos (the walk stays his own); the engine pushes what he walks into,
         // and reports every body he presses on so his speed can drop with the mass (PushResistance, design decision 4).
@@ -1790,20 +1673,22 @@ namespace HeroWorldDemo
             return Vector3.Transform(cells * Voxel.SIZE, Matrix.CreateScale(Scale) * Matrix.CreateRotationY(it.Heading) * Matrix.CreateTranslation(it.Source.X, RestBase(it) + it.RestLift, it.Source.Z));
         }
 
-        void StartPick(Item it) { _pickItem = it; _pickPhase = PickPhase.Approach; _pickTimer = 0f; }
+        void StartPick(Item it) { _pickItem = it; _reach.StartPick(); }
 
-        // Sets how far to lean and crouch from how high the item is against the shoulder. A table-height item needs the arm and a lean but no knee bend; a floor item
-        // needs both. (extra: how much lower than a comfortable reach the hand must go.)
-        void BeginReach()
+        ReachTarget ReachFor(Item it) => new ReachTarget
         {
-            var it = _pickItem;
-            float itemH = RestBase(it) + it.RestLift - _pos.Y;
-            float extra = Math.Max(0f, (Me.ShoulderH - itemH) - Me.ArmLen * 0.8f);
-            _reachLean = Math.Clamp(extra / 0.9f, 0f, 1f) * (it.TwoHanded ? 0.85f : 0.75f);
-            _reachCrouch = Math.Clamp((extra - 0.5f) / 0.8f, 0f, 1f);
-            _pickPhase = PickPhase.Reach; _pickT = 0f;
-            Telemetry.Event("reach", $"{it.Id} height {itemH:0.00} lean {_reachLean:0.00} crouch {_reachCrouch:0.00}");
+            Position = new Vector3(it.Source.X, it.Source.Y, it.Source.Z), Height = RestBase(it) + it.RestLift - _pos.Y, TwoHanded = it.TwoHanded,
+            ShoulderHeight = Me.ShoulderH, ArmLength = Me.ArmLen,
+        };
+
+        // The point on the ground a right stick aims at: further the further it is pushed.
+        Vector3 StickAim(Vector2 stick)
+        {
+            float push = stick.Length(), reach = MathHelper.Lerp(StickAimNear, StickAimFar, MathHelper.Clamp((push - HeroControls.StickDeadzone) / (1f - HeroControls.StickDeadzone), 0f, 1f));
+            float x = _pos.X + stick.X / push * reach, z = _pos.Z + stick.Y / push * reach;
+            return new Vector3(x, HeightAt(x, z), z);
         }
+        const float StickAimNear = 2f, StickAimFar = 12f;
 
         // A row of rubber balls and a crate with the same bounce, dropped from 3 m in front of the hero, to compare the two bounce modes.
         void DropBalls()
@@ -2144,19 +2029,7 @@ namespace HeroWorldDemo
                 }
                 _pose.RootTranslation += new Vector3(0, -0.36f * _burden, 0);
             }
-            if ((_picking && _pickItem != null || _placing) && _reachW > 0.001f)
-            {
-                // Reaching or putting down: the spine leans in proportion to how far down the item is; the knees bend only when it is low (a table-height item gets the lean and the
-                // arm but no crouch); the head stays looking at the item; the body drops with the knees.
-                float lean = _reachLean * _reachW, crouch = _reachCrouch * _reachW;
-                void Bend(string joint, float angle) { int j = _rig.IndexOf(joint); _pose.Rotations[j] = Quaternion.Normalize(Quaternion.Concatenate(_pose.Rotations[j], Quaternion.CreateFromAxisAngle(Vector3.UnitX, angle))); }
-                Bend("spine", lean); Bend("neck", -lean * 0.55f);
-                if (crouch > 0.001f)
-                {
-                    foreach (var side in new[] { "L", "R" }) { Bend("hip" + side, -0.80f * crouch); Bend("knee" + side, 1.55f * crouch); Bend("ankle" + side, -0.75f * crouch); }
-                    _pose.RootTranslation += new Vector3(0, -1.2f * crouch, 0);
-                }
-            }
+            _reach.ApplyBody(_rig, _pose);
             if (!_sitting) _run.Apply(_pose, _spine, _rig.IndexOf("elbowL"), _rig.IndexOf("elbowR"), _held == null);
             if (!_sitting) _pat.ApplyBend(_pose, _spine);
             _stumble.ApplyBody(_pose, _spine, _rig.IndexOf("neck"), _yaw);
@@ -2185,21 +2058,10 @@ namespace HeroWorldDemo
                 Console.WriteLine($"legs f{_frame} footPlacement {_footLock} kneeL {Knee("L"):0} kneeR {Knee("R"):0} hips above ground {_scratch[_rig.IndexOf("hips")].Translation.Y - _lastGround:0.000} ankleL above ground {_scratch[_rig.IndexOf("ankleL")].Translation.Y - _lastGround:0.000} fwd {Vector3.Dot(_scratch[_rig.IndexOf("ankleL")].Translation - _scratch[_rig.IndexOf("hipL")].Translation, new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw))):0.00} hipJointAbove {_scratch[_rig.IndexOf("hipL")].Translation.Y - _lastGround:0.000} toesDeg {_toesPitch[0]:0}/{_toesPitch[1]:0} pacer {Me.Pacer.RateScale:0.000} edge {(Me.Pacer.Edge.Found ? Me.Pacer.Edge.Distance.ToString("0.00") : "-")} err {Me.Pacer.Error:0.00} moving {_moving} burden {_burden:0.00} feet {((FootStepSolver)Me.FootSolver).Describe()} grade {_grade.Gradient:0.00} stairs {_grade.OnStairs} up {_grade.Ascending} down {_grade.Descending} speed {_grade.SpeedFactor:0.00} lean {_grade.LeanPitch:0.00}");
             }
             if (_pat.Patting && !_stumble.Active && !_sitting && !_picking) _pat.ApplyHands(_rig, _pose, root, _scratch, Me.ArmL, Me.ArmR, leftFree: _held == null || !_held.TwoHanded, rightFree: _held == null);       // a hand that holds an item does not pat: one-handed items sit in the right hand, heavy ones need both
-            if (_picking && _pickItem != null && _reachW > 0.001f)
+            if (_picking && _pickItem != null)
             {
-                // The hand (both hands for a heavy item) reaches the item's grip. One arm for a light item: the one on the item's side.
-                var it = _pickItem;
-                var rightDir = new Vector3(MathF.Cos(_yaw), 0f, -MathF.Sin(_yaw)); var fwdDir = new Vector3(MathF.Sin(_yaw), 0f, MathF.Cos(_yaw));
-                float lateral = Vector3.Dot(new Vector3(it.Source.X - _pos.X, 0f, it.Source.Z - _pos.Z), rightDir);
-                void Reach(TwoBoneIk arm, string shoulder, Vector3 target, float side)
-                {
-                    _rig.EvaluateJoints(_pose, root, _scratch);
-                    var sh = _scratch[_rig.IndexOf(shoulder)].Translation;
-                    arm.Solve(_pose, root, target, sh + rightDir * side * 0.45f + new Vector3(0f, -0.3f, 0f) - fwdDir * 0.15f, _reachW, _scratch);
-                }
-                if (it.TwoHanded) { Reach(Me.ArmR, "shoulderR", LyingSocket(it, "grip_r"), 1f); Reach(Me.ArmL, "shoulderL", LyingSocket(it, "grip_l"), -1f); }
-                else if (lateral >= 0f) Reach(Me.ArmR, "shoulderR", LyingSocket(it, "grip_r"), 1f);
-                else Reach(Me.ArmL, "shoulderL", LyingSocket(it, "grip_r"), -1f);
+                var it = _pickItem;      // the hand (both hands for a heavy item) reaches the item's grip
+                _reach.ApplyArms(_rig, _pose, root, _scratch, _body, Me.ArmR, Me.ArmL, ReachFor(it), LyingSocket(it, "grip_r"), LyingSocket(it, it.TwoHanded ? "grip_l" : "grip_r"));
             }
             _stumble.ApplyArms(_rig, _pose, root, _scratch, Me.ArmL, Me.ArmR, leftFree: _held == null || !_held.TwoHanded, rightFree: _held == null);
             if (_held != null) { _heldWorld = HeldFrame(_held, root); _heldWorldValid = true; }
@@ -2300,6 +2162,9 @@ namespace HeroWorldDemo
             yield return "K = Test blast by a wall";
             yield return "R = Reload";
             yield return "BACKSPACE = Reset world";
+            yield return "PAD: sticks move / aim, LB run";
+            yield return "PAD: X pick up, B drop, Y reload";
+            yield return "PAD: RB fire, RT throw";
         }
 
         protected override IEnumerable<string> OverlayLines()

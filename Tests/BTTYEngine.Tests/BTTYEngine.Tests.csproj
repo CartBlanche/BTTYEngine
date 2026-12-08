@@ -11,5 +11,7 @@
     <!-- Tests need their own MonoGame reference: the engine marks it PrivateAssets=All. -->
     <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.6.21-CartBlanche" />
     <ProjectReference Include="..\..\BTTYEngine\BTTYEngine.csproj" />
+    <!-- The demos' key and pad reading is tested here too. -->
+    <ProjectReference Include="..\..\Demos\BTTYDemoHost\BTTYDemoHost.csproj" />
   </ItemGroup>
 </Project>

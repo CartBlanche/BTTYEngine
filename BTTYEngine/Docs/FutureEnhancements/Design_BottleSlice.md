@@ -1,6 +1,6 @@
 # Design: the bottle slice (pick up and throw on the move, a hit, a fall)
 
-Status: **design for owner review, no code** (2026-12-07). Answers in section 11 are needed before building.
+Status: **B1 built** (2026-12-08, section 12). Section 11 questions 2 and 4 are still open; they are needed before B4 and B5. Owner decisions of 2026-12-08 are in section 1a.
 Related: [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md) (steps T1 to T3), [EnginePlan_Master.md](./EnginePlan_Master.md) (TODO "pick up while walking or running", A4.7 ragdoll), [Design_BepuAdapter.md](./Design_BepuAdapter.md).
 
 ## 1. What you see when it is done
@@ -12,6 +12,12 @@ Owner decisions that bind this design:
 - The engine, not only the demo, must allow picking up while walking or running, and throwing on the move.
 - Pick-up is on a key or button press (never automatic), at about half walking speed, as a moving crouch (2026-11-27).
 - Architecture first, no patches. Everything is drawn as voxels.
+
+## 1a. Owner decisions (2026-12-08), overriding the text below where they differ
+
+- **A waist-high item is taken at a run, with no crouch.** The half speed moving crouch is for items on the floor. So in section 4 the crouch comes from the item's height (as `ReachAction` already derives it). Proposed for heights between: the speed cap follows the crouch, from no cap at no crouch to half walking speed at full crouch.
+- **A bottle hit stuns briefly; the enemy stays standing.** `HitResponse` (section 6) gains `stunned` between stagger and knocked out, and the bottle in this slice gives it. The human shield itself is later work.
+- **Ragdolls are still built (B4):** explosions and other deaths need them.
 
 ## 2. What exists and what is missing
 
@@ -139,3 +145,14 @@ B1 is the one step with no visible result. It is there because the controller is
 2. Should the bottle shatter on impact? (Recommended: yes.)
 3. Game pad: X to pick up (as F), right trigger to throw, right stick to aim. Agreed?
 4. A new `BottleDemo` for the scripted scene, with pick-up and throw on the move also in Hero World. Agreed?
+
+## 12. Build log
+
+### B1: controller and input (2026-12-08)
+
+- `BTTYEngine/Characters/`: `CharacterIntent`; `CharacterController` (turn, walk, run, walls, wading, current, steps, being carried by a blow) with `CharacterMove` holding the speed factors; `ICharacterTerrain` and `VoxelCharacterTerrain` (ground, water, blocked columns); `ReachAction` (the standing pick-up and put-down, with its pose).
+- `BTTYDemoHost/HeroControls`: keys, mouse and pad to an intent. It reads device snapshots, not `InputManager`, because a click must count as a new press while Space is already held.
+- Pad: left stick move (direction only, one walking speed), right stick aim (2 to 12 units by how far it is pushed), X pick up and sit, right trigger throw (question 3 as proposed). Added, not asked before: left shoulder run, right shoulder fire and use, B drop, Y reload. The camera stays on the keyboard.
+- Behaviour check: 19 scripted runs compared before and after. Per frame hero state at full float precision and all trace output identical; screenshots identical apart from the new PAD help lines. The runs do not cover live keys, the mouse pointer or a pad.
+- Allocation: none measured in `Walk` and `Settle`, `ReachAction` updates and `HeroControls.Read` (tests). Device capture and the voxel terrain queries were not measured.
+- Not done: the fixed clock for interactive play (section 2).
