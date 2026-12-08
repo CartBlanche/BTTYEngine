@@ -1,6 +1,6 @@
 # Design: the bottle slice (pick up and throw on the move, a hit, a fall)
 
-Status: **B1 to B5 built** (2026-12-08, section 12). Section 11 questions 2 and 4 are answered (the bottle shatters; a new `BottleDemo`, with the moving actions also in Hero World). Owner decisions of 2026-12-08 are in section 1a.
+Status: **B1 to B6 built** (2026-12-08, section 12). Section 11 questions 2 and 4 are answered (the bottle shatters; a new `BottleDemo`, with the moving actions also in Hero World). Owner decisions of 2026-12-08 are in section 1a.
 Related: [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md) (steps T1 to T3), [EnginePlan_Master.md](./EnginePlan_Master.md) (TODO "pick up while walking or running", A4.7 ragdoll), [Design_BepuAdapter.md](./Design_BepuAdapter.md).
 
 ## 1. What you see when it is done
@@ -206,4 +206,13 @@ The owner pointed out that the impact is like the blast, so they share one path 
 - **Shattering:** material `glass` with `shatterSpeed` 7 (DEF059). `Physics/Voxel/ShardBurst`: a fixed pool of expendable shards.
 - `BottleDemo`: the figure is now the enemy: it is carried by the stumble, dazed after a head hit; bottles break; Backspace restores everything.
 - Not built: a knock out from a strike (the owner's choice is that a bottle stuns), dropping a held item when hit, Hero World's bottle (still wood, no breaking), strikes on the hero.
+
+### B6 timeline and scripted scene (built 2026-12-08)
+
+Owner: good for now and a great start. The original plays a little differently; it is an homage, not a shot for shot copy.
+
+- `Sim/Timeline` (cues at 60 Hz step numbers of the demo's fixed step), `Characters/ScriptedIntent`, `OrbitShot` (`Camera/`). Shots are their own cuts and eased moves; `CameraTransitionManager` is not used, since the demo camera is an orbit.
+- `Demos/BottleDemo/Scene.cs`: five shots; the enemy walks then rushes, the hero runs, grabs, throws (step 108, head hit at 133) and walks up to the dazed enemy. 7 seconds.
+- The demo opens waiting on the first shot with the clock stopped. Enter or pad A plays (HUD hidden), C or pad Start takes control. `--scene` plays it in a scripted run. Backspace and K are ignored while it plays.
+- Repeatability: `Tools/check-bottle-scene.sh` runs the scene twice in fresh processes and compares a hash of the physics, both characters' joints and the bottles; it matched. It is not part of the test suite (the demo needs a display). A replay inside the same run is not claimed identical (animation times and physics order are not reset). Frame rate independence was not checked in interactive play.
 

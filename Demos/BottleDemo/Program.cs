@@ -30,7 +30,7 @@ namespace BottleDemo
     /// <summary>
     /// The bottle slice's own demo: a grey-box shop plaza, the hero walking and running in it, taking a bottle off a planter on the move and throwing it.
     /// The bottle breaks where it hits; whoever it hits staggers, and is dazed after a blow to the head. The hero is simulated on the fixed clock (the later
-    /// scripted scene must play the same every time). The scripted sequence comes with a later step (Design_BottleSlice.md).
+    /// scripted scene must play the same every time). It opens waiting on the scripted scene (Scene.cs): Enter or pad A plays it, C or pad Start takes control.
     /// </summary>
     sealed class BottleDemoGame : DemoGame, ISimSystem
     {
@@ -47,6 +47,11 @@ namespace BottleDemo
             public string Id; public Vector3 Home, Position; public float Spin, Heading, Age, Still;
             public bool Held, Flying, Broken; public Vector3 Velocity; public float Side = 1f /* which hand has it */; public PhysicsBody Body; public SourceInstance Source;
         }
+
+        enum Mode : byte { Free, Waiting, Playing, Done }
+        Mode _mode;
+        readonly Scene _scene = new Scene();
+        bool _sceneFlag, _playKey;
 
         CharacterFigure _figure;
         // The enemy. Standing it is posed and reacts to blows; slack (K) it is eleven physics bodies read back into the same rig.
@@ -109,6 +114,7 @@ namespace BottleDemo
                 case "--press-f-at": _pressFAt = int.Parse(next()); return true;
                 case "--throw-at": _throwAt = int.Parse(next()); return true;
                 case "--stats": _stats = true; return true;
+                case "--scene": _sceneFlag = true; return true;              // play the scripted scene
                 case "--knock-at": _knockAt = int.Parse(next()); return true;
                 case "--stop-at": _stopAt = int.Parse(next()); return true;      // stop walking at this step
                 case "--cam": { var p = next().Split(','); _cam = Array.ConvertAll(p, F); return true; }     // yaw,pitch,distance,x,z,y
@@ -176,6 +182,14 @@ namespace BottleDemo
             _before = DeviceState.Capture();
             PoseHero(0f);
             StandDummy(0f);
+            // Played by hand it opens on the scene's first shot, waiting. Scripted runs start free unless they ask for the scene.
+            if (_sceneFlag || !IsScripted)
+            {
+                RestartScene();
+                if (_sceneFlag) { _mode = Mode.Playing; HudVisible = false; }
+                else { _mode = Mode.Waiting; Paused = true; }        // the clock stands still, so it always starts from the same state
+                _scene.Aim(Camera, _body.Position, _enemy.Position);
+            }
             _loadMs = watch.ElapsedMilliseconds;
         }
 
@@ -195,8 +209,20 @@ namespace BottleDemo
             else
             {
                 var keys = Keyboard.GetState();
-                if (keys.IsKeyDown(Keys.Back)) { ResetBottles(); _shards.Clear(); _doll?.Remove(); _doll = null; _lastHit = ""; StandEnemyUp(); }
-                if ((keys.IsKeyDown(Keys.K) && !_knockKey) || (now.Pad.Buttons.Y == ButtonState.Pressed && !_knockKey)) _knock = true;
+                bool play = keys.IsKeyDown(Keys.Enter) || now.Pad.IsButtonDown(Buttons.A);
+                if (play && !_playKey && _mode != Mode.Playing)
+                {
+                    if (_mode != Mode.Waiting) RestartScene();
+                    _mode = Mode.Playing; Paused = false; HudVisible = false; _intent = read = default;
+                }
+                _playKey = play;
+                if (_mode != Mode.Free && (keys.IsKeyDown(Keys.C) || now.Pad.IsButtonDown(Buttons.Start)))
+                {
+                    _mode = Mode.Free; Paused = false; HudVisible = true; _intent = read = default;
+                    Camera.Pitch = 0.22f; Camera.Distance = 8f;
+                }
+                if (_mode == Mode.Free && keys.IsKeyDown(Keys.Back)) { ResetBottles(); _shards.Clear(); _doll?.Remove(); _doll = null; _lastHit = ""; StandEnemyUp(); }
+                if ((keys.IsKeyDown(Keys.K) && !_knockKey) || (now.Pad.Buttons.Y == ButtonState.Pressed && !_knockKey)) _knock = _mode == Mode.Free;
                 _knockKey = keys.IsKeyDown(Keys.K) || now.Pad.Buttons.Y == ButtonState.Pressed;
                 if (keys.IsKeyDown(Keys.V) && !_autoKey) _autoTarget = !_autoTarget;
                 _autoKey = keys.IsKeyDown(Keys.V);
@@ -212,7 +238,8 @@ namespace BottleDemo
             else if (read.Aim == AimKind.Pointer && GraphicsDevice.Viewport.Bounds.Contains(now.Mouse.Position)
                      && Aiming.PickGround(World, GraphicsDevice.Viewport, Camera, now.Mouse, _terrain.OverheadMaterial, out var hit)) _pointed = hit;
 
-            if (_cam == null)
+            if (_cam == null && _mode != Mode.Free) _scene.Aim(Camera, _body.Position, _enemy.Position);
+            else if (_cam == null)
                 Camera.Target += (_body.Position + new Vector3(0f, 2f, 0f) - Camera.Target) * Math.Min(1f, 6f * (float)gameTime.ElapsedGameTime.TotalSeconds);
         }
 
@@ -226,6 +253,15 @@ namespace BottleDemo
             const float dt = 1f / 60f;
             ReadHits();            // from the physics step before this one
             var intent = _intent;
+            if (_mode == Mode.Playing)
+            {
+                // Only the script speaks: nothing a hand, the mouse or a setting does can change how the scene goes.
+                _scene.Cues.Advance();
+                intent = _scene.Hero.Read(_body.Position);
+                _pointed = null; _autoTarget = true;
+                if (_scene.Cues.Finished) { _mode = Mode.Done; HudVisible = true; }
+            }
+            else if (_mode == Mode.Done) intent = default;
             _intent.InteractPressed = _intent.ThrowPressed = false;
             if (_step >= _stopAt) intent.Move = Vector2.Zero;
             if (_step == _pressFAt) intent.InteractPressed = true;
@@ -263,6 +299,29 @@ namespace BottleDemo
 
         // ---------------------------------------------------------------- the figure to knock down
 
+        // Everything back to how the scene begins. A fresh start of the demo plays it exactly the same; a replay may differ in small ways.
+        void RestartScene()
+        {
+            ResetBottles(); _shards.Clear(); _doll?.Remove(); _doll = null; _lastHit = ""; _knock = false;
+            _scene.Restart(); _step = 0; _throwTarget = null; _intent = default; _autoTarget = true;
+            _body.Place(Scene.HeroStart.X, Scene.HeroStart.Z, 0f);
+            _react.Reset();
+            _enemy.Place(Scene.EnemyStart.X, Scene.EnemyStart.Z, MathF.PI);
+            SolidDummy(true);
+            PoseHero(0f); StandDummy(0f);
+        }
+
+        // Where everyone and everything ended up, to compare two runs of the scene (--hash).
+        protected override ulong StateHash()
+        {
+            ulong h = _physics.StateHash();
+            void Mix(float v) => h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
+            foreach (var joints in new[] { _figure.Joints, _dummy.Joints })
+                foreach (var m in joints) { Mix(m.M11); Mix(m.M12); Mix(m.M13); Mix(m.M21); Mix(m.M22); Mix(m.M23); Mix(m.M41); Mix(m.M42); Mix(m.M43); }
+            foreach (var b in _bottles) { Mix(b.Position.X); Mix(b.Position.Y); Mix(b.Position.Z); Mix(b.Broken ? 1f : 0f); }
+            return h;
+        }
+
         void StandEnemyUp()
         {
             _react.Reset();
@@ -278,6 +337,9 @@ namespace BottleDemo
                 _enemy.Carry(_react.Velocity * dt, Voxel.SIZE);
                 _react.Update(dt);
             }
+            var asked = _mode == Mode.Playing ? _scene.Enemy.Read(_enemy.Position) : default;
+            if (_react.Active) { _scene.Enemy.Stop(); asked = default; }            // the blow ends the rush
+            _enemy.Walk(new CharacterMove { Direction = asked.Move, Run = asked.Run }, dt);
             _enemy.Settle(false, dt);
             if (_physics.IsAlive(_dummyBody)) _physics.SetPose(_dummyBody, CapsuleMiddle(), Quaternion.Identity);
         }
@@ -290,11 +352,15 @@ namespace BottleDemo
             var f = _dummy;
             Array.Copy(f.Joints, _dummyBefore, f.Joints.Length);
             _dummyRoot = f.Root(_enemy.Position, _enemy.Yaw);
-            f.Idle.Enabled = true; f.Walk.Enabled = false;
+            bool walking = _enemy.Moving && !_react.Active;
+            f.Idle.Enabled = !walking; f.Walk.Enabled = walking;
+            f.Walk.TimeScale = _enemy.Run.Scale;
             f.Anim.Update(dt);
             f.Anim.Evaluate(f.Pose);
             _react.ApplyBody(f, _enemy.Yaw);
+            _enemy.Run.Apply(f.Pose, f.Spine, f.Rig.IndexOf("elbowL"), f.Rig.IndexOf("elbowR"), true);
             f.PlantFeet(_dummyRoot, _heightAt);
+            if (walking) f.ToesFirstLanding(_dummyRoot, _heightAt, _enemy.Velocity);
             _react.ApplyLegs(f, _dummyRoot, _heightAt, dt);
             _react.ApplyArms(f, _dummyRoot);
             f.Rig.Evaluate(f.Pose, _dummyRoot, f.Joints, f.Parts);
@@ -566,6 +632,8 @@ namespace BottleDemo
 
         protected override IEnumerable<string> ControlLines()
         {
+            yield return "ENTER (PAD A) = Play the scene";
+            yield return "C (PAD START) = Take control";
             yield return "W A S D = Move (SHIFT runs)";
             yield return "F = Pick up (also on the move)";
             yield return "T / RIGHT-CLICK = Throw at the mouse";
@@ -578,6 +646,8 @@ namespace BottleDemo
         protected override IEnumerable<string> OverlayLines()
         {
             yield return "BOTTLE DEMO: SHOP PLAZA (GREY BOX)";
+            if (_mode == Mode.Waiting) { yield return "Press ENTER to play the scene, C to take control"; yield break; }
+            if (_mode == Mode.Done) yield return "Scene over: ENTER plays it again, C takes control";
             yield return _held != null ? "Holding a bottle" : "A bottle stands on three of the planters";
             yield return _autoTarget ? "Auto target: on" : "Auto target: off (aim with the mouse)";
             if (_lastHit.Length > 0) yield return _lastHit;

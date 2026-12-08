@@ -1,0 +1,71 @@
+using System;
+using BTTYDemoHost;
+using BTTYEngine;
+using BTTYEngine.Characters;
+using BTTYEngine.Sim;
+using Microsoft.Xna.Framework;
+
+namespace BottleDemo
+{
+    /// <summary>
+    /// Beat 9 up to the human shield, as cues: the enemy comes up the plaza and rushes, the hero runs, takes the bottle off the planter, throws it and walks up
+    /// to the dazed enemy. Only the decisions are here; the grab, the flight, the glass and the stagger are the simulation's. Steps are 1/60 s.
+    /// </summary>
+    sealed class Scene
+    {
+        public readonly Timeline Cues = new Timeline();
+        public readonly ScriptedIntent Hero = new ScriptedIntent();
+        public readonly ScriptedIntent Enemy = new ScriptedIntent();
+
+        public static readonly Vector3 HeroStart = new Vector3(23.15f, 0f, 20f);
+        public static readonly Vector3 EnemyStart = new Vector3(24f, 0f, 41f);
+
+        static readonly OrbitShot Opening = OrbitShot.Move(1.1f, MathF.PI - 0.12f, MathF.PI - 0.05f, 0.2f, 0.17f, 10f, 8f, new Vector3(0f, 2.2f, 1.5f));
+
+        OrbitShot _shot;
+        int _cutAt;
+        bool _onEnemy;
+
+        public Scene()
+        {
+            const float South = MathF.PI, East = MathF.PI / 2f, West = MathF.PI * 1.5f;
+            // Behind the hero, looking up the plaza at what is coming.
+            Cut(0, false, Opening);
+            // From the side, low: the grab off the planter without stopping.
+            Cut(48, false, OrbitShot.Move(0.8f, West - 0.35f, West + 0.1f, 0.2f, 0.16f, 6.5f, 6f, new Vector3(0f, 1.9f, 0.6f)));
+            // Over the shoulder for the throw.
+            Cut(100, false, OrbitShot.Move(0.6f, South + 0.3f, South + 0.22f, 0.16f, 0.14f, 6f, 5.4f, new Vector3(0f, 2.4f, 2f)));
+            // The blow, side on, the glass flying.
+            Cut(126, true, OrbitShot.Move(1.4f, East + 0.35f, East, 0.12f, 0.1f, 6.5f, 5.6f, new Vector3(0f, 2.2f, 0f)));
+            // Both of them, circling slowly.
+            Cut(215, true, OrbitShot.Move(3.2f, West + 0.6f, West - 0.2f, 0.2f, 0.28f, 9f, 8f, new Vector3(0f, 1.8f, -1f)));
+
+            Cues.At(0, () => Enemy.WalkTo(23.8f, 28f))
+                .At(0, () => Hero.WalkTo(23.15f, 32f, true))
+                .At(63, () => Hero.PressInteract())
+                .At(66, () => Enemy.WalkTo(23.8f, 28f, true))       // the rush
+                .At(108, () => Hero.PressThrow())
+                .At(150, () => Hero.Stop())
+                .At(185, () => Hero.WalkTo(23.6f, 31.5f));
+            Cues.Length = 420;
+            Restart();
+        }
+
+        void Cut(int step, bool onEnemy, OrbitShot shot) => Cues.At(step, () => { _shot = shot; _cutAt = step; _onEnemy = onEnemy; });
+
+        public void Restart()
+        {
+            Cues.Restart(); Hero.Reset(); Enemy.Reset();
+            // The first shot, so the scene can be shown waiting on it.
+            _cutAt = 0; _onEnemy = false;
+            _shot = Opening;
+        }
+
+        /// <summary>Points the camera: the current shot at the time the cues have reached.</summary>
+        public void Aim(DemoCamera camera, Vector3 hero, Vector3 enemy)
+        {
+            _shot.At(Math.Max(0, Cues.Step - _cutAt) / 60f, _onEnemy ? enemy : hero, out camera.Yaw, out camera.Pitch, out camera.Distance, out var target);
+            camera.Target = target;
+        }
+    }
+}
