@@ -1,4 +1,5 @@
 using System;
+using BTTYEngine.Animation;
 using BTTYEngine.Characters;
 using Microsoft.Xna.Framework;
 using Xunit;
@@ -46,6 +47,69 @@ namespace BTTYEngine.Tests
             Assert.InRange(Vector3.Distance(captive.Position, hold.CaptivePlace(holder)), 0f, 0.05f);
             hold.Release();
             Assert.False(hold.Busy);
+        }
+
+        // Open ground up to a wall across z = 3.
+        sealed class Walled : ICharacterTerrain
+        {
+            public float HeightAt(float x, float z) => 0f;
+            public bool Walkable(float x, float z, float fromGround) => z < 3f;
+            public float WaterSurfaceAt(float x, float z) => -1f;
+            public Vector3 CurrentAt(Vector3 position) => Vector3.Zero;
+            public bool TryGround(float x, float z, float topY, float bottomY, out GroundHit hit) { hit = new GroundHit(0f, Vector3.UnitY); return true; }
+        }
+
+        static ShieldHold Held(CharacterController holder, CharacterController captive)
+        {
+            captive.Position = holder.Position + holder.Forward * 1.2f;
+            var hold = new ShieldHold();
+            hold.Start(holder, captive);
+            for (int i = 0; i < 60; i++) hold.Update(Dt, holder, captive);
+            return hold;
+        }
+
+        static void Go(ShieldHold hold, CharacterController holder, CharacterController captive, Vector2 direction, Vector3? faceAt, int steps)
+        {
+            for (int i = 0; i < steps; i++)
+            {
+                holder.Walk(hold.Steer(holder, direction, faceAt, Dt), Dt);
+                hold.Update(Dt, holder, captive);
+            }
+        }
+
+        [Fact]
+        public void Backing_away_keeps_the_facing_and_goes_at_half_speed()
+        {
+            var holder = ThrowActionTests.Body(); var captive = ThrowActionTests.Body();
+            var hold = Held(holder, captive);
+            var from = holder.Position; float yaw = holder.Yaw;
+            Go(hold, holder, captive, new Vector2(0f, -1f), null, 60);
+            Assert.Equal(yaw, holder.Yaw, 3);
+            Assert.Equal(from.Z - holder.WalkSpeed * hold.Pace, holder.Position.Z, 2);
+            Assert.True(hold.Moving);
+            Assert.InRange(Vector3.Distance(captive.Position, hold.CaptivePlace(holder)), 0f, 0.001f);
+        }
+
+        [Fact]
+        public void The_pair_turns_to_face_a_point_while_walking_another_way()
+        {
+            var holder = ThrowActionTests.Body(); var captive = ThrowActionTests.Body();
+            var hold = Held(holder, captive);
+            Go(hold, holder, captive, new Vector2(0f, -1f), new Vector3(-100f, 0f, 0f), 120);
+            Assert.InRange(MathF.Abs(MathHelper.WrapAngle(holder.Yaw + MathF.PI / 2f)), 0f, 0.05f);
+            Assert.True(holder.Position.Z < -1f);
+        }
+
+        [Fact]
+        public void A_wall_stops_the_pair_at_the_captive_not_the_holder()
+        {
+            var holder = new CharacterController(new Walled()); holder.Place(0f, 0f, 0f);
+            var captive = new CharacterController(new Walled()); captive.Place(0f, 1.2f, 0f);
+            var hold = Held(holder, captive);
+            Go(hold, holder, captive, new Vector2(0f, 1f), null, 600);
+            Assert.True(captive.Position.Z < 3f, $"captive at {captive.Position.Z}");
+            Assert.True(captive.Position.Z > 2.8f);
+            Assert.False(hold.Moving);
         }
 
         [Theory]

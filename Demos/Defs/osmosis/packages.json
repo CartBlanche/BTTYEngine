@@ -174,7 +174,7 @@
       "stackMode": "exclusive",
       "activationRules": { "enterRadius": 2.4, "exitRadius": 2.6 },
       "evictionRules": { "lingerSeconds": 0.0 },
-      "params": { "hold.reach": 2.4, "hold.closeSeconds": 0.45, "hold.ahead": 0.52, "hold.aside": 0.16, "hold.struggle": 1.0 },
+      "params": { "hold.reach": 2.4, "hold.closeSeconds": 0.45, "hold.ahead": 0.52, "hold.aside": 0.16, "hold.struggle": 1.0, "hold.pace": 0.5, "hold.turnRate": 3.0 },
       "capabilities": [
         { "capabilityId": "interact.shield", "inputHints": ["interact"], "conditions": ["target.stunned", "!target.held", "offHandFree"] }
       ]

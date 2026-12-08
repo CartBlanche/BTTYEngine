@@ -23,17 +23,24 @@ namespace BTTYEngine.Characters
         /// <summary>0 hangs still; 1 fights.</summary>
         public float Struggle { get; set; } = 1f;
 
+        /// <summary>Walking speed with a captive, as a share of normal, and how fast the pair turns (radians per second).</summary>
+        public float Pace { get; set; } = 0.5f;
+        public float TurnRate { get; set; } = 3f;
+
         public ShieldState State { get; private set; }
         public bool Busy => State != ShieldState.Idle;
         /// <summary>0 to 1: how far the hold has closed.</summary>
         public float Weight { get; private set; }
         /// <summary>Which hand has the gun: +1 right, -1 left. The other goes across the captive's chest.</summary>
         public float GunSide { get; private set; } = -1f;
+        /// <summary>How the pair actually moved over the last step while held (a wall may have stopped what was asked), and whether that is walking.</summary>
+        public Vector3 Velocity { get; private set; }
+        public bool Moving => Velocity.X * Velocity.X + Velocity.Z * Velocity.Z > 0.04f;
         /// <summary>Seconds since the grab began.</summary>
         public float Time { get; private set; }
 
-        float _fromYaw;
-        Vector3 _fromPosition;
+        float _fromYaw, _goodYaw;
+        Vector3 _fromPosition, _good;
 
         /// <summary>Takes the tuning from the captive's package ("hold.reach" and the rest); anything not given keeps its value.</summary>
         public void Configure(IReadOnlyDictionary<string, float> tuning)
@@ -43,6 +50,8 @@ namespace BTTYEngine.Characters
             if (tuning.TryGetValue("hold.ahead", out v)) Ahead = v;
             if (tuning.TryGetValue("hold.aside", out v)) Aside = v;
             if (tuning.TryGetValue("hold.struggle", out v)) Struggle = v;
+            if (tuning.TryGetValue("hold.pace", out v)) Pace = v;
+            if (tuning.TryGetValue("hold.turnRate", out v)) TurnRate = v;
         }
 
         public bool CanStart(CharacterController holder, CharacterController captive) =>
@@ -57,7 +66,7 @@ namespace BTTYEngine.Characters
         }
 
         /// <summary>Lets go at once. What happens to the captive (a shove, a fall) is the game's.</summary>
-        public void Release() { State = ShieldState.Idle; Weight = 0f; Time = 0f; }
+        public void Release() { State = ShieldState.Idle; Weight = 0f; Time = 0f; Velocity = Vector3.Zero; }
 
         /// <summary>Where the captive belongs, from where the holder is and faces.</summary>
         public Vector3 CaptivePlace(CharacterController holder) => holder.Position + holder.Forward * Ahead - holder.Right * (GunSide * Aside);
@@ -79,12 +88,49 @@ namespace BTTYEngine.Characters
                 var at = Vector3.Lerp(_fromPosition, to, Weight);
                 captive.Position = new Vector3(at.X, captive.Position.Y, at.Z);
                 captive.Yaw = _fromYaw + MathHelper.WrapAngle(holder.Yaw - _fromYaw) * Weight;
-                if (Time >= CloseSeconds) { State = ShieldState.Held; Weight = 1f; }
+                if (Time >= CloseSeconds) { State = ShieldState.Held; Weight = 1f; _good = holder.Position; _goodYaw = holder.Yaw; }
                 return;
             }
+            var before = _good;
+            KeepClear(holder);
+            Velocity = dt > 0f ? new Vector3((holder.Position.X - before.X) / dt, 0f, (holder.Position.Z - before.Z) / dt) : Vector3.Zero;
             var place = CaptivePlace(holder);
             captive.Position = new Vector3(place.X, captive.Position.Y, place.Z);
             captive.Yaw = holder.Yaw;
+        }
+
+        /// <summary>
+        /// The holder's walk while holding: slow, never running, and facing apart from the way they go. Turns them (<paramref name="faceAt"/> if given;
+        /// otherwise the way of travel, except that walking backwards keeps the facing) and returns the move to give <see cref="CharacterController.Walk"/>.
+        /// </summary>
+        public CharacterMove Steer(CharacterController holder, Vector2 direction, Vector3? faceAt, float dt)
+        {
+            if (State != ShieldState.Held) return new CharacterMove();
+            if (faceAt.HasValue)
+            {
+                var to = faceAt.Value - holder.Position;
+                if (to.X * to.X + to.Z * to.Z > 0.04f) holder.TurnTowards(MathF.Atan2(to.X, to.Z), TurnRate, dt);
+            }
+            else if (direction != Vector2.Zero && Vector2.Dot(Vector2.Normalize(direction), new Vector2(holder.Forward.X, holder.Forward.Z)) > -0.25f)
+                holder.TurnTowards(MathF.Atan2(direction.X, direction.Y), TurnRate, dt);
+            // An aim straight ahead tells the walk not to turn the body towards where it is going.
+            return new CharacterMove { Direction = direction, Pace = Pace, AimAt = holder.Position + holder.Forward * 1000f };      // far, so a side step does not swing it
+        }
+
+        // The captive goes where the holder's step or turn puts them, so that has to be somewhere to stand: each axis of the step alone, else none of it.
+        void KeepClear(CharacterController holder)
+        {
+            if (!holder.CanStand(CaptivePlace(holder)))
+            {
+                var wanted = holder.Position;
+                holder.Position = new Vector3(wanted.X, wanted.Y, _good.Z);
+                if (!holder.CanStand(CaptivePlace(holder)))
+                {
+                    holder.Position = new Vector3(_good.X, wanted.Y, wanted.Z);
+                    if (!holder.CanStand(CaptivePlace(holder))) { holder.Position = new Vector3(_good.X, wanted.Y, _good.Z); holder.Yaw = _goodYaw; }
+                }
+            }
+            _good = holder.Position; _goodYaw = holder.Yaw;
         }
 
         static float Ease(float s) => s * s * (3f - 2f * s);

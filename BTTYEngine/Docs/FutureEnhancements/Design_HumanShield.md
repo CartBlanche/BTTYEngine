@@ -119,3 +119,11 @@ Owner answers (2026-12-08): the package work comes before S2; no shooting yet, o
 **Tests:** target conditions (met, unmet, negated, unknown name rejected); the holder's conditions unchanged; the nearer of two dazed enemies wins; a type without `interact.shield` cannot be taken; the scripted scene's hash repeats.
 
 **As built:** as above, with two differences. Bottles grant no pick up ability, so there is no shared conflict group: F takes the enemy if one is offered, and otherwise picks up. `ShieldHold.Start` and `CanStart` lost their `stunned` argument (the package decides). `SourceKind.Character` and `SourceInstance.Flags` / `SetFlag` are new. Tests: `EnemyPackageTests`.
+
+## 12. S2: moving with the shield (built 2026-12-08)
+
+`ShieldHold.Steer` gives the holder's walk: half speed (`hold.pace`), no running, turning at `hold.turnRate` to a given point, else to the way of travel, except that backing away keeps the facing. `ShieldHold.Velocity` / `Moving` report what the pair really did. `Animation/DirectionalGait` (new, general) plays the walk in reverse when backing and turns the hips towards the line of travel with the spine turned back; both bodies use it. `CharacterController.CanStand` (new) lets the hold keep the captive out of walls, sliding along them. In `BottleDemo`, a player faces the pair with the mouse or right stick; the script never does (it will turn them itself in S5).
+
+Limits: a pure side step leaves about 15 degrees of foot slide (hips turn at most 75 degrees); the pair's legs can pass through each other a little; no foot placement refinements (pacing, toe first) while holding; stairs with a captive are untested.
+
+TODO (owner, 2026-12-08, fine for this stage): the blending while moving and turning with the captive can look a little odd at times.

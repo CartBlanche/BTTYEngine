@@ -161,6 +161,9 @@ namespace BTTYEngine.Characters
         }
 
         /// <summary>Carries the body along (a blow, not a walk), but not through walls. <paramref name="extraClimb"/> lets it be thrown up a taller ledge than it walks.</summary>
+        /// <summary>Whether the ground allows standing at a point, from the height stood on now (for something this character holds in front of them).</summary>
+        public bool CanStand(Vector3 at) => _terrain.Walkable(at.X, at.Z, Ground);
+
         public void Carry(Vector3 step, float extraClimb = 0f) => Slide(step.X, step.Z, Ground + extraClimb);
 
         // The whole step, else each axis alone, so the character slides along walls.

@@ -60,6 +60,7 @@ namespace BottleDemo
         VoxelPart _pistolPart;
         Matrix _pistolWorld;
         readonly ShieldHold _shield = new ShieldHold();
+        readonly DirectionalGait _gait = new DirectionalGait();        // legs for walking one way while facing another
         // The enemy. Standing it is posed and reacts to blows; slack (K) it is eleven physics bodies read back into the same rig.
         static readonly Vector3 DummyFeet = new Vector3(24.5f, 0f, 33f);
         CharacterFigure _dummy;
@@ -294,9 +295,9 @@ namespace BottleDemo
             UpdateThrow(dt, intent, out var face);
 
             bool stooping = _grab.State == MovingPickupState.Closing && _grab.Crouch > 0.25f;
-            if (_shield.State == ShieldState.Held && move != Vector2.Zero) _body.TurnTowards(MathF.Atan2(move.X, move.Y), 3f, dt);
-            if (_shield.Busy) move = Vector2.Zero;        // moving with a shield is the next step
-            _body.Walk(new CharacterMove
+            // With a shield the walk is the hold's: slow, and facing the mouse or stick if there is one (only a player's, never the script's).
+            if (_shield.Busy) _body.Walk(_shield.Steer(_body, move, _mode == Mode.Free ? _pointed : null, dt), dt);
+            else _body.Walk(new CharacterMove
             {
                 Direction = move, Run = intent.Run && !_reach.Picking && !stooping,
                 SlowWeight = _grab.Slow, SlowTo = _body.WalkSpeed * _grab.CrouchSpeedShare, AimAt = face,
@@ -324,7 +325,7 @@ namespace BottleDemo
             ResetBottles(); _shards.Clear(); _doll?.Remove(); _doll = null; _lastHit = ""; _knock = false;
             _scene.Restart(); _step = 0; _throwTarget = null; _intent = default; _autoTarget = true;
             _body.Place(Scene.HeroStart.X, Scene.HeroStart.Z, 0f);
-            _react.Reset(); _shield.Release();
+            _react.Reset(); _shield.Release(); _gait.Reset();
             _enemy.Place(Scene.EnemyStart.X, Scene.EnemyStart.Z, MathF.PI);
             SolidDummy(true);
             PoseHero(0f); StandDummy(0f); HoldPose();
@@ -428,17 +429,19 @@ namespace BottleDemo
             var f = _dummy;
             Array.Copy(f.Joints, _dummyBefore, f.Joints.Length);
             _dummyRoot = f.Root(_enemy.Position, _enemy.Yaw);
-            bool walking = _enemy.Moving && !_react.Active;
+            bool held = _shield.Busy;      // a captive's feet go where their holder takes them
+            bool walking = held ? _shield.Moving : _enemy.Moving && !_react.Active;
             f.Idle.Enabled = !walking; f.Walk.Enabled = walking;
-            f.Walk.TimeScale = _enemy.Run.Scale / DummySize;       // shorter legs, quicker steps
+            f.Walk.TimeScale = (held ? _gait.Direction * _shield.Pace : _enemy.Run.Scale) / DummySize;       // shorter legs, quicker steps
             f.Anim.Update(dt);
             f.Anim.Evaluate(f.Pose);
             _react.ApplyBody(f, _enemy.Yaw);
+            if (held) _gait.Apply(f.Pose, f.Rig.IndexOf("hips"), f.Spine);
             _shield.ApplyCaptiveBody(f);
             _enemy.Run.Apply(f.Pose, f.Spine, f.Rig.IndexOf("elbowL"), f.Rig.IndexOf("elbowR"), true);
             _enemy.Run.Swing(f.Pose, f.Rig.IndexOf("shoulderL"), f.Rig.IndexOf("shoulderR"));
             f.PlantFeet(_dummyRoot, _heightAt);
-            if (walking) f.ToesFirstLanding(_dummyRoot, _heightAt, _enemy.Velocity);
+            if (walking && !held) f.ToesFirstLanding(_dummyRoot, _heightAt, _enemy.Velocity);
             _react.ApplyLegs(f, _dummyRoot, _heightAt, dt);
             _react.ApplyArms(f, _dummyRoot);
             _shield.ApplyCaptiveArms(f, _dummyRoot, _enemy, _body);
@@ -634,11 +637,15 @@ namespace BottleDemo
         {
             var f = _figure;
             var root = f.Root(_body.Position, _body.Yaw);
-            f.Idle.Enabled = !_body.Moving; f.Walk.Enabled = _body.Moving;
-            if (dt > 0f && _body.Moving && !_reach.Picking && f.WalkContacts.NaturalSpeed > 0.01f)
+            bool held = _shield.Busy;
+            bool walking = held ? _shield.Moving : _body.Moving;
+            f.Idle.Enabled = !walking; f.Walk.Enabled = walking;
+            _gait.Update(dt, _body.Yaw, held && walking ? _shield.Velocity : Vector3.Zero);
+            if (dt > 0f && walking && !held && !_reach.Picking && f.WalkContacts.NaturalSpeed > 0.01f)
                 f.Pacer.Update(dt, _terrain, f.Predictor, f.WalkContacts, root, f.Walk.Time, Math.Max(0.1f, f.Walk.TimeScale), _body.Velocity, Scale, true);
             else f.Pacer.Reset();
-            f.Walk.TimeScale = f.Pacer.RateScale * _body.Run.Scale * _body.SlowFactor * _throw.StrideRate;
+            f.Walk.TimeScale = held ? _gait.Direction * _shield.Pace
+                : f.Pacer.RateScale * _body.Run.Scale * _body.SlowFactor * _throw.StrideRate;
             f.Bridge.Update(_held == null || _held.Side > 0f ? _osmosis.Resolved : null, dt);      // the item package poses the right arm
             f.Anim.Update(dt);
             f.Anim.Evaluate(f.Pose);
@@ -648,8 +655,10 @@ namespace BottleDemo
             // The pistol arm swings with the gait, elbow in; the other only while its hand is empty.
             _body.Run.Apply(f.Pose, f.Spine, f.Rig.IndexOf("elbowL"), _held == null ? f.Rig.IndexOf("elbowR") : -1);
             _body.Run.Swing(f.Pose, f.Rig.IndexOf("shoulderL"), _held == null ? f.Rig.IndexOf("shoulderR") : -1);
+            _gait.Apply(f.Pose, f.Rig.IndexOf("hips"), f.Spine);
             f.PlantFeet(root, _heightAt);
-            if (_body.Moving) f.ToesFirstLanding(root, _heightAt, _body.Velocity);
+            if (held) { }       // short backward and side steps: no toe-first landing
+            else if (_body.Moving) f.ToesFirstLanding(root, _heightAt, _body.Velocity);
             else _throw.ApplyStep(f, root, _body, _heightAt);
             if (_reach.Picking)
             {
@@ -718,6 +727,7 @@ namespace BottleDemo
             yield return "W A S D = Move (SHIFT runs)";
             yield return "F = Pick up, or take a dazed enemy";
             yield return "G (PAD B) = Let the shield go";
+            yield return "Holding: W A S D moves, the mouse faces";
             yield return "T / RIGHT-CLICK = Throw at the mouse";
             yield return "K (PAD Y) = Knock the enemy down";
             yield return "V = Auto target on / off";
