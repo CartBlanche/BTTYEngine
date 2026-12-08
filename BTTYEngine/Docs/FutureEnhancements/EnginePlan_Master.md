@@ -716,4 +716,9 @@ Today: packages, capability ids, flags and numeric params are data, and several 
 
 An item package for arrows and the bow in the hero's hands, using `ArrowPool` and `BowAction`. Build when the scene needs it.
 
-- TODO (owner question 2026-12-08): make the engine's cameras collision aware, switchable and tuned per game. `ShoulderCamera` has its own collision; it should become a shared piece that any camera can use, and free play in BottleDemo should then use the shoulder camera. Design before building.
+- TODO (owner decisions 2026-12-08): one follow camera for the engine. **Design before building.**
+  - One camera with settings for angle, distance, offset, lens, smoothing and whether it turns with the character; each game customises it, as the demos do.
+  - `IsometricCamera` to be a true orthographic projection if possible (today it is a 20 degree perspective).
+  - Collision as a separate pluggable piece, off by default: third person and shoulder views slide in then move closer; side, isometric and top-down views hide or fade what blocks; it should be able to ignore things such as foliage, and see more than the voxel world.
+  - The present camera classes stay, as presets, so VoxelShooter and other games do not break. `ShoulderCamera` folds in; free play in BottleDemo then uses it.
+  - Smoothing independent of the frame rate everywhere (only `ThirdPersonCamera` is fixed so far).
