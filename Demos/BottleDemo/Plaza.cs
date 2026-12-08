@@ -17,7 +17,7 @@ namespace BottleDemo
         static byte _solid, _overhead;
 
         /// <summary>The planters a bottle stands on (voxel x, z).</summary>
-        public static readonly (int X, int Z)[] BottleSpots = { (45, 52), (54, 66), (40, 80) };
+        public static readonly (int X, int Z)[] BottleSpots = { (45, 48), (54, 66), (40, 80) };
 
         public static void Build(VoxelWorld world, byte solid, byte overhead)
         {
@@ -39,7 +39,7 @@ namespace BottleDemo
             foreach (int x in new[] { 28, 33, 38 }) Box(x, GroundTop + 10, 38, x, GroundTop + 10, 62, rust, _overhead);
             foreach (int z in new[] { 38, 44, 50, 56, 62 }) Box(28, GroundTop + 10, z, 38, GroundTop + 10, z, rust, _overhead);
             // Planters: long ones lying along the plaza, to run past with the bottle at hand, and two stubby ones.
-            Planter(44, 48, 45, 55);
+            Planter(44, 44, 45, 51);
             Planter(54, 62, 55, 69);
             Planter(39, 76, 40, 83);
             Planter(60, 44, 62, 46);

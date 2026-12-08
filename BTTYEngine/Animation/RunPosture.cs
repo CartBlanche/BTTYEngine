@@ -17,6 +17,8 @@ namespace BTTYEngine.Animation
         public float Lean { get; set; } = 0.14f;
         /// <summary>Extra elbow flexion at full run, degrees.</summary>
         public float ElbowDegrees { get; set; } = 55f;
+        /// <summary>How much further the arms swing at full run, as a multiple of the walk's own swing.</summary>
+        public float SwingScale { get; set; } = 2.4f;
         /// <summary>Seconds to ease fully in or out.</summary>
         public float EaseSeconds { get; set; } = 0.35f;
 
@@ -42,6 +44,21 @@ namespace BTTYEngine.Animation
             Add(pose, spine, Lean * w);
             float bend = -MathHelper.ToRadians(ElbowDegrees) * w;   // a negative pitch bends the elbow (the rig's convention)
             if (armsFree) { Add(pose, elbowL, bend); Add(pose, elbowR, bend); }       // held items pose the arms themselves
+        }
+
+        /// <summary>Widens the arm swing the walk already gives the shoulders, in proportion to the weight. Pass -1 for an arm something else is posing.</summary>
+        public void Swing(Pose pose, int shoulderL, int shoulderR)
+        {
+            if (Weight <= 0.001f) return;
+            float extra = (SwingScale - 1f) * Weight * Weight * (3f - 2f * Weight);
+            Widen(pose, shoulderL, extra); Widen(pose, shoulderR, extra);
+        }
+
+        static void Widen(Pose pose, int joint, float extra)
+        {
+            if (joint < 0) return;
+            Euler.XyzFromQuaternion(pose.Rotations[joint], out float pitch, out _, out _);
+            Add(pose, joint, pitch * extra);
         }
 
         static void Add(Pose pose, int joint, float pitch)

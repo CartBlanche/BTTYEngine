@@ -40,7 +40,9 @@ namespace BottleDemo
         // Auto target (for now): a throw goes to the figure's head when it is this near and roughly where the hero faces or the player points.
         const float AutoRange = 60f, AutoCone = 1.3f;      // the range covers the whole plaza
         // The standing figure's body, so thrown things strike it.
-        const float DummyRadius = 0.36f, DummyHalf = 1.08f;
+        // The enemy is a little shorter than the hero.
+        const float DummySize = 0.91f, DummyScale = Scale * DummySize;
+        const float DummyRadius = 0.36f * DummySize, DummyHalf = 1.08f * DummySize;
 
         sealed class Bottle
         {
@@ -54,6 +56,10 @@ namespace BottleDemo
         bool _sceneFlag, _playKey;
 
         CharacterFigure _figure;
+        // The hero's pistol, in the left hand; the right takes and throws. And the enemy taken as a shield.
+        VoxelPart _pistolPart;
+        Matrix _pistolWorld;
+        readonly ShieldHold _shield = new ShieldHold();
         // The enemy. Standing it is posed and reacts to blows; slack (K) it is eleven physics bodies read back into the same rig.
         static readonly Vector3 DummyFeet = new Vector3(24.5f, 0f, 33f);
         CharacterFigure _dummy;
@@ -138,7 +144,7 @@ namespace BottleDemo
             var binds = BindingDb.LoadFromFiles(rig, clips.Value, Path.Combine(defs, "clips", "humanoid.bindings.json"));
             if (!binds.Ok) throw new InvalidDataException("Bindings are invalid:\n" + string.Join("\n", binds.Diagnostics));
             _figure = new CharacterFigure(rig, clips.Value, binds.Value, Scale);
-            _dummy = new CharacterFigure(rig, clips.Value, binds.Value, Scale);
+            _dummy = new CharacterFigure(rig, clips.Value, binds.Value, DummyScale);
             _dummyBefore = new Matrix[rig.JointCount];
 
             if (!definitions.Value.TryStrike("bottle", out _strike) || !definitions.Value.TryMaterial("glass", out _glass))
@@ -147,7 +153,7 @@ namespace BottleDemo
             World.AmbientColor = new Color(146, 158, 192); World.SunColor = new Color(140, 146, 168);
             Plaza.Build(World, Material("stone"), Material("leaves"));
             _terrain = new VoxelCharacterTerrain(World) { OverheadMaterial = Material("leaves") };
-            _body = new CharacterController(_terrain);
+            _body = new CharacterController(_terrain) { Handedness = Handedness.Right };      // the left hand has the pistol
             _body.Place(_start.X, _start.Z, 0f);                                // facing north, up the plaza
             _heightAt = _terrain.HeightAt;
             _socket = name => _held != null && _held.Side > 0f && name == "grip_r" ? _heldWorld.Translation : null;
@@ -158,6 +164,7 @@ namespace BottleDemo
             if (packages.Value.TryPackage("reaction.blast", out var reaction)) _react.Stumble.Apply(reaction.Params);      // the blast's stumble tuning
             _bottlePart = DemoProps.Bottle();
             _shardPart = DemoProps.Shard();
+            _pistolPart = DemoProps.Pistol();
             for (int i = 0; i < Plaza.BottleSpots.Length; i++)
             {
                 var (x, z) = Plaza.BottleSpots[i];
@@ -182,13 +189,14 @@ namespace BottleDemo
             _before = DeviceState.Capture();
             PoseHero(0f);
             StandDummy(0f);
+            HoldPose();
             // Played by hand it opens on the scene's first shot, waiting. Scripted runs start free unless they ask for the scene.
             if (_sceneFlag || !IsScripted)
             {
                 RestartScene();
                 if (_sceneFlag) { _mode = Mode.Playing; HudVisible = false; }
                 else { _mode = Mode.Waiting; Paused = true; }        // the clock stands still, so it always starts from the same state
-                _scene.Aim(Camera, _body.Position, _enemy.Position);
+                if (_cam == null) _scene.Aim(Camera, _body.Position, _enemy.Position);
             }
             _loadMs = watch.ElapsedMilliseconds;
         }
@@ -222,7 +230,7 @@ namespace BottleDemo
                     Camera.Pitch = 0.22f; Camera.Distance = 8f;
                 }
                 if (_mode == Mode.Free && keys.IsKeyDown(Keys.Back)) { ResetBottles(); _shards.Clear(); _doll?.Remove(); _doll = null; _lastHit = ""; StandEnemyUp(); }
-                if ((keys.IsKeyDown(Keys.K) && !_knockKey) || (now.Pad.Buttons.Y == ButtonState.Pressed && !_knockKey)) _knock = _mode == Mode.Free;
+                if ((keys.IsKeyDown(Keys.K) && !_knockKey) || (now.Pad.Buttons.Y == ButtonState.Pressed && !_knockKey)) _knock = _mode == Mode.Free || _mode == Mode.Done;
                 _knockKey = keys.IsKeyDown(Keys.K) || now.Pad.Buttons.Y == ButtonState.Pressed;
                 if (keys.IsKeyDown(Keys.V) && !_autoKey) _autoTarget = !_autoTarget;
                 _autoKey = keys.IsKeyDown(Keys.V);
@@ -230,6 +238,7 @@ namespace BottleDemo
             // Keep presses that no step has seen yet.
             read.InteractPressed |= _intent.InteractPressed;
             read.ThrowPressed |= _intent.ThrowPressed;
+            read.DropPressed |= _intent.DropPressed;
             _intent = read;
 
             _pointed = null;
@@ -261,14 +270,15 @@ namespace BottleDemo
                 _pointed = null; _autoTarget = true;
                 if (_scene.Cues.Finished) { _mode = Mode.Done; HudVisible = true; }
             }
-            else if (_mode == Mode.Done) intent = default;
-            _intent.InteractPressed = _intent.ThrowPressed = false;
+            else if (_mode == Mode.Done) intent = new CharacterIntent { DropPressed = intent.DropPressed };      // the shield can still be let go
+            _intent.InteractPressed = _intent.ThrowPressed = _intent.DropPressed = false;
             if (_step >= _stopAt) intent.Move = Vector2.Zero;
             if (_step == _pressFAt) intent.InteractPressed = true;
             if (_step == _throwAt) intent.ThrowPressed = true;
             _step++;
 
-            if (intent.InteractPressed && !_grab.Busy && !_throw.Busy && _reach.Pick == PickPhase.None) BeginPickUp();
+            if (intent.InteractPressed && !_grab.Busy && !_throw.Busy && !_shield.Busy && _reach.Pick == PickPhase.None) { BeginPickUp(); TryShield(); }
+            if (intent.DropPressed && _shield.Busy) Shove();
             var move = intent.Move;
             UpdateGrab(dt, move);
             if (_reach.Pick != PickPhase.None)
@@ -280,12 +290,15 @@ namespace BottleDemo
             UpdateThrow(dt, intent, out var face);
 
             bool stooping = _grab.State == MovingPickupState.Closing && _grab.Crouch > 0.25f;
+            if (_shield.State == ShieldState.Held && move != Vector2.Zero) _body.TurnTowards(MathF.Atan2(move.X, move.Y), 3f, dt);
+            if (_shield.Busy) move = Vector2.Zero;        // moving with a shield is the next step
             _body.Walk(new CharacterMove
             {
                 Direction = move, Run = intent.Run && !_reach.Picking && !stooping,
                 SlowWeight = _grab.Slow, SlowTo = _body.WalkSpeed * _grab.CrouchSpeedShare, AimAt = face,
             }, dt);
             _body.Settle(false, dt);
+            if (_doll == null) _shield.Update(dt, _body, _enemy);
 
             if (_held != null) { _held.Source.X = _body.Position.X; _held.Source.Y = _body.Position.Y; _held.Source.Z = _body.Position.Z; }
             _osmosis.CharacterPosition = _body.Position;
@@ -295,6 +308,7 @@ namespace BottleDemo
             _shards.Update(dt);
             if (_doll == null) { MoveEnemy(dt); StandDummy(dt); }
             else { _doll.ReadPose(_dummy.Pose, ref _dummyRoot); _dummy.Rig.Evaluate(_dummy.Pose, _dummyRoot, _dummy.Joints, _dummy.Parts); }
+            HoldPose();        // always: it also puts the pistol in the hand
         }
 
         // ---------------------------------------------------------------- the figure to knock down
@@ -305,10 +319,10 @@ namespace BottleDemo
             ResetBottles(); _shards.Clear(); _doll?.Remove(); _doll = null; _lastHit = ""; _knock = false;
             _scene.Restart(); _step = 0; _throwTarget = null; _intent = default; _autoTarget = true;
             _body.Place(Scene.HeroStart.X, Scene.HeroStart.Z, 0f);
-            _react.Reset();
+            _react.Reset(); _shield.Release();
             _enemy.Place(Scene.EnemyStart.X, Scene.EnemyStart.Z, MathF.PI);
             SolidDummy(true);
-            PoseHero(0f); StandDummy(0f);
+            PoseHero(0f); StandDummy(0f); HoldPose();
         }
 
         // Where everyone and everything ended up, to compare two runs of the scene (--hash).
@@ -322,9 +336,50 @@ namespace BottleDemo
             return h;
         }
 
+        // The shield: only a dazed enemy within reach, and only with the throwing hand free.
+        void TryShield()
+        {
+            if (_grab.Busy || _reach.Pick != PickPhase.None || _held != null || _doll != null) return;
+            if (!_shield.Start(_body, _enemy, _react.Stunned)) return;
+            _react.Reset(); _scene.Enemy.Stop();
+            _lastHit = "Taken as a shield (G lets go)";
+            if (_stats) Console.WriteLine($"shield step {_step}");
+        }
+
+        // Letting go: a shove, and they stumble away.
+        void Shove()
+        {
+            _shield.Release();
+            _react.Hit(_body.Forward * 3.2f, 1.2f);
+            _lastHit = "Shoved away";
+        }
+
+        // The holder's arms go where the captive has ended up this step, so this comes after both are posed.
+        void HoldPose()
+        {
+            var f = _figure;
+            var root = f.Root(_body.Position, _body.Yaw);
+            if (_shield.Busy)
+            {
+                _shield.ApplyHolderArms(f, root, _body, _dummy, _dummy.Joints);
+                f.Rig.Evaluate(f.Pose, root, f.Joints, f.Parts);
+            }
+            // The hand joint is the tip of the arm: the grip sits just back from it, inside the fist.
+            var tip = f.Joints[f.Rig.IndexOf("handL")];
+            var hand = tip.Translation - Vector3.Normalize(tip.Down) * 0.1f;
+            // Carried pointing ahead and down, a little out to clear the leg.
+            var aim = _body.Forward - _body.Right * 0.12f + new Vector3(0f, -0.35f, 0f);
+            if (_shield.Busy)
+            {
+                _shield.GunPoint(_body, _dummy, _dummy.Joints, out var atHead);
+                aim = Vector3.Lerp(aim, atHead, _shield.Weight);
+            }
+            _pistolWorld = Matrix.CreateScale(Scale * 1.25f) * Matrix.CreateWorld(Vector3.Zero, -Vector3.Normalize(aim), Vector3.Up) * Matrix.CreateTranslation(hand);
+        }
+
         void StandEnemyUp()
         {
-            _react.Reset();
+            _react.Reset(); _shield.Release();
             _enemy.Place(DummyFeet.X, DummyFeet.Z, MathF.PI);                   // facing the south end of the plaza
             SolidDummy(true);
         }
@@ -339,6 +394,7 @@ namespace BottleDemo
             }
             var asked = _mode == Mode.Playing ? _scene.Enemy.Read(_enemy.Position) : default;
             if (_react.Active) { _scene.Enemy.Stop(); asked = default; }            // the blow ends the rush
+            if (_shield.Busy) asked = default;
             _enemy.Walk(new CharacterMove { Direction = asked.Move, Run = asked.Run }, dt);
             _enemy.Settle(false, dt);
             if (_physics.IsAlive(_dummyBody)) _physics.SetPose(_dummyBody, CapsuleMiddle(), Quaternion.Identity);
@@ -354,15 +410,18 @@ namespace BottleDemo
             _dummyRoot = f.Root(_enemy.Position, _enemy.Yaw);
             bool walking = _enemy.Moving && !_react.Active;
             f.Idle.Enabled = !walking; f.Walk.Enabled = walking;
-            f.Walk.TimeScale = _enemy.Run.Scale;
+            f.Walk.TimeScale = _enemy.Run.Scale / DummySize;       // shorter legs, quicker steps
             f.Anim.Update(dt);
             f.Anim.Evaluate(f.Pose);
             _react.ApplyBody(f, _enemy.Yaw);
+            _shield.ApplyCaptiveBody(f);
             _enemy.Run.Apply(f.Pose, f.Spine, f.Rig.IndexOf("elbowL"), f.Rig.IndexOf("elbowR"), true);
+            _enemy.Run.Swing(f.Pose, f.Rig.IndexOf("shoulderL"), f.Rig.IndexOf("shoulderR"));
             f.PlantFeet(_dummyRoot, _heightAt);
             if (walking) f.ToesFirstLanding(_dummyRoot, _heightAt, _enemy.Velocity);
             _react.ApplyLegs(f, _dummyRoot, _heightAt, dt);
             _react.ApplyArms(f, _dummyRoot);
+            _shield.ApplyCaptiveArms(f, _dummyRoot, _enemy, _body);
             f.Rig.Evaluate(f.Pose, _dummyRoot, f.Joints, f.Parts);
         }
 
@@ -417,8 +476,8 @@ namespace BottleDemo
         {
             var from = new Vector3(_enemy.Position.X - _body.Position.X, 0f, _enemy.Position.Z - _body.Position.Z);
             var away = from.LengthSquared() > 0.01f ? Vector3.Normalize(from) : Vector3.UnitZ;
-            if (_doll == null) { SolidDummy(false); _react.Reset(); }
-            if (_doll == null) _doll = Ragdoll.Create(_physics, _dummy.Rig, _dummy.Joints, _dummyBefore, 1f / 60f, Scale);
+            if (_doll == null) { SolidDummy(false); _react.Reset(); _shield.Release(); }
+            if (_doll == null) _doll = Ragdoll.Create(_physics, _dummy.Rig, _dummy.Joints, _dummyBefore, 1f / 60f, DummyScale);
             if (_doll == null) SolidDummy(true);       // refused: it stays standing
             _doll?.Push(RagdollPart.Torso, away * 130f + new Vector3(0f, 25f, 0f));
             if (_stats) Console.WriteLine($"knock step {_step}");
@@ -566,7 +625,9 @@ namespace BottleDemo
             _reach.ApplyBody(f.Rig, f.Pose);
             _grab.ApplyBody(f.Rig, f.Pose);
             _throw.ApplyBody(f.Rig, f.Pose);
-            _body.Run.Apply(f.Pose, f.Spine, f.Rig.IndexOf("elbowL"), f.Rig.IndexOf("elbowR"), _held == null);
+            // The pistol arm swings with the gait, elbow in; the other only while its hand is empty.
+            _body.Run.Apply(f.Pose, f.Spine, f.Rig.IndexOf("elbowL"), _held == null ? f.Rig.IndexOf("elbowR") : -1);
+            _body.Run.Swing(f.Pose, f.Rig.IndexOf("shoulderL"), _held == null ? f.Rig.IndexOf("shoulderR") : -1);
             f.PlantFeet(root, _heightAt);
             if (_body.Moving) f.ToesFirstLanding(root, _heightAt, _body.Velocity);
             else _throw.ApplyStep(f, root, _body, _heightAt);
@@ -610,6 +671,7 @@ namespace BottleDemo
             VoxelFx.SetTint(new Vector3(0.55f, 0.75f, 0.6f));      // the same figure in other colours
             for (int p = 0; p < _dummy.Rig.Parts.Count; p++) DrawPart(_dummy.Rig.Parts[p], _dummy.Parts[p]);
             VoxelFx.SetTint(Vector3.One);
+            DrawPart(_pistolPart, Matrix.CreateTranslation(-_pistolPart.PivotInMesh) * _pistolWorld);
             var offset = Matrix.CreateTranslation(-_bottlePart.PivotInMesh);
             foreach (var b in _bottles) if (!b.Broken) DrawPart(_bottlePart, offset * (b.Held ? _heldWorld : Lying(b)));
             var centred = Matrix.CreateTranslation(-_shardPart.PivotInMesh - new Vector3(Voxel.HALF_SIZE, 0f, 0f)) * Matrix.CreateScale(0.14f);
@@ -634,7 +696,8 @@ namespace BottleDemo
             yield return "ENTER (PAD A) = Play the scene";
             yield return "C (PAD START) = Take control";
             yield return "W A S D = Move (SHIFT runs)";
-            yield return "F = Pick up (also on the move)";
+            yield return "F = Pick up, or take a dazed enemy";
+            yield return "G (PAD B) = Let the shield go";
             yield return "T / RIGHT-CLICK = Throw at the mouse";
             yield return "K (PAD Y) = Knock the enemy down";
             yield return "V = Auto target on / off";

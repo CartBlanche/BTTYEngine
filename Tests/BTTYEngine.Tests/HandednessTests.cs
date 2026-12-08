@@ -21,5 +21,20 @@ namespace BTTYEngine.Tests
                 Assert.True(Rightward(part + "L") < -0.05f, part + "L");
             }
         }
+
+        [Fact]
+        public void Running_widens_the_arm_swing_and_walking_leaves_it_alone()
+        {
+            var run = new Animation.RunPosture();
+            var pose = new Animation.Pose(1);
+            var walking = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.3f);
+            pose.Rotations[0] = walking;
+            run.Swing(pose, 0, -1);
+            Assert.Equal(walking, pose.Rotations[0]);
+            run.Update(1f, true);
+            run.Swing(pose, 0, -1);
+            Animation.Euler.XyzFromQuaternion(pose.Rotations[0], out float pitch, out _, out _);
+            Assert.Equal(0.3f * run.SwingScale, pitch, 3);
+        }
     }
 }

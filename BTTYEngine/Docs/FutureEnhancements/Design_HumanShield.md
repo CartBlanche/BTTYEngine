@@ -1,0 +1,96 @@
+# Design: the human shield and the arrow (the rest of beat 9)
+
+Status: **S1 built, waiting for the owner to judge it** (2026-12-08). Owner answers in section 8, build log in section 9.
+Related: [Design_BottleSlice.md](./Design_BottleSlice.md) (built, B1 to B6), [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md), [Design_TrailerPlaza.md](./Design_TrailerPlaza.md). Reference: the owner's four beat 9 screenshots (copyrighted; not in the repo).
+
+The plaza's look (P2 onwards) waits for a polish phase after all beats work (owner, 2026-12-08).
+
+## 1. What you see when it is done
+
+The hero runs with a pistol in the left hand, takes the bottle with the right without stopping, throws it and reaches the dazed enemy. They get behind them, lock the right arm across their chest and put the pistol to their head, seen over the hero's left shoulder. The captive struggles. Facing an archer on the raised slab, the archer draws and shoots; the arrow drops a little, strikes the shield close to the right hand and kills them. The hero shoves the body away and runs. The pistol is not fired.
+
+Scripted: when the hero grabs, where they back to, when the archer shoots and at what. Simulated: the arrow's flight, what it hits, where it sticks, and the reaction.
+
+## 2. What exists and what is missing
+
+| Need | Today | To build |
+|---|---|---|
+| Stunned enemy to take | `HitReaction.Stunned` | A rule for when a grab can start |
+| Holding a person | Nothing | A paired action over two characters |
+| Walking backwards | Only the forward walk (known limit) | The walk played in reverse; `AnimLayer.TimeScale` below zero is unproven |
+| Pistol | Item and package in Hero World; the model is demo code | A pistol in `DemoProps`; held at a target by arm IK |
+| Archer | Nothing | A third figure on the slab, a bow and arrow in voxels, a draw pose |
+| Arrow flight and sticking | Bottles are physics spheres; nothing sticks | An arrow with its own flight and exact hits (section 4) |
+| Where on a body | `HitResponse.Region` (nearest bone) | The exact voxel part and point |
+
+## 3. The hold (`Characters/ShieldHold`)
+
+**States:** Idle, Closing (the hero steps in behind), Held. Letting go is immediate; what happens to the captive is the game's.
+
+- **Start:** the target is stunned and standing, the hero is near, with the other hand free of everything. In play: the interact key (F, pad X) when there is nothing to pick up first.
+- **Closing (about 0.4 s):** the hero moves to the place just behind the target while the target turns to face away. Walls still count.
+- **Held:** the hero is the one who is controlled; the target's root follows at a fixed place in front. Both are posed after the hero's root: the free arm across the target's chest (arm IK to a point on the target), the pistol hand beside their head, the target's hands gripping and tugging the arm across them, their back arched, twisting and kicking a little.
+- **Moving:** at about half walking speed, the body facing where it is told to (the archer), the walk reversed or forward by the direction of travel. No running.
+- **Collision:** the pair is kept out of walls by both bodies' positions; the target keeps its capsule.
+- **Release:** the hero shoves the target forward: a stumble, or a ragdoll if they are dead.
+- **Failure cases:** a blast or blow on the hero releases; a target that cannot be placed (against a wall) refuses the start.
+
+## 4. The arrow (`Physics/Arrow`)
+
+An arrow is long, thin and fast, and where it sticks must be exact, so it is not a physics body.
+
+- Flight is integrated on the fixed step with gravity and a little drag. Each step the segment travelled is tested against the terrain voxels and against the posed voxel parts of characters (a ray against each part's box in its joint's frame, new `PoseRaycast`). No tunnelling, and the same every run.
+- **A character hit:** it stops there and is remembered as an offset in that joint's frame, so it moves with the body, animated or ragdoll. It reports the character, joint, point and speed, and the game passes a knock to `HitReaction` through the `strikes` table (a new `arrow` entry).
+- **A terrain hit:** it stays stuck in place. If that voxel goes, it drops.
+- A fixed pool; nothing allocated per step.
+- The archer's aim reuses `ThrowSolver`, aimed at a point on the shield beside the hero's hand. If the pair moves after the release, the arrow can miss: that is real.
+
+## 5. The scene
+
+`Scene.cs` grows after the current end: the hero closes and grabs, draws the pistol, backs towards the shopfront, camera behind the hero's shoulder looking at the archer, the draw, the shot, a cut close on the arrow striking. The pistol is in the hero's left hand from the start; a character whose hand is taken sets `Handedness` to the other one.
+
+## 6. Build order
+
+Each step ends with tests and something to try.
+
+| Step | What | You try | Size |
+|---|---|---|---|
+| S1 | `ShieldHold` standing still: grab, pose, pistol, release | Stun the enemy, press F, press G | M to L |
+| S2 | Moving with the shield, backwards included | Walk them round the plaza | M |
+| S3 | `PoseRaycast` and the arrow, sticking into terrain and characters | A key fires an arrow from the slab | M |
+| S4 | The archer, the draw, and the shield's reaction | The archer shoots at you | M |
+| S5 | The scene extended, repeat check | Enter plays the whole beat | M |
+
+S1 is the riskiest: two voxel bodies pressed together may overlap or leave gaps. **Judge it by eye before S2**; if it looks poor, reconsider the pose or the distance.
+
+## 7. Tests
+
+Headless: a grab only from a valid state; the pair keeps its offset through turns and against walls; both hands reach their points within a tolerance; release always frees both; the arrow never passes through a thin wall or a figure at full speed; a stuck arrow follows its joint; the same shot lands the same twice; zero allocation per step. By eye: the hold from several angles.
+
+## 8. Owner answers (2026-12-08)
+
+1. Carry on in `BottleDemo`.
+2. The arrow kills the shield.
+3. The beat ends by shoving the body away and running.
+4. No firing.
+
+Also asked: the pistol in the left hand throughout, so the right takes and throws the bottle; the camera over the left shoulder until the grab and again for the capture; a longer run to the bottle and from it; the captive struggles a little before the arrow.
+
+## 9. Build log
+
+**Before S1: left and right were swapped in the engine.** The rig's "R" parts were on the character's own left. Rigs, clips, modifiers and the side maths were mirrored; `CharacterController.Right` states the convention.
+
+**S1 (standing hold).** `Characters/ShieldHold`: Idle, Closing (0.45 s), Held; `CaptivePlace`, `ChestPoint`, `GunPoint`, and pose calls for both bodies. The holder can turn slowly on the spot but not walk (S2). `DemoProps.Pistol()`. `BottleDemo`: pistol in the left hand, F takes a dazed enemy, G shoves them away; hero start and bottle planter moved for the two longer runs; scene retimed (480 steps). Tests: `ShieldHoldTests`. Not yet done: walls against the pair are untested, and a captive that cannot be placed does not refuse the start.
+
+After the owner's first look: the pistol arm is left to the gait (no carry pose); `RunPosture.Swing` (new) widens the arm swing while running; the grip sits just back from the hand joint, which is the tip of the arm. In the demo, G was lost when pressed between two steps (fixed), and G and K now also work after the scene ends.
+
+## 10. Owner feedback and requests after S1 (2026-12-08)
+
+S1 judged good (elbow, arm swing, hold; G and K work). Done since: the enemy is a little shorter (0.91 of the hero; will eventually be female), and the pistol sits and aims further forward so it clears the hero's head.
+
+**Requested, to design before building:**
+
+- **Enemy interactions come from a package, not demo code.** Today they do not: `ShieldHold` is engine code and `BottleDemo.TryShield` decides who can be taken. Proposed: each character is an Osmosis source with a package per enemy type, granting `interact.shield` (and later `interact.shoot`), with the hold's tuning (distances, struggle) in `params`. F asks what the nearby character grants; the engine runs the matching action. Open: how "only while stunned" is expressed, since flags describe the holder, not the target (the `Contact` predicate is one way).
+- **The archer** appears in the distance on the right and is heard before the fatal arrow; the player turns with the captive to face the sound. `BTTYEngine/Audio` has positional audio (`Audio3DManager`) to build on.
+
+Owner answers (2026-12-08): the package work comes before S2; no shooting yet, only leave room for it; when the archer is heard, **the script** turns the hero and captive (not the player).
