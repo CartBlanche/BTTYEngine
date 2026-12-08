@@ -133,3 +133,15 @@ TODO (owner, 2026-12-08, fine for this stage): the blending while moving and tur
 `Voxel/VoxelRaycast` (cell by cell, nothing thin skipped), `Animation/PoseRaycast` (each part's box in its own frame) and `Projectiles/ArrowPool` (new namespace, not under `Physics`): fixed pool, own flight with gravity and a little drag, `Aim` that allows for both, hits reported with target, joint, part, point and velocity; stuck arrows follow their joint, or drop when their voxel goes. `DemoProps.Arrow()`. In `BottleDemo`, B or pad RB shoots from the slab (on the right looking up the plaza) at the captive's chest under the holding arm, or at the enemy's middle. Tests: `ArrowTests`.
 
 No reaction to a hit yet (S4: a knock through a `strikes` entry, and the captive dies). From the scene's over-the-shoulder camera the arrow is hidden behind the hero, so S5 needs its own close shot. Targets are tested in the pose at the end of the step, not swept.
+
+## 14. S4: the archer, and the shield dies (built 2026-12-08)
+
+**Data:** `weapon.bow.basic` package (capability `weapon.fire`; params `bow.drawSeconds`, `bow.holdSeconds`, `arrow.speed`); an `arrow` entry in `strikes` (head and torso kill; limbs knock). Strike regions gained `kill`. The zombie's shield capability also needs `!target.dead`.
+
+**Engine:** `Characters/BowAction` (Idle, Drawing, Aimed, Loosed; stance and both arms); `ShieldHold.Kill`, `CaptiveDead`, `Limp` (jerk, then head, trunk and knees give, hands let go); `HitResponse.RegionOfJoint`, used for arrows because the part is known exactly (guessing from the point scored a chest hit as the captive's own crossed arm). `DemoProps.Bow()`.
+
+**Demo:** the archer stands on the slab with their own `OsmosisRuntime` and bow source. B makes them draw and shoot at the captive or the enemy. A killed free enemy falls as a ragdoll; a killed captive hangs in the grip until G shoves the body away. A hit on the hero is only reported. Tests: `BowAndArrowEffectTests`.
+
+Not yet: the archer is always in view on the slab (S5 decides how they appear and are heard); no sound; the bow's string does not bend.
+
+Owner feedback on S4 (2026-12-08): draw and death good, but the dead captive's legs stayed bent as posed. Now `Characters/DraggedFeet` (new): each foot stays where it lies until the leg is stretched, then is pulled along; the death pose no longer sets hip or knee angles. `ShieldHold.ApplyCaptiveFeet` uses it. Not handled: a dragged foot can end up inside a low wall, and the legs can cross the holder's.

@@ -162,6 +162,8 @@ namespace BTTYEngine.Defs
         [JsonPropertyName("knock")] public float Knock { get; set; }
         /// <summary>Seconds they stay dazed on their feet.</summary>
         [JsonPropertyName("stun")] public float Stun { get; set; }
+        /// <summary>Whether a hit here that counts is the end of them.</summary>
+        [JsonPropertyName("kill")] public bool Kill { get; set; }
     }
 
     public sealed class RuleEntry

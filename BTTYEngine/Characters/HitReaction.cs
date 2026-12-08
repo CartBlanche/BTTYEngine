@@ -36,6 +36,16 @@ namespace BTTYEngine.Characters
             }
         }
 
+        /// <summary>The region of the part carried by a joint: for a hit whose part is known exactly (an arrow), not guessed from a point.</summary>
+        public static BodyRegion RegionOfJoint(Skeleton rig, int joint)
+        {
+            var name = rig.Joints[joint].Name;
+            if (name == "neck") return BodyRegion.Head;
+            if (name.StartsWith("shoulder", StringComparison.Ordinal) || name.StartsWith("elbow", StringComparison.Ordinal) || name.StartsWith("hand", StringComparison.Ordinal)) return BodyRegion.Arm;
+            if (name.StartsWith("knee", StringComparison.Ordinal) || name.StartsWith("ankle", StringComparison.Ordinal) || name.StartsWith("hip", StringComparison.Ordinal) && name != "hips") return BodyRegion.Leg;
+            return BodyRegion.Torso;
+        }
+
         static float Distance(Vector3 p, Vector3 a, Vector3 b)
         {
             var ab = b - a;

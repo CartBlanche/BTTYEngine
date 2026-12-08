@@ -707,3 +707,11 @@ At about 45 degrees going down, a foot can land on a nosing: moving the stairs 0
 
 Also: going down at +30 degrees, a stop at 2.6 s ends with the feet on two steps (the old rig did the same at -30). `StoppingOnStairs...` uses -30 only; restore both when fixed.
 
+
+## TODO: let each game add its own abilities (owner question, 2026-12-08; after the demo priority)
+
+Today: packages, capability ids, flags and numeric params are data, and several files merge, so a game can name new abilities without touching the engine. Behaviour is not pluggable: the game matches capability id strings by hand and starts concrete classes (`ShieldHold`, `BowAction`, `ThrowAction`). Also fixed: `SourceKind`, params are floats only, strike effects are knock, stun and kill, and body regions and several actions assume the humanoid joint names. Direction to design: an action interface and a registry the game fills (composition rather than inheritance), typed or string params, extensible strike effects, rig roles instead of joint names. Do it once there are a few real actions to generalise from, with a design first.
+
+## TODO: pick up and shoot arrows (owner, 2026-12-08; needed for the final scene)
+
+An item package for arrows and the bow in the hero's hands, using `ArrowPool` and `BowAction`. Build when the scene needs it.

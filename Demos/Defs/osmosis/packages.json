@@ -13,7 +13,7 @@
   // set ("grounded") or, with a leading "!", one that must not be set ("!seated"). Items name only what actually blocks them, so a held gun works
   // standing, walking or sitting.
   // Weapons set requiresContact: they grant their capabilities only while the character is holding them (picking up and dropping are baseline abilities).
-  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet", "burdened", "staggered", "offHandFree", "stunned", "held" ],
+  "flagRegistry": [ "grounded", "handsFree", "armed", "standing", "seated", "wet", "burdened", "staggered", "offHandFree", "stunned", "held", "dead" ],
 
   "packages": [
     {
@@ -166,6 +166,21 @@
       ]
     },
     {
+      // The archer's bow: the timing of a shot and how fast the arrow leaves (see BowAction). What a hit does is the "arrow" strike in rules.json.
+      "id": "weapon.bow.basic",
+      "displayName": "Bow",
+      "sourceKind": "item",
+      "priority": 15,
+      "conflictGroup": "weapon.primary",
+      "stackMode": "exclusive",
+      "activationRules": { "enterRadius": 1.5, "exitRadius": 2.0, "requiresContact": true },
+      "evictionRules": { "lingerSeconds": 0.2, "hardEvictDistance": 4.0 },
+      "params": { "bow.drawSeconds": 0.9, "bow.holdSeconds": 0.35, "arrow.speed": 30.0 },
+      "capabilities": [
+        { "capabilityId": "weapon.fire", "inputHints": ["fire"], "animationTags": ["aim_bow"] }
+      ]
+    },
+    {
       // Carried by an enemy: what can be done to this kind of them. The numbers are the hold's tuning (see ShieldHold).
       "id": "character.zombie",
       "displayName": "Zombie",
@@ -176,7 +191,7 @@
       "evictionRules": { "lingerSeconds": 0.0 },
       "params": { "hold.reach": 2.4, "hold.closeSeconds": 0.45, "hold.ahead": 0.52, "hold.aside": 0.16, "hold.struggle": 1.0, "hold.pace": 0.5, "hold.turnRate": 3.0 },
       "capabilities": [
-        { "capabilityId": "interact.shield", "inputHints": ["interact"], "conditions": ["target.stunned", "!target.held", "offHandFree"] }
+        { "capabilityId": "interact.shield", "inputHints": ["interact"], "conditions": ["target.stunned", "!target.held", "!target.dead", "offHandFree"] }
       ]
     }
   ]

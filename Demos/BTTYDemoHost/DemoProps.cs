@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using BTTYEngine;
 using BTTYEngine.Animation;
@@ -27,6 +28,20 @@ namespace BTTYDemoHost
             for (int z = 0; z < 16; z++) voxels.Add((1, 1, z, z >= 14 ? head : wood));
             for (int z = 0; z < 4; z++) { voxels.Add((0, 1, z, flight)); voxels.Add((2, 1, z, flight)); voxels.Add((1, 0, z, flight)); voxels.Add((1, 2, z, flight)); }
             return VoxelPart.FromVoxels("arrow", 3, 3, 16, voxels, new Vector3(1, 1, 15));
+        }
+
+        /// <summary>A bow gripped at the pivot: upright limbs curving back from +Z, and the string.</summary>
+        public static VoxelPart Bow()
+        {
+            var wood = new Color(132, 92, 58); var grip = new Color(60, 44, 36); var cord = new Color(220, 216, 200);
+            var voxels = new List<(int, int, int, Color)>();
+            for (int y = 0; y < 15; y++)
+            {
+                int off = Math.Abs(y - 7);
+                voxels.Add((0, y, off <= 2 ? 2 : off <= 5 ? 1 : 0, off <= 1 ? grip : wood));
+                if (off < 6) voxels.Add((0, y, 0, cord));
+            }
+            return VoxelPart.FromVoxels("bow", 1, 15, 3, voxels, new Vector3(0, 7, 2));
         }
 
         /// <summary>A sliver of broken glass, two cells long, centred.</summary>

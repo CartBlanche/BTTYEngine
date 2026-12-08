@@ -6,7 +6,7 @@ Read this first in a new session. **Keep it current: update it at the end of eve
 
 - Branch `feature/engine-enhancements-plan`. **Do not merge into `main`** until the trailer is finished (owner decision).
 - Goal now: the voxel trailer, [Goal_VoxelTrailer.md](./Goal_VoxelTrailer.md). Scripted decisions, simulated consequences.
-- Current work: [Design_BottleSlice.md](./Design_BottleSlice.md). **B1 to B4 and P1 (`Demos/BottleDemo`, plaza design section 10) are committed, not pushed.** On 2026-12-08 the owner tried `BottleDemo` and said everything works well. **B5 is committed, not pushed** (strikes data shared with the blast, stun, shattering). **B6 is committed, not pushed** (`Tools/check-bottle-scene.sh` for the repeat check). **The bottle slice is complete.** Now: the rest of beat 9, [Design_HumanShield.md](./Design_HumanShield.md): the left/right fix and S1 (standing hold) are **committed, not pushed**; the owner judged S1 good. Enemy interactions as packages (design section 11) are **committed, not pushed**; the owner tried them. **S2 (moving with the shield) is committed, not pushed**; the owner tried it. **S3 (arrow) is committed, not pushed**; the owner tried it (very good). Now: S4 (archer with a bow package, `arrow` strike, the captive dies). Plaza polish waits until all beats work. The owner decided to stay with current voxel sizes and refine later.
+- Current work: [Design_BottleSlice.md](./Design_BottleSlice.md). **B1 to B4 and P1 (`Demos/BottleDemo`, plaza design section 10) are committed, not pushed.** On 2026-12-08 the owner tried `BottleDemo` and said everything works well. **B5 is committed, not pushed** (strikes data shared with the blast, stun, shattering). **B6 is committed, not pushed** (`Tools/check-bottle-scene.sh` for the repeat check). **The bottle slice is complete.** Now: the rest of beat 9, [Design_HumanShield.md](./Design_HumanShield.md): the left/right fix and S1 (standing hold) are **committed, not pushed**; the owner judged S1 good. Enemy interactions as packages (design section 11) are **committed, not pushed**; the owner tried them. **S2 (moving with the shield) is committed, not pushed**; the owner tried it. **S3 (arrow) is committed, not pushed**; the owner tried it (very good). **S4 (archer with a bow package, `arrow` strike, the captive dies, dragged feet) is committed, not pushed**; the owner tried it. Next S5 (the whole beat scripted: the archer appears far off to the right and is heard, the script turns the pair, a close shot of the arrow, shove and run). Plaza polish waits until all beats work. The owner decided to stay with current voxel sizes and refine later.
 - Open questions to the owner (section 11 of that design). Question 3 was taken as proposed when B1 was built. On 2026-12-08 the owner also decided: waist-high items are grabbed at a run without crouching; a bottle hit stuns briefly and the enemy stays up; ragdolls are still wanted (Design_BottleSlice section 1a). Question 2 was answered the same day: the bottle shatters. Question 4 remains:
   1. Knocked out enemy stays down for this slice? (recommended yes)
   2. Bottle shatters on impact? **Yes.**
@@ -42,7 +42,7 @@ Fixed step clock, definitions, telemetry; chemistry (fire, water, wind, heat, sp
 ## Build, test, run
 
 ```
-dotnet test Tests/BTTYEngine.Tests                      # 773 passing at this handoff
+dotnet test Tests/BTTYEngine.Tests                      # 784 passing at this handoff
 dotnet build Demos/HeroWorldDemo
 cd Demos/HeroWorldDemo && dotnet run                    # interactive
 ```

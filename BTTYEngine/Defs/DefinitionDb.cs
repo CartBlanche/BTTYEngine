@@ -86,8 +86,9 @@ namespace BTTYEngine.Defs
     public readonly struct StrikeEffect
     {
         public readonly float Knock, Stun;
-        public StrikeEffect(float knock, float stun) { Knock = knock; Stun = stun; }
-        public bool IsNone => Knock <= 0f && Stun <= 0f;
+        public readonly bool Kill;
+        public StrikeEffect(float knock, float stun, bool kill = false) { Knock = knock; Stun = stun; Kill = kill; }
+        public bool IsNone => Knock <= 0f && Stun <= 0f && !Kill;
     }
 
     /// <summary>A thrown thing's blow (see <see cref="StrikeEntry"/>).</summary>
@@ -472,7 +473,7 @@ namespace BTTYEngine.Defs
                 bool Region(StrikeRegionEntry r) => r == null || (Fits(r.Knock, 50f) && Fits(r.Stun, 60f));
                 if (!Fits(e.MinMomentum, 10000f) || !Region(e.Head) || !Region(e.Torso) || !Region(e.Arm) || !Region(e.Leg))
                     diags.Add(new Diagnostic(Severity.Error, "DEF061", "A strike number is out of range (knock 0..50, stun 0..60, minMomentum 0 or more).", $"{src}: strike '{e.Id}'"));
-                StrikeEffect Effect(StrikeRegionEntry r) => r == null ? default : new StrikeEffect(r.Knock, r.Stun);
+                StrikeEffect Effect(StrikeRegionEntry r) => r == null ? default : new StrikeEffect(r.Knock, r.Stun, r.Kill);
                 strikeDefs.Add(new StrikeDef { Name = e.Id, MinMomentum = e.MinMomentum, Head = Effect(e.Head), Torso = Effect(e.Torso), Arm = Effect(e.Arm), Leg = Effect(e.Leg) });
             }
 

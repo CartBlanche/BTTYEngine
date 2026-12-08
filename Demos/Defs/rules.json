@@ -50,7 +50,8 @@
   // What a thrown thing does to whoever it hits, by where. "knock" is the same knock-back speed a blast gives (3 or more is a hard stumble,
   // see the reaction.blast package); "stun" is seconds dazed on their feet afterwards.
   "strikes": [
-    { "id": "bottle", "minMomentum": 2.5, "head": { "knock": 3.2, "stun": 2.5 }, "torso": { "knock": 1.2 }, "arm": { "knock": 0.8 }, "leg": { "knock": 0.8 } }
+    { "id": "bottle", "minMomentum": 2.5, "head": { "knock": 3.2, "stun": 2.5 }, "torso": { "knock": 1.2 }, "arm": { "knock": 0.8 }, "leg": { "knock": 0.8 } },
+    { "id": "arrow", "minMomentum": 0.5, "head": { "knock": 1.5, "kill": true }, "torso": { "knock": 1.2, "kill": true }, "arm": { "knock": 0.8, "stun": 0.5 }, "leg": { "knock": 0.8 } }
   ],
 
   "impacts": [

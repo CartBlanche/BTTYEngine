@@ -27,6 +27,10 @@ namespace BTTYEngine.Characters
         public float Pace { get; set; } = 0.5f;
         public float TurnRate { get; set; } = 3f;
 
+        /// <summary>The captive has died in the grip, and how far they have sagged into it, 0 to 1.</summary>
+        public bool CaptiveDead { get; private set; }
+        public float Limp => CaptiveDead ? Ease(Math.Clamp((Time - _diedAt) / 0.55f, 0f, 1f)) : 0f;
+
         public ShieldState State { get; private set; }
         public bool Busy => State != ShieldState.Idle;
         /// <summary>0 to 1: how far the hold has closed.</summary>
@@ -39,7 +43,8 @@ namespace BTTYEngine.Characters
         /// <summary>Seconds since the grab began.</summary>
         public float Time { get; private set; }
 
-        float _fromYaw, _goodYaw;
+        float _fromYaw, _goodYaw, _diedAt;
+        readonly DraggedFeet _feet = new DraggedFeet();
         Vector3 _fromPosition, _good;
 
         /// <summary>Takes the tuning from the captive's package ("hold.reach" and the rest); anything not given keeps its value.</summary>
@@ -66,7 +71,10 @@ namespace BTTYEngine.Characters
         }
 
         /// <summary>Lets go at once. What happens to the captive (a shove, a fall) is the game's.</summary>
-        public void Release() { State = ShieldState.Idle; Weight = 0f; Time = 0f; Velocity = Vector3.Zero; }
+        public void Release() { State = ShieldState.Idle; Weight = 0f; Time = 0f; Velocity = Vector3.Zero; CaptiveDead = false; _feet.Reset(); }
+
+        /// <summary>The captive dies where they are held: a jerk, then dead weight. The holder keeps them up until the game lets go.</summary>
+        public void Kill() { if (Busy && !CaptiveDead) { CaptiveDead = true; _diedAt = Time; } }
 
         /// <summary>Where the captive belongs, from where the holder is and faces.</summary>
         public Vector3 CaptivePlace(CharacterController holder) => holder.Position + holder.Forward * Ahead - holder.Right * (GunSide * Aside);
@@ -137,7 +145,7 @@ namespace BTTYEngine.Characters
 
         // Two waves that do not line up, so the fight does not look like a clock.
         float Fight(float speed, float offset) =>
-            Struggle * Weight * Math.Clamp((Time - CloseSeconds) / 0.4f, 0f, 1f) * (0.65f * MathF.Sin(Time * speed + offset) + 0.35f * MathF.Sin(Time * speed * 1.7f + offset * 2f));
+            Struggle * Weight * (1f - Limp) * Math.Clamp((Time - CloseSeconds) / 0.4f, 0f, 1f) * (0.65f * MathF.Sin(Time * speed + offset) + 0.35f * MathF.Sin(Time * speed * 1.7f + offset * 2f));
 
         /// <summary>The captive's trunk and head: pulled back off balance, twisting. Call before their feet are placed.</summary>
         public void ApplyCaptiveBody(CharacterFigure f)
@@ -152,6 +160,19 @@ namespace BTTYEngine.Characters
             Turn(f.Pose, f.Rig.IndexOf("hipL"), Vector3.UnitX, -0.25f * Math.Max(0f, Fight(6.2f, 0.4f)));
             Turn(f.Pose, f.Rig.IndexOf("kneeL"), Vector3.UnitX, 0.5f * Math.Max(0f, Fight(6.2f, 0.4f)));
             f.Pose.RootTranslation.Y -= 0.35f * Weight;
+            if (!CaptiveDead) return;
+            // The blow jerks them, then the head drops, the trunk folds and the weight sags. The legs are left to the dragged feet.
+            float jerk = MathF.Sin(MathF.PI * Math.Clamp((Time - _diedAt) / 0.18f, 0f, 1f)), limp = Limp;
+            Turn(f.Pose, f.Spine, Vector3.UnitX, -0.3f * jerk + 0.45f * limp);
+            Turn(f.Pose, neck, Vector3.UnitX, -0.35f * jerk + 0.85f * limp);
+            f.Pose.RootTranslation.Y -= 0.65f * limp;
+        }
+
+        /// <summary>Once the captive is dead their feet lie where they are on the floor and drag. Call after their feet are otherwise placed.</summary>
+        public void ApplyCaptiveFeet(CharacterFigure captive, in Matrix root, Func<float, float, float> heightAt)
+        {
+            if (CaptiveDead) _feet.Apply(captive, root, heightAt, Limp);
+            else _feet.Reset();
         }
 
         static void Turn(Pose pose, int joint, Vector3 axis, float angle) =>
@@ -189,13 +210,15 @@ namespace BTTYEngine.Characters
         public void ApplyCaptiveArms(CharacterFigure captive, in Matrix root, CharacterController body, CharacterController holder)
         {
             if (!Busy) return;
+            float grip = Weight * (1f - Limp);        // dead hands let go and hang
+            if (grip <= 0.001f) return;
             captive.Rig.EvaluateJoints(captive.Pose, root, captive.Scratch);
             var spine = captive.Scratch[captive.Spine].Translation; var neck = captive.Scratch[captive.Rig.IndexOf("neck")].Translation;
             var arm = Vector3.Lerp(spine, neck, 0.68f) + holder.Forward * 0.36f;
             float tug = 0.07f * Fight(11f, 0.9f);
             var down = Vector3.Up * tug;
-            ReachPose.ApplyArm(captive.Rig, captive.Pose, root, captive.Scratch, body, captive.ArmR, arm + holder.Right * 0.22f + down, 1f, Weight);
-            ReachPose.ApplyArm(captive.Rig, captive.Pose, root, captive.Scratch, body, captive.ArmL, arm - holder.Right * 0.1f - down, -1f, Weight);
+            ReachPose.ApplyArm(captive.Rig, captive.Pose, root, captive.Scratch, body, captive.ArmR, arm + holder.Right * 0.22f + down, 1f, grip);
+            ReachPose.ApplyArm(captive.Rig, captive.Pose, root, captive.Scratch, body, captive.ArmL, arm - holder.Right * 0.1f - down, -1f, grip);
         }
     }
 }
