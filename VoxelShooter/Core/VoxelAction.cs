@@ -18,6 +18,7 @@ namespace VoxelShooter
         Camera2,
         Camera3,
         Camera4,
+        Camera5,
         LightingCycle,
     }
 }

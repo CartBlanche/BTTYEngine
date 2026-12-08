@@ -65,12 +65,13 @@ namespace VoxelShooter
         IsometricCamera      isoCamera;
         FirstPersonCamera    fpCamera;
         TopDownCamera        tdCamera;
+        ThirdPersonCamera    tpCamera;
         CameraTransitionManager cameraManager;
 
-        int      activeCameraIndex = 1;   // 1=side, 2=iso, 3=fp, 4=topdown
+        int      activeCameraIndex = 1;   // 1=side, 2=iso, 3=fp, 4=topdown, 5=third person
         ICamera[] cameras;                // populated in LoadContent (index 0 unused)
 
-        static readonly string[] cameraNames = { "", "Side-Scrolling", "Isometric", "First Person", "Top-Down" };
+        static readonly string[] cameraNames = { "", "Side-Scrolling", "Isometric", "First Person", "Top-Down", "Third Person" };
         double fps;
 
         VoxelEffect _voxelEffect;
@@ -123,7 +124,7 @@ namespace VoxelShooter
         int    _lastMinutes  = -1;
         string _camLabel     = "";
         int    _lastCamIndex = -1;
-        const string _controls = "WASD/LTS  Move   SPC/RT  Fire   1-4  Camera   LB/RB  Cycle   Esc  Quit";
+        const string _controls = "WASD/LTS  Move   SPC/RT  Fire   1-5  Camera   LB/RB  Cycle   Esc  Quit";
         Vector2 _controlsSize;
 
         public VoxelShooterGame()
@@ -203,8 +204,15 @@ namespace VoxelShooter
             tdCamera.Position = sideCamera.Position;
             tdCamera.Target   = sideCamera.Target;
 
-            cameras = new ICamera[] { null, sideCamera, isoCamera, fpCamera, tdCamera };
-            // index 0 unused so activeCameraIndex maps 1-4 directly
+            tpCamera          = new ThirdPersonCamera(GraphicsDevice, GraphicsDevice.Viewport);
+            tpCamera.Position = sideCamera.Position;
+            tpCamera.Target   = sideCamera.Target;
+            // Close behind and a little above the ship, looking on past it.
+            tpCamera.EyeOffset  = new Vector3(-28f, 9f, 0f);
+            tpCamera.LookOffset = new Vector3(14f, 0f, 0f);
+
+            cameras = new ICamera[] { null, sideCamera, isoCamera, fpCamera, tdCamera, tpCamera };
+            // index 0 unused so activeCameraIndex maps 1-5 directly
 
             cameraManager = new CameraTransitionManager(sideCamera);
 
@@ -243,6 +251,7 @@ namespace VoxelShooter
             inputManager.Bind(VoxelAction.Camera2,    Keys.D2);
             inputManager.Bind(VoxelAction.Camera3,    Keys.D3);
             inputManager.Bind(VoxelAction.Camera4,       Keys.D4);
+            inputManager.Bind(VoxelAction.Camera5,       Keys.D5);
             inputManager.Bind(VoxelAction.LightingCycle, Keys.C);
             inputManager.Bind(VoxelAction.LightingCycle, Buttons.Y);
             inputManager.BindAxis(VoxelAction.Fire,   GamePadAxis.RightTrigger, 1f, 0.1f);
@@ -363,24 +372,27 @@ namespace VoxelShooter
             gameWorld.SunColor     = kf.SunColor;
             gameWorld.AmbientColor = kf.AmbientColor;
 
-            // Camera selection: keys 1-4, RB=next, LB=prev
+            // Camera selection: keys 1-5, RB=next, LB=prev
             {
                 int requested = 0;
                 if      (inputManager.IsPressed(VoxelAction.Camera1)) requested = 1;
                 else if (inputManager.IsPressed(VoxelAction.Camera2)) requested = 2;
                 else if (inputManager.IsPressed(VoxelAction.Camera3)) requested = 3;
                 else if (inputManager.IsPressed(VoxelAction.Camera4)) requested = 4;
+                else if (inputManager.IsPressed(VoxelAction.Camera5)) requested = 5;
 
                 if (requested == 0 && inputManager.IsPressed(VoxelAction.CameraNext))
-                    requested = (activeCameraIndex % 4) + 1;   // 1→2→3→4→1
+                    requested = (activeCameraIndex % (cameras.Length - 1)) + 1;   // 1→2→3→4→5→1
 
                 if (requested == 0 && inputManager.IsPressed(VoxelAction.CameraPrev))
-                    requested = ((activeCameraIndex - 2 + 4) % 4) + 1;  // 1→4→3→2→1
+                    requested = ((activeCameraIndex - 2 + cameras.Length - 1) % (cameras.Length - 1)) + 1;  // 1→5→4→3→2→1
 
                 if (requested != 0 && requested != activeCameraIndex)
                 {
                     activeCameraIndex = requested;
                     cameraManager.TransitionTo(cameras[activeCameraIndex], 1.5f);
+                    // The camera left may have been following something else.
+                    cameraManager.Target = ScrollTarget();
                 }
             }
 
@@ -395,7 +407,7 @@ namespace VoxelShooter
             {
                 scrollDist += (scrollSpeed*1.5f);
                 scrollPos += scrollSpeed;
-                cameraManager.Target = new Vector3(scrollPos, cameraManager.Target.Y, cameraManager.Target.Z);
+                cameraManager.Target = ScrollTarget();
 
                 if (scrollDist >= Chunk.X_SIZE * Voxel.SIZE && scrollColumn<gameWorld.X_CHUNKS-1)
                 {
@@ -428,6 +440,8 @@ namespace VoxelShooter
             if (gameHero.hitAlpha >= 0.95f)
                 cameraManager.TriggerShake(5f);
 
+            // The third person view follows the ship itself rather than the scroll.
+            tpCamera.Target = gameHero.Position;
             cameraManager.Update(gameTime, gameWorld);
             gameWorld.Update(gameTime, cameraManager);
 
@@ -467,6 +481,8 @@ namespace VoxelShooter
         /// This is called when the game should draw itself.
         /// </summary>
         /// <param name="gameTime">Provides a snapshot of timing values.</param>
+        Vector3 ScrollTarget() => new Vector3(scrollPos, gameWorld.Y_SIZE * Voxel.HALF_SIZE, 0f);
+
         protected override void Draw(GameTime gameTime)
         {
             GraphicsDevice.Clear(Color.Black);

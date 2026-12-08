@@ -30,8 +30,8 @@ namespace BTTYEngine
         public Vector3 LookOffset = new Vector3(12f, 4f, 0f);
 
         /// <summary>
-        /// How quickly <see cref="BaseCamera.Position"/> lerps toward
-        /// <see cref="BaseCamera.Target"/> each frame (0 = frozen, 1 = instant).
+        /// The share of the way <see cref="BaseCamera.Position"/> closes on <see cref="BaseCamera.Target"/> in a sixtieth of a second
+        /// (0 = frozen, 1 = instant). The same at any frame rate.
         /// </summary>
         public float MoveSpeed = 0.06f;
 
@@ -63,7 +63,9 @@ namespace BTTYEngine
         public override void Update(GameTime gameTime, VoxelWorld world)
         {
             UpdateShake();
-            Position = Vector3.Lerp(Position, Target, MoveSpeed);
+            float frames = (float)gameTime.ElapsedGameTime.TotalSeconds * 60f;
+            float share = 1f - System.MathF.Pow(1f - MathHelper.Clamp(MoveSpeed, 0f, 1f), frames);
+            Position = Vector3.Lerp(Position, Target, share);
             RebuildView();
         }
 
